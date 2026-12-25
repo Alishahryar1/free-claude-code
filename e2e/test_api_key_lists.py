@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import close_provider, open_provider
 from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.env_files import dotenv_values_from_file
@@ -18,7 +19,7 @@ from free_claude_code.providers.credential_validation import (
 from tests.wire_payload import array_payload, object_array, response_object
 
 
-def add_key(dialog: Locator, value: str):
+def add_key(dialog: Locator, value: str) -> None:
     dialog.get_by_role("button", name="Add key", exact=True).click()
     inputs = dialog.locator(".api-key-row input")
     inputs.last.fill(value)
@@ -26,8 +27,8 @@ def add_key(dialog: Locator, value: str):
 
 def test_keyboard_reorder_replace_remove_and_reopen_preserve_saved_keys(
     page: Page, admin_base_url: str, tmp_path: Path
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     for value in ("first-secret", "second-secret", "third-secret"):
         add_key(dialog, value)
@@ -53,7 +54,7 @@ def test_keyboard_reorder_replace_remove_and_reopen_preserve_saved_keys(
         dotenv_values_from_file(tmp_path / ".fcc/.env")["NVIDIA_NIM_API_KEY"]
     )
     assert keys == ["third-secret", "replacement-secret"]
-    page.reload()
+    assert_page_loaded(page.reload())
     dialog = open_provider(page, "nvidia_nim")
     expect(dialog.locator(".api-key-row input")).to_have_count(2)
     dialog.get_by_role("button", name="Remove Key 1", exact=True).click()
@@ -65,8 +66,8 @@ def test_keyboard_reorder_replace_remove_and_reopen_preserve_saved_keys(
 
 def test_adding_row_finishes_move_before_next_keyboard_cancel(
     page: Page, admin_base_url: str, tmp_path: Path
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "draft-first")
     add_key(dialog, "draft-second")
@@ -99,8 +100,8 @@ def test_adding_row_finishes_move_before_next_keyboard_cancel(
 
 def test_actual_drag_reorders_without_exposing_saved_values(
     page: Page, admin_base_url: str, tmp_path: Path
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     for value in ("drag-first", "drag-second", "drag-third"):
         add_key(dialog, value)
@@ -128,8 +129,8 @@ def test_actual_drag_reorders_without_exposing_saved_values(
 
 def test_blank_duplicates_and_cancel_preserve_the_whole_draft(
     page: Page, admin_base_url: str
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "same-key")
     add_key(dialog, " same-key ")
@@ -145,16 +146,20 @@ def test_blank_duplicates_and_cancel_preserve_the_whole_draft(
 
 def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+) -> None:
     checked = []
 
-    async def warnings(settings: object, submissions: Sequence[CredentialSubmission]):
+    async def warnings(
+        settings: object, submissions: Sequence[CredentialSubmission]
+    ) -> tuple[CredentialCheck, ...]:
         checked.append([key.get_secret_value() for key in submissions[0].credentials])
         return tuple(
             CredentialCheck(
                 submission.key,
-                CredentialStatus.UNVERIFIED if index else CredentialStatus.VERIFIED,
-                "Verification timed out." if index else "Accepted.",
+                CredentialStatus.UNVERIFIED
+                if index != 0
+                else CredentialStatus.VERIFIED,
+                "Verification timed out." if index != 0 else "Accepted.",
                 index,
                 submission.provider_id,
             )
@@ -165,7 +170,7 @@ def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials", warnings
     )
-    page.goto(admin_base_url + "/admin")
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     page.locator("#field-HTTP_READ_TIMEOUT").fill("181")
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "warning-first")
@@ -196,8 +201,8 @@ def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
 )
 def test_process_owned_list_disables_all_editing_controls(
     page: Page, admin_base_url: str
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     expect(dialog.locator(".api-key-row input")).to_have_count(2)
     for control in dialog.locator(
@@ -208,22 +213,21 @@ def test_process_owned_list_disables_all_editing_controls(
 
 def test_conflict_preserves_draft_and_reopening_loads_fresh_references(
     page: Page, admin_base_url: str
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "stale-draft")
-    page.route(
+    with page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             status=409, json={"detail": "Configuration changed. Reopen the modal."}
         ),
-    )
-    dialog.get_by_role("button", name="Save", exact=True).click()
-    expect(dialog.locator("#providerMessage")).to_contain_text("Reopen")
-    expect(dialog.locator(".api-key-row input")).to_have_value("stale-draft")
-    expect(page.locator("#saveProvider")).to_be_disabled()
-    close_provider(page)
-    page.unroute("**/admin/api/config/apply")
+    ):
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(dialog.locator("#providerMessage")).to_contain_text("Reopen")
+        expect(dialog.locator(".api-key-row input")).to_have_value("stale-draft")
+        expect(page.locator("#saveProvider")).to_be_disabled()
+        close_provider(page)
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "fresh-draft")
     dialog.get_by_role("button", name="Save", exact=True).click()
@@ -243,8 +247,8 @@ def test_either_shared_provider_edits_the_same_ordered_list(
     tmp_path: Path,
     provider_pair: tuple[str, str],
     key: str,
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, provider_pair[0])
     add_key(dialog, "shared-first")
     add_key(dialog, "shared-second")
@@ -266,9 +270,9 @@ def test_either_shared_provider_edits_the_same_ordered_list(
 
 def test_long_list_scrolls_and_escape_cancels_only_the_keyboard_move(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.set_viewport_size({"width": 1280, "height": 720})
-    page.goto(admin_base_url + "/admin")
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     for number in range(33):
         add_key(dialog, f"long-list-key-{number}")
@@ -301,10 +305,10 @@ def test_long_list_scrolls_and_escape_cancels_only_the_keyboard_move(
 
 def test_custom_warning_save_and_rename_retain_masked_rows(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+) -> None:
     async def unavailable(
         settings: object, submissions: Sequence[CredentialSubmission]
-    ):
+    ) -> tuple[CredentialCheck, ...]:
         return tuple(
             CredentialCheck(
                 submission.key,
@@ -320,7 +324,7 @@ def test_custom_warning_save_and_rename_retain_masked_rows(
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials", unavailable
     )
-    page.goto(admin_base_url + "/admin")
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     page.get_by_role("button", name="Add provider", exact=True).click()
     dialog = page.locator("#providerDialog")
     dialog.get_by_label("Name", exact=True).fill("Warning gateway")
@@ -348,10 +352,10 @@ def test_custom_warning_save_and_rename_retain_masked_rows(
 
 def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     async def unavailable(
         settings: object, submissions: Sequence[CredentialSubmission]
-    ):
+    ) -> tuple[CredentialCheck, ...]:
         return tuple(
             CredentialCheck(
                 submission.key,
@@ -367,23 +371,22 @@ def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials", unavailable
     )
-    page.goto(admin_base_url + "/admin")
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "saved-before-reload-failed")
-    page.route(
+    with page.route(
         "**/admin/api/config",
         lambda route: route.fulfill(status=503, json={"detail": "Reload unavailable"}),
-    )
-    dialog.get_by_role("button", name="Save", exact=True).click()
-    expect(dialog.locator("#providerMessage")).to_contain_text(
-        "could not reload settings"
-    )
-    expect(page.locator("#saveProvider")).to_be_disabled()
-    expect(dialog.locator(".api-key-row input")).to_have_value(
-        "saved-before-reload-failed"
-    )
-    close_provider(page)
-    page.unroute("**/admin/api/config")
+    ):
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(dialog.locator("#providerMessage")).to_contain_text(
+            "could not reload settings"
+        )
+        expect(page.locator("#saveProvider")).to_be_disabled()
+        expect(dialog.locator(".api-key-row input")).to_have_value(
+            "saved-before-reload-failed"
+        )
+        close_provider(page)
     dialog = open_provider(page, "nvidia_nim")
     expect(dialog.locator(".api-key-row input")).to_have_count(1)
     expect(dialog.locator(".api-key-row input")).to_have_value("")

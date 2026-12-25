@@ -31,7 +31,7 @@ async def handle_stop_command(
 ) -> None:
     """Handle /stop command from messaging platform."""
     # Reply-scoped stop: reply "/stop" to stop only that task.
-    if incoming.is_reply() and incoming.reply_to_message_id:
+    if incoming.is_reply() and incoming.reply_to_message_id not in (None, ""):
         outcome = await handler.stop_reply(
             incoming.scope,
             incoming.reply_to_message_id,
@@ -94,7 +94,7 @@ async def _delete_message_ids(
     handler: MessagingCommandContext, chat_id: str, msg_ids: set[str]
 ) -> None:
     """Best-effort delete messages by ID. Sorts numeric IDs descending."""
-    if not msg_ids:
+    if len(msg_ids) == 0:
         return
 
     def _as_int(s: str) -> int | None:
@@ -126,7 +126,7 @@ async def _delete_message_ids(
         failed = len(ordered)
         logger.debug("Message delete failed for chat {}: {}", chat_id, type(e).__name__)
 
-    if ordered:
+    if len(ordered) > 0:
         logger.info(
             "Clear delete attempted={} failed={}",
             len(ordered),
@@ -143,7 +143,7 @@ async def handle_clear_command(
     Reply-scoped: delete the selected message and its literal reply subtree.
     Standalone: reset and delete the invoking chat's managed conversation.
     """
-    if incoming.is_reply() and incoming.reply_to_message_id:
+    if incoming.is_reply() and incoming.reply_to_message_id not in (None, ""):
         result = await handler.clear_reply(
             incoming.scope,
             incoming.reply_to_message_id,

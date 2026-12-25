@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import QWENCLOUD_CODING_DEFAULT_BASE
@@ -14,10 +13,12 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -37,9 +38,12 @@ def qwencloud_coding_provider() -> OpenAIChatProvider:
 def test_init_uses_openai_chat_provider(
     qwencloud_coding_provider: OpenAIChatProvider,
 ) -> None:
-    assert qwencloud_coding_provider._api_key == "test-qwencloud-coding-key"
-    assert qwencloud_coding_provider._base_url == QWENCLOUD_CODING_DEFAULT_BASE
-    assert qwencloud_coding_provider._provider_name == "QWENCLOUD_CODING"
+    assert_chat_client(
+        qwencloud_coding_provider,
+        api_key="test-qwencloud-coding-key",
+        base_url=QWENCLOUD_CODING_DEFAULT_BASE,
+    )
+    assert qwencloud_coding_provider.profile.provider_name == "QWENCLOUD_CODING"
 
 
 def test_build_request_body_preserves_tools_and_images_without_inventing_a_cap(
@@ -78,10 +82,7 @@ def test_build_request_body_preserves_tools_and_images_without_inventing_a_cap(
         }
     )
 
-    body = qwencloud_coding_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(qwencloud_coding_provider, request)
 
     assert body["model"] == "qwen3.7-plus"
     assert "max_tokens" not in body
@@ -116,10 +117,7 @@ def test_build_request_body_preserves_explicit_client_cap(
         }
     )
 
-    body = qwencloud_coding_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(qwencloud_coding_provider, request)
 
     assert body["max_tokens"] == 321
 
@@ -143,9 +141,7 @@ def test_build_request_body_does_not_invent_catalog_wide_reasoning_control(
         }
     )
 
-    body = qwencloud_coding_provider._chat._build_request_body(
-        request, reasoning=reasoning
-    )
+    body = messages_chat_body(qwencloud_coding_provider, request, reasoning=reasoning)
     extra_body = body.get("extra_body", {})
 
     for field in (
@@ -181,10 +177,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         }
     )
 
-    body = qwencloud_coding_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(qwencloud_coding_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",
@@ -192,7 +185,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         "reasoning_content": "Work through it.",
     }
     assert (
-        qwencloud_coding_provider._profile.native_reasoning_delta(
+        qwencloud_coding_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"
@@ -200,45 +193,35 @@ def test_build_request_body_replays_prior_reasoning_content(
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_standard_endpoint_base_url_and_auth(
-    qwencloud_coding_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "qwen3.7-plus",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "qwencloud",
-                    },
-                    {
-                        "id": "kimi-k2.5",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "qwencloud",
-                    },
-                ],
-            },
-        )
-
-    await qwencloud_coding_provider._client.close()
-    qwencloud_coding_provider._client = AsyncOpenAI(
-        api_key="wire-qwencloud-coding-key",
-        base_url=QWENCLOUD_CODING_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_standard_endpoint_base_url_and_auth() -> None:
+    provider = profiled_provider(
+        "qwencloud_coding",
+        make_provider_config(
+            api_key="wire-qwencloud-coding-key", base_url=QWENCLOUD_CODING_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await qwencloud_coding_provider.list_model_infos()
-    finally:
-        await qwencloud_coding_provider.cleanup()
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": "qwen3.7-plus",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "qwencloud",
+                },
+                {
+                    "id": "kimi-k2.5",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "qwencloud",
+                },
+            ],
+        },
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -246,8 +229,9 @@ async def test_model_catalog_uses_standard_endpoint_base_url_and_auth(
             ProviderModelInfo("kimi-k2.5"),
         }
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == (
+    assert str(response.request.url) == (
         "https://coding-intl.dashscope.aliyuncs.com/v1/models"
     )
-    assert requests[0].headers["authorization"] == ("Bearer wire-qwencloud-coding-key")
+    assert response.request.headers["authorization"] == (
+        "Bearer wire-qwencloud-coding-key"
+    )

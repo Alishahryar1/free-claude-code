@@ -2,14 +2,15 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from copy import deepcopy
 from itertools import pairwise
-from typing import override
+from typing import Self, override
 
 import httpx
 import pytest
 from openai.types.chat import ChatCompletionChunk
+from starlette.responses import Content
 
 from free_claude_code.api.response_streams import bind_response_lifetime
 from free_claude_code.application.model_fallback import stream_model_candidates
@@ -18,23 +19,28 @@ from free_claude_code.application.routing import ProviderModelCandidate
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
-from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
 from free_claude_code.providers.openai_chat.presentation import ChatStreamPresenter
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
-from tests.api.test_response_streams import _serve
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.application.test_execution import _routed_request
+from tests.api.asgi_support import serve_response
+from tests.api.tool_streams import read_tools, stream_response
+from tests.application.execution_support import routed_messages_request
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
+from tests.providers.history_support import (
+    events_for,
+    history_harness,
+    native_reasoning,
+)
+from tests.providers.messages_support import Wire, messages_sse
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_anthropic_messages_transport import Wire, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _events_for, _harness, _native
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -46,7 +52,7 @@ from tests.wire_payload import (
 )
 
 
-def partial_tool(protocol: str):
+def partial_tool(protocol: str) -> list[JsonObject]:
     events = tool_events(protocol, '{"path":"old"}')
     events = events[:2] if protocol == "chat" else events[:3]
     if protocol == "chat":
@@ -61,20 +67,28 @@ def partial_tool(protocol: str):
         object_payload(events[2]["delta"])["partial_json"] = '{"path":"abandoned'
     else:
         events[2]["delta"] = '{"path":"abandoned'
-    return load_json_value(
-        json.dumps(events)
-        .replace("call_probe", "call_abandoned")
-        .replace("resp_probe", "resp_abandoned")
-        .replace("fc_probe", "fc_abandoned")
+    return object_array(
+        load_json_value(
+            json.dumps(events)
+            .replace("call_probe", "call_abandoned")
+            .replace("resp_probe", "resp_abandoned")
+            .replace("fc_probe", "fc_abandoned")
+        )
     )
 
 
-def executed(body: AsyncIterator[StreamOutput], wire: WireProtocol):
-    async def open_candidate(_index, _target, _continuation):
+def executed(
+    body: AsyncIterator[StreamOutput], wire: WireProtocol
+) -> AsyncGenerator[StreamOutput]:
+    async def open_candidate(
+        _index: int,
+        _target: ProviderModelCandidate,
+        _continuation: ContinuationSeed | None,
+    ) -> AsyncIterator[StreamOutput]:
         return body
 
     return stream_model_candidates(
-        (ProviderModelCandidate(_routed_request().resolved.primary),),
+        (ProviderModelCandidate(routed_messages_request().resolved.primary),),
         get_delivery=current_stream_delivery,
         wire_api=wire,
         request_id="hidden-retry",
@@ -82,13 +96,13 @@ def executed(body: AsyncIterator[StreamOutput], wire: WireProtocol):
     )
 
 
-async def delivered(body: AsyncIterator[StreamOutput], wire: WireProtocol):
-    response = await _response(wire, executed(body, wire))
-    messages = await _serve(response)
+async def delivered(body: AsyncIterator[StreamOutput], wire: WireProtocol) -> str:
+    response = await stream_response(wire, executed(body, wire))
+    messages = await serve_response(response)
     return b"".join(message.get("body", b"") for message in messages).decode()
 
 
-def assert_winning_tool(result: str, wire: WireProtocol):
+def assert_winning_tool(result: str, wire: WireProtocol) -> None:
     events = parse_sse_text(result)
     assert "call_abandoned" not in result
     if wire == "messages":
@@ -125,16 +139,16 @@ def assert_winning_tool(result: str, wire: WireProtocol):
 async def test_hidden_tool_cutoff_retries_identical_generation(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         return 200, (
             partial_tool(protocol)
             if len(bodies) == 1
             else tool_events(protocol, '{"path":"winning"}')
         )
 
-    async with _harness(protocol, reply) as (send, bodies, _):
+    async with history_harness(protocol, reply) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 2
@@ -145,10 +159,10 @@ async def test_hidden_tool_cutoff_retries_identical_generation(
 @pytest.mark.asyncio
 async def test_raw_native_messages_hidden_cutoff_retries_and_closes_first() -> None:
     bodies = []
-    first = Wire([_sse(*partial_tool("messages"))])
-    second = Wire([_sse(*tool_events("messages", '{"path":"winning"}'))])
+    first = Wire([messages_sse(*partial_tool("messages"))])
+    second = Wire([messages_sse(*tool_events("messages", '{"path":"winning"}'))])
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 2:
             assert first.closed
@@ -182,14 +196,14 @@ async def test_raw_native_unicode_metadata_keeps_hidden_retry_eligible(
     separator: str,
 ) -> None:
     abandoned = partial_tool("messages")
-    abandoned[0]["message"]["extension"] = "a" + separator + "b"
-    first = Wire([_sse(*abandoned)])
+    object_payload(abandoned[0]["message"])["extension"] = "a" + separator + "b"
+    first = Wire([messages_sse(*abandoned)])
     winner = tool_events("messages", '{"path":"winning"}')
     object_payload(winner[0]["message"])["extension"] = "winner" + separator + "b"
-    second = Wire([_sse(*winner)])
+    second = Wire([messages_sse(*winner)])
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 2:
             assert first.closed
@@ -219,7 +233,7 @@ async def test_raw_native_unicode_metadata_keeps_hidden_retry_eligible(
         await p.cleanup()
 
 
-def _nim_factory():
+def _nim_factory() -> NvidiaNimProvider:
     return NvidiaNimProvider(
         make_provider_config("test", "https://provider.invalid/v1"),
         admission=immediate_admission(max_attempts=3),
@@ -236,13 +250,13 @@ class _FaultingNormalizedStream:
         self.source = source
         self.suppress_terminal = suppress_terminal
 
-    def __aiter__(self):
+    def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self):
+    async def __anext__(self) -> ChatCompletionChunk:
         while True:
             chunk = await anext(self.source)
-            if chunk.choices:
+            if len(chunk.choices) > 0:
                 choice = chunk.choices[0]
                 if self.suppress_terminal and choice.finish_reason is not None:
                     continue
@@ -250,15 +264,15 @@ class _FaultingNormalizedStream:
                     raise RetryableProviderProtocolError("invalid normalized chunk")
             return chunk
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         await self.source.aclose()
 
 
 @pytest.fixture
-def failing_normalizer(monkeypatch: pytest.MonkeyPatch):
+def failing_normalizer(monkeypatch: pytest.MonkeyPatch) -> None:
     def replace_normalize_stream(
         self: object, stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
-    ):
+    ) -> _FaultingNormalizedStream:
         return _FaultingNormalizedStream(stream)
 
     monkeypatch.setattr(
@@ -268,8 +282,8 @@ def failing_normalizer(monkeypatch: pytest.MonkeyPatch):
     )
 
 
-def _rejected_terminal(reason: str | None):
-    first = deepcopy(_events_for("chat")[0])
+def _rejected_terminal(reason: str | None) -> list[JsonObject]:
+    first = deepcopy(events_for("chat")[0])
     object_array(first["choices"])[0]["delta"] = {"role": "assistant"}
     object_array(first["choices"])[0]["finish_reason"] = None
     stopped = deepcopy(first)
@@ -284,7 +298,7 @@ def _rejected_terminal(reason: str | None):
 async def test_normal_chat_stop_survives_normalization_failure(
     wire: WireProtocol, reason: str, failing_normalizer: object
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -295,7 +309,7 @@ async def test_normal_chat_stop_survives_normalization_failure(
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 1
@@ -310,7 +324,7 @@ async def test_normal_chat_stop_survives_normalization_failure(
 async def test_unstopped_normalization_failure_can_retry(
     wire: WireProtocol, failing_normalizer: object
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -321,7 +335,7 @@ async def test_unstopped_normalization_failure_can_retry(
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
@@ -333,7 +347,7 @@ async def test_unstopped_normalization_failure_can_retry(
 async def test_replacement_stop_prevents_third_generation(
     wire: WireProtocol, failing_normalizer: object
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -344,7 +358,7 @@ async def test_replacement_stop_prevents_third_generation(
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
@@ -360,14 +374,14 @@ async def test_concurrent_normalized_requests_keep_stop_evidence_independent(
 ) -> None:
     attempts = {"stopped": 0, "retry": 0}
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         label = object_payload(array_payload(bodies[-1]["messages"])[-1])["content"]
         attempts[string_payload(label)] += 1
         if label == "retry" and attempts[label] > 1:
             return 200, tool_events("chat", '{"path":"winning"}')
         return 200, _rejected_terminal("stop" if label == "stopped" else None)
 
-    async with _harness("chat", reply, chat_provider_factory=_nim_factory) as (
+    async with history_harness("chat", reply, chat_provider_factory=_nim_factory) as (
         send,
         _,
         _,
@@ -378,7 +392,7 @@ async def test_concurrent_normalized_requests_keep_stop_evidence_independent(
                     send(
                         "messages",
                         [{"role": "user", "content": label}],
-                        tools=_tools("messages"),
+                        tools=read_tools("messages"),
                     ),
                     "messages",
                 )
@@ -397,7 +411,7 @@ async def test_raw_stop_survives_normalization_and_later_null_and_empty_choices(
 ) -> None:
     def replace_normalize_stream(
         self: object, stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
-    ):
+    ) -> _FaultingNormalizedStream:
         return _FaultingNormalizedStream(stream, suppress_terminal=True)
 
     monkeypatch.setattr(
@@ -406,15 +420,15 @@ async def test_raw_stop_survives_normalization_and_later_null_and_empty_choices(
         replace_normalize_stream,
     )
     first, terminal = _rejected_terminal("stop")
-    terminal["choices"][0]["delta"] = {"content": ""}
+    object_array(terminal["choices"])[0]["delta"] = {"content": ""}
     usage: JsonObject = {**deepcopy(first), "choices": []}
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, [first, terminal, deepcopy(first), usage]),
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 1
@@ -423,7 +437,7 @@ async def test_raw_stop_survives_normalization_and_later_null_and_empty_choices(
     )
 
 
-def overlapping_tools(protocol: str):
+def overlapping_tools(protocol: str) -> list[JsonValue]:
     complete = load_json_value(
         json.dumps(tool_events(protocol, '{"path":"oldA"}'))
         .replace("call_probe", "call_oldA")
@@ -467,7 +481,7 @@ def overlapping_tools(protocol: str):
 async def test_complete_call_held_by_partial_call_restarts_on_last_attempt(
     protocol: str, wire: WireProtocol
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -478,7 +492,8 @@ async def test_complete_call_held_by_partial_call_restarts_on_last_attempt(
         max_attempts=2,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -491,13 +506,14 @@ async def test_complete_call_held_by_partial_call_restarts_on_last_attempt(
 async def test_hidden_failures_exhaust_one_budget_without_salvage(
     protocol: str, wire: WireProtocol
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda _: (200, overlapping_tools(protocol)),
         max_attempts=2,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -512,7 +528,7 @@ async def test_hidden_failures_exhaust_one_budget_without_salvage(
 async def test_replacement_rejection_before_frames_uses_public_empty_envelope(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         return (
             (200, overlapping_tools(protocol))
             if len(bodies) == 1
@@ -522,9 +538,10 @@ async def test_replacement_rejection_before_frames_uses_public_empty_envelope(
             )
         )
 
-    async with _harness(protocol, reply) as (send, bodies, _):
+    async with history_harness(protocol, reply) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -565,7 +582,7 @@ async def test_typed_upstream_failure_qualifies_before_wire_error(
             "sequence_number": 99,
         }
     )
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -575,7 +592,8 @@ async def test_typed_upstream_failure_qualifies_before_wire_error(
         ),
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == (2 if retryable else 1)
     if retryable:
@@ -603,19 +621,20 @@ async def test_normal_responses_stop_prevents_retry_when_adapter_raises(
         },
     ]
 
-    def adapter(kind: str, payload: JsonObject):
+    def adapter(kind: str, payload: JsonObject) -> JsonObject:
         if kind == terminal:
             raise RetryableProviderProtocolError("terminal adapter rejected snapshot")
         return payload
 
-    async with _harness("responses", lambda _: (200, events)) as (
+    async with history_harness("responses", lambda _: (200, events)) as (
         send,
         bodies,
         transport,
     ):
         transport._event_adapter_factory = lambda: adapter
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1
     assert "call_abandoned" not in result
@@ -638,9 +657,14 @@ async def test_messages_normal_stop_with_open_hidden_block_cannot_retry(
             "usage": {"output_tokens": 10},
         },
     ]
-    async with _harness("messages", lambda _: (200, events)) as (send, bodies, _):
+    async with history_harness("messages", lambda _: (200, events)) as (
+        send,
+        bodies,
+        _,
+    ):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1 and "call_abandoned" not in result
 
@@ -663,7 +687,7 @@ async def test_thinking_behind_abandoned_tool_drains_before_recovery(
             "delta": {"type": "thinking_delta", "thinking": "hidden old reasoning"},
         },
     ]
-    async with _harness(
+    async with history_harness(
         "messages",
         lambda bodies: (
             200,
@@ -673,7 +697,8 @@ async def test_thinking_behind_abandoned_tool_drains_before_recovery(
         ),
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1 and "hidden old reasoning" in result
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -690,21 +715,26 @@ async def test_normal_chat_finish_survives_later_parser_failure(
 ) -> None:
     feed = ChatStreamPresenter.feed
 
-    def rejected_terminal(self: ChatStreamPresenter, chunk: ChatCompletionChunk):
+    def rejected_terminal(
+        self: ChatStreamPresenter, chunk: ChatCompletionChunk
+    ) -> Iterator[StreamOutput]:
         yield from feed(self, chunk)
-        if chunk.choices and chunk.choices[0].finish_reason is not None:
+        if len(chunk.choices) > 0 and chunk.choices[0].finish_reason is not None:
             raise RetryableProviderProtocolError("terminal parsing failed")
 
     monkeypatch.setattr(ChatStreamPresenter, "feed", rejected_terminal)
     terminal = tool_events("chat", "")[-1]
     object_array(terminal["choices"])[0]["finish_reason"] = reason
-    async with _harness("chat", lambda _: (200, [*partial_tool("chat"), terminal])) as (
+    async with history_harness(
+        "chat", lambda _: (200, [*partial_tool("chat"), terminal])
+    ) as (
         send,
         bodies,
         _,
     ):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1
     assert ("call_abandoned" in result) == (reason in {"stop", "tool_calls"})
@@ -736,12 +766,12 @@ async def test_raw_native_published_activity_prevents_clean_retry(kind: str) -> 
     )
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            stream=Wire([_sse(*events)]),
+            stream=Wire([messages_sse(*events)]),
         )
 
     p = provider(reply)
@@ -766,7 +796,7 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
     cache_details: str,
 ) -> None:
     first = partial_tool("messages")
-    first[0]["message"]["usage"] = {
+    object_payload(first[0]["message"])["usage"] = {
         "input_tokens": 1,
         "cache_read_input_tokens": 0,
         "cache_creation_input_tokens": 70,
@@ -799,15 +829,15 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
     winner[-2]["usage"] = {"input_tokens": 25, "output_tokens": 10}
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            stream=Wire([_sse(*(first if len(bodies) < 3 else winner))]),
+            stream=Wire([messages_sse(*(first if len(bodies) < 3 else winner))]),
         )
 
-    p = provider(reply, max_attempts=3)
+    p = provider(reply, admission=immediate_admission(max_attempts=3))
     try:
         result = await delivered(
             p.stream_native_messages(
@@ -826,7 +856,7 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
         )
         assert events[-2].data["usage"] == winner[-2]["usage"]
 
-        async def emitted():
+        async def emitted() -> AsyncIterator[str]:
             yield result
 
         message, error, complete = await aggregate_anthropic_sse_to_message(emitted())
@@ -853,31 +883,31 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
         closes = 0
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             events = partial_tool("messages")
-            yield _sse(events[0])
-            yield _sse(*events[1:])
+            yield messages_sse(events[0])
+            yield messages_sse(*events[1:])
             reading.set()
             await asyncio.Event().wait()
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             self.closes += 1
 
     wire = BlockingWire()
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
 
-    async def release():
+    async def release() -> None:
         releases.append(True)
 
     p = provider(reply)
     try:
-        response = await _response(
+        response = await stream_response(
             "messages",
             p.stream_native_messages(
                 NativeMessagesRequest(native_body(True)),
@@ -889,14 +919,12 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
         if not before_first_read:
             iterator = aiter(response.body_iterator)
 
-            async def read():
+            async def read() -> list[Content]:
                 return [chunk async for chunk in iterator]
 
             task = asyncio.create_task(read())
             await asyncio.wait_for(reading.wait(), 1)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
         await response.aclose()
         await response.aclose()
         assert len(calls) == 1 and wire.closes == 1 and releases == [True]
@@ -906,7 +934,7 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
 
 @pytest.mark.asyncio
 async def test_hidden_retry_keeps_correction_and_uses_its_remaining_budget() -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 400, {
                 "code": "invalid_value",
@@ -917,12 +945,12 @@ async def test_hidden_retry_keeps_correction_and_uses_its_remaining_budget() -> 
             "responses", '{"path":"winning"}'
         )
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         result = await delivered(
             send(
                 "responses",
-                [_native("responses"), {"role": "user", "content": "read"}],
-                tools=_tools("responses"),
+                [native_reasoning("responses"), {"role": "user", "content": "read"}],
+                tools=read_tools("responses"),
             ),
             "responses",
         )

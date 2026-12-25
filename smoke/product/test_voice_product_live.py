@@ -41,7 +41,7 @@ async def test_voice_local_backend_e2e(
         await transcriber.close()
 
     assert isinstance(text, str)
-    assert text.strip()
+    assert text.strip() != ""
 
 
 @pytest.mark.smoke_target("voice")
@@ -69,4 +69,4 @@ async def test_voice_nim_backend_e2e(smoke_config: SmokeConfig, tmp_path: Path) 
         await transcriber.close()
 
     assert isinstance(text, str)
-    assert text.strip()
+    assert text.strip() != ""

@@ -7,8 +7,21 @@ import subprocess
 import tarfile
 import tomllib
 import zipfile
+from datetime import date, datetime, time
 from email.parser import BytesParser
 from pathlib import Path
+
+type TomlValue = (
+    str
+    | int
+    | float
+    | bool
+    | date
+    | datetime
+    | time
+    | list[TomlValue]
+    | dict[str, TomlValue]
+)
 
 MACOS_TEMPLATES = {
     f"src/free_claude_code/assets/macos/fcc-desktop-{architecture}"
@@ -18,19 +31,22 @@ MACOS_TEMPLATES = {
 
 def require_files(names: set[str], expected: set[str]) -> None:
     missing = expected - names
-    if missing:
+    if len(missing) > 0:
         raise ValueError("Missing release files: " + ", ".join(sorted(missing)))
 
 
 def validate(directory: Path, version: str) -> None:
-    project: dict[str, object] = tomllib.loads(
+    project: dict[str, TomlValue] = tomllib.loads(
         Path("pyproject.toml").read_text(encoding="utf-8")
     )["project"]
     name = project["name"]
     if not isinstance(name, str):
         raise ValueError("Release source must declare a project name")
-    if not re.fullmatch(
-        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
+    if (
+        re.fullmatch(
+            r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
+        )
+        is None
     ):
         raise ValueError("Expected a stable MAJOR.MINOR.PATCH release version")
     dynamic = project.get("dynamic")
@@ -98,7 +114,7 @@ def validate(directory: Path, version: str) -> None:
     )
     for template in MACOS_TEMPLATES:
         data = wheel[template.removeprefix("src/")]
-        if not data or data != source[f"{stem}/{template}"]:
+        if data == b"" or data != source[f"{stem}/{template}"]:
             raise ValueError(
                 f"Native template differs between wheel and sdist: {template}"
             )
@@ -127,10 +143,9 @@ class _Arguments(argparse.Namespace):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("--version", required=True)
-    args = _Arguments()
-    parser.parse_args(namespace=args)
+    _ = parser.add_argument("directory", type=Path)
+    _ = parser.add_argument("--version", required=True)
+    args = parser.parse_args(namespace=_Arguments())
     try:
         validate(args.directory, args.version)
     except (

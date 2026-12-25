@@ -1,7 +1,6 @@
 """Native signatures retain their Part association across client protocols."""
 
 from copy import deepcopy
-from typing import Any, cast
 
 import pytest
 
@@ -16,6 +15,7 @@ from free_claude_code.core.history_replay import (
     prepare_history,
 )
 from free_claude_code.core.json_types import JsonObject
+from tests.wire_payload import object_array
 
 ORIGIN = ReplayOrigin(
     "gemini",
@@ -27,7 +27,7 @@ ORIGIN = ReplayOrigin(
 
 
 def test_native_signature_record_round_trip_keeps_every_part() -> None:
-    native: dict[str, Any] = {
+    native: JsonObject = {
         "role": "model",
         "parts": [
             {"text": "editable thought", "thought": True},
@@ -79,21 +79,22 @@ def test_native_signature_parts_survive_history_projection(mode: HistoryMode) ->
         ],
     }
     original = deepcopy(body)
-    result = cast(dict[str, Any], prepare_history(body, ORIGIN, scope=mode))
+    result = prepare_history(body, ORIGIN, scope=mode)
     assert body == original
-    assert {"text": "protected", "thought": True, "thoughtSignature": "sig"} in result[
-        "contents"
-    ][0]["parts"]
-    assert (
-        {"text": "old thought", "thought": True} in result["contents"][0]["parts"]
-    ) == (mode is HistoryMode.ALL)
-    assert ({"text": "current", "thought": True} in result["contents"][2]["parts"]) == (
+    contents = object_array(result["contents"])
+    previous = object_array(contents[0]["parts"])
+    current = object_array(contents[2]["parts"])
+    assert {"text": "protected", "thought": True, "thoughtSignature": "sig"} in previous
+    assert ({"text": "old thought", "thought": True} in previous) == (
+        mode is HistoryMode.ALL
+    )
+    assert ({"text": "current", "thought": True} in current) == (
         mode is not HistoryMode.NONE
     )
 
 
 def test_restore_native_content_from_messages_echo_and_reject_edits() -> None:
-    native: dict[str, Any] = {
+    native: JsonObject = {
         "role": "model",
         "parts": [
             {"text": "thinking", "thought": True},
@@ -109,13 +110,13 @@ def test_restore_native_content_from_messages_echo_and_reject_edits() -> None:
             }
         ]
     }
-    result = cast(dict[str, Any], prepare_history(body, ORIGIN, scope=HistoryMode.NONE))
+    result = prepare_history(body, ORIGIN, scope=HistoryMode.NONE)
     assert result["contents"] == [
         {"role": "model", "parts": [{"text": "answer", "thoughtSignature": "sig"}]}
     ]
     body["contents"][0]["parts"][0]["text"] = "edited"
     with pytest.raises(HistoryReplayError, match="edited"):
-        prepare_history(body, ORIGIN)
+        _ = prepare_history(body, ORIGIN)
 
 
 def test_native_record_does_not_cross_credentials() -> None:
@@ -129,7 +130,7 @@ def test_native_record_does_not_cross_credentials() -> None:
         "gemini", "gemini", ORIGIN.endpoint, "different-key", ORIGIN.model
     )
     with pytest.raises(HistoryReplayError, match="connection"):
-        prepare_history(
+        _ = prepare_history(
             {
                 "contents": [
                     {
@@ -180,14 +181,14 @@ def test_native_gemini_protected_state_is_not_degraded_on_foreign_egress(
         }
     destination = ReplayOrigin("different", protocol, "different", "different", "model")
     with pytest.raises(HistoryReplayError, match="native Gemini"):
-        prepare_history(body, destination)
+        _ = prepare_history(body, destination)
 
 
 @pytest.mark.parametrize("added", [False, True])
 def test_native_signed_call_accepts_only_declared_default_additions(
     added: bool,
 ) -> None:
-    native: dict[str, Any] = {
+    native: JsonObject = {
         "role": "model",
         "parts": [
             {
@@ -242,11 +243,9 @@ def test_native_signed_call_accepts_only_declared_default_additions(
             }
         ],
     }
-    body.pop("tools")
+    del body["tools"]
     if added:
         with pytest.raises(HistoryReplayError, match="edited"):
-            prepare_history(body, ORIGIN)
+            _ = prepare_history(body, ORIGIN)
     else:
-        assert (
-            cast(dict[str, Any], prepare_history(body, ORIGIN))["contents"][0] == native
-        )
+        assert object_array(prepare_history(body, ORIGIN)["contents"])[0] == native

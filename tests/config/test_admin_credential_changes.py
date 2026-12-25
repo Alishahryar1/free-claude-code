@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from free_claude_code.config.admin.persistence import (
+    PreparedAdminUpdate,
     prepare_admin_update,
 )
 from free_claude_code.config.admin.values import MASKED_SECRET, load_config_response
@@ -17,7 +18,7 @@ from tests.wire_payload import object_payload
 
 def prepare(
     updates: Mapping[str, str | None], snapshot: ManagedConfigSnapshot, active: Settings
-):
+) -> PreparedAdminUpdate:
     public = load_config_response(snapshot, revision_key=b"test-revision-key")
     rows = public["fields"]
     assert isinstance(rows, list)

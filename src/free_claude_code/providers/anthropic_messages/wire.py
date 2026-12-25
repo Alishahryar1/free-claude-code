@@ -39,8 +39,8 @@ async def messages_events(
             except StopAsyncIteration:
                 return
             payload = event.data
-            kind = event.event or payload.get("type")
-            if not isinstance(kind, str) or not kind:
+            kind = event.event if event.event != "" else payload.get("type")
+            if not isinstance(kind, str) or kind == "":
                 raise RetryableProviderProtocolError(
                     "Messages stream has an invalid event type."
                 )
@@ -101,7 +101,7 @@ async def messages_status_error(response: httpx.Response) -> httpx.HTTPStatusErr
         if len(body) > limit:
             break
     try:
-        response.raise_for_status()
+        _ = response.raise_for_status()
     except httpx.HTTPStatusError as error:
         attach_upstream_error_body(
             error, bytes(body[:limit]), truncated=len(body) > limit

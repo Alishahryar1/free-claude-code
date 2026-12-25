@@ -4,7 +4,7 @@ import sqlite3
 
 
 def upgrade(connection: sqlite3.Connection) -> None:
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TABLE messaging_trees (
             platform TEXT NOT NULL, chat_id TEXT NOT NULL, root_id TEXT NOT NULL,
             PRIMARY KEY (platform, chat_id, root_id),
@@ -13,7 +13,7 @@ def upgrade(connection: sqlite3.Connection) -> None:
                 DEFERRABLE INITIALLY DEFERRED
         )
     """)
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TABLE messaging_nodes (
             platform TEXT NOT NULL, chat_id TEXT NOT NULL, node_id TEXT NOT NULL,
             root_id TEXT NOT NULL, parent_id TEXT, parent_reference_id TEXT,
@@ -36,7 +36,7 @@ def upgrade(connection: sqlite3.Connection) -> None:
                 DEFERRABLE INITIALLY DEFERRED
         )
     """)
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TABLE messaging_references (
             platform TEXT NOT NULL, chat_id TEXT NOT NULL, reference_id TEXT NOT NULL,
             node_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('prompt','status')),
@@ -47,21 +47,21 @@ def upgrade(connection: sqlite3.Connection) -> None:
                 REFERENCES messaging_nodes(platform, chat_id, node_id) ON DELETE CASCADE
         )
     """)
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TRIGGER messaging_node_parent BEFORE INSERT ON messaging_nodes
         WHEN NEW.parent_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM messaging_nodes WHERE platform = NEW.platform AND chat_id = NEW.chat_id
                 AND root_id = NEW.root_id AND node_id = NEW.parent_id)
         BEGIN SELECT RAISE(ABORT, 'Messaging parent must exist before its child'); END
     """)
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TRIGGER messaging_node_identity BEFORE UPDATE ON messaging_nodes
         WHEN NEW.platform IS NOT OLD.platform OR NEW.chat_id IS NOT OLD.chat_id
             OR NEW.node_id IS NOT OLD.node_id OR NEW.root_id IS NOT OLD.root_id
             OR NEW.parent_id IS NOT OLD.parent_id OR NEW.parent_reference_id IS NOT OLD.parent_reference_id
         BEGIN SELECT RAISE(ABORT, 'Messaging topology is immutable'); END
     """)
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TRIGGER messaging_node_references AFTER INSERT ON messaging_nodes
         BEGIN
             INSERT INTO messaging_references VALUES (NEW.platform, NEW.chat_id, NEW.node_id, NEW.node_id, 'prompt');
@@ -69,7 +69,7 @@ def upgrade(connection: sqlite3.Connection) -> None:
                 WHERE NEW.status_message_id IS NOT NULL;
         END
     """)
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TRIGGER messaging_status_reference AFTER UPDATE OF status_message_id ON messaging_nodes
         WHEN NEW.status_message_id IS NOT OLD.status_message_id
         BEGIN
@@ -79,13 +79,13 @@ def upgrade(connection: sqlite3.Connection) -> None:
                 WHERE NEW.status_message_id IS NOT NULL;
         END
     """)
-    connection.execute(
+    _ = connection.execute(
         "CREATE INDEX messaging_parent ON messaging_nodes(platform, chat_id, parent_id)"
     )
-    connection.execute(
+    _ = connection.execute(
         "CREATE INDEX messaging_parent_reference ON messaging_nodes(platform, chat_id, parent_reference_id, parent_id)"
     )
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TABLE messaging_managed_messages (
             sequence INTEGER PRIMARY KEY, platform TEXT NOT NULL, chat_id TEXT NOT NULL,
             message_id TEXT NOT NULL, ts TEXT NOT NULL,
@@ -94,10 +94,10 @@ def upgrade(connection: sqlite3.Connection) -> None:
             UNIQUE (platform, chat_id, message_id)
         )
     """)
-    connection.execute(
+    _ = connection.execute(
         "CREATE INDEX messaging_message_order ON messaging_managed_messages(platform, chat_id, sequence)"
     )
-    connection.execute("""
+    _ = connection.execute("""
         CREATE TABLE messaging_legacy_import (
             source TEXT PRIMARY KEY NOT NULL CHECK (source = 'sessions.json'),
             outcome TEXT NOT NULL CHECK (outcome IN ('complete','partial','unreadable','absent')),

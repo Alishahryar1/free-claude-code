@@ -31,15 +31,15 @@ class MockMessage:
 
 
 class MockBlock:
-    def __init__(self, **kwargs: object):
+    def __init__(self, **kwargs: JsonValue) -> None:
         for k, v in kwargs.items():
             setattr(self, k, v)
         self._data = kwargs
 
-    def model_dump(self, **kwargs: object):
+    def model_dump(self, **kwargs: object) -> JsonObject:
         return dict(self._data)
 
-    def get(self, key: str, default: JsonValue = None):
+    def get(self, key: str, default: JsonValue = None) -> JsonValue:
         return self._data.get(key, default)
 
 
@@ -90,15 +90,17 @@ def test_convert_tools() -> None:
     assert len(result) == 2
 
     assert result[0]["type"] == "function"
-    assert result[0]["function"]["name"] == "get_weather"
-    assert result[0]["function"]["description"] == "Get weather"
-    assert result[0]["function"]["parameters"] == {
+    weather = object_payload(result[0]["function"])
+    assert weather["name"] == "get_weather"
+    assert weather["description"] == "Get weather"
+    assert weather["parameters"] == {
         "type": "object",
         "properties": {"loc": {"type": "string"}},
     }
 
-    assert result[1]["function"]["name"] == "calculator"
-    assert result[1]["function"]["description"] == ""  # Check default empty string
+    calculator = object_payload(result[1]["function"])
+    assert calculator["name"] == "calculator"
+    assert calculator["description"] == ""  # Check default empty string
 
 
 def test_convert_tool_without_input_schema_uses_empty_object_schema() -> None:
@@ -161,6 +163,70 @@ def test_openai_build_materializes_auto_tool_choice_when_tools_are_declared() ->
     body = build_base_request_body(request)
 
     assert body["tool_choice"] == "auto"
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "expected_choice"),
+    [
+        ({"type": "auto", "disable_parallel_tool_use": True}, "auto"),
+        ({"type": "any", "disable_parallel_tool_use": True}, "required"),
+        (
+            {"type": "tool", "name": "echo", "disable_parallel_tool_use": True},
+            {"type": "function", "function": {"name": "echo"}},
+        ),
+    ],
+)
+def test_openai_build_forwards_disable_parallel_tool_use(
+    tool_choice: JsonObject, expected_choice: JsonValue
+) -> None:
+    request = MessagesRequest.model_validate(
+        {
+            "model": "model",
+            "messages": [{"role": "user", "content": "Use the echo tool."}],
+            "tools": [
+                {
+                    "name": "echo",
+                    "description": "Echo a value.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                    },
+                }
+            ],
+            "tool_choice": tool_choice,
+        }
+    )
+
+    body = build_base_request_body(request)
+
+    assert body["tool_choice"] == expected_choice
+    assert body["parallel_tool_calls"] is False
+
+
+def test_openai_build_leaves_parallel_tool_calls_to_upstream_default() -> None:
+    request = MessagesRequest.model_validate(
+        {
+            "model": "model",
+            "messages": [{"role": "user", "content": "Use the echo tool."}],
+            "tools": [
+                {
+                    "name": "echo",
+                    "description": "Echo a value.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                    },
+                }
+            ],
+            "tool_choice": {"type": "auto", "disable_parallel_tool_use": False},
+        }
+    )
+
+    body = build_base_request_body(request)
+
+    assert "parallel_tool_calls" not in body
 
 
 def test_openai_build_omits_tool_choice_when_tools_are_absent() -> None:
@@ -382,7 +448,7 @@ def test_convert_assistant_thinking_tool_use_replays_top_level_reasoning() -> No
     assert result[0]["content"] == ""
     assert result[0]["reasoning_content"] == "I should call the tool."
     assert "<think>" not in result[0]["content"]
-    assert result[0]["tool_calls"][0]["id"] == "call_reasoning"
+    assert object_array(result[0]["tool_calls"])[0]["id"] == "call_reasoning"
 
 
 def test_convert_assistant_tool_use_replays_ollama_reasoning_field() -> None:
@@ -406,7 +472,7 @@ def test_convert_assistant_tool_use_replays_ollama_reasoning_field() -> None:
 
     assert result[0]["reasoning"] == "Call the tool."
     assert "reasoning_content" not in result[0]
-    assert result[0]["tool_calls"][0]["id"] == "call_1"
+    assert object_array(result[0]["tool_calls"])[0]["id"] == "call_1"
 
 
 def test_convert_assistant_empty_thinking_replays_empty_reasoning_content() -> None:
@@ -454,7 +520,7 @@ def test_convert_assistant_tool_use_replays_empty_reasoning_content() -> None:
 
     assert result[0]["content"] == ""
     assert result[0]["reasoning_content"] == ""
-    assert result[0]["tool_calls"][0]["id"] == "call_empty"
+    assert object_array(result[0]["tool_calls"])[0]["id"] == "call_empty"
 
 
 def _convert_tool_turn(
@@ -572,7 +638,7 @@ def test_convert_assistant_message_thinking_uses_native_field() -> None:
 
     assert len(result) == 1
     assert result[0]["reasoning_content"] == "I need to calculate this."
-    assert "<think>" not in result[0]["content"]
+    assert "<think>" not in string_payload(result[0]["content"])
     assert result[0]["content"] == "The answer is 4."
 
 
@@ -616,9 +682,9 @@ def test_convert_assistant_message_tool_use() -> None:
     assert len(result) == 2
     msg = result[0]
     assert msg["role"] == "assistant"
-    assert "I will call the tool." in msg["content"]
+    assert "I will call the tool." in string_payload(msg["content"])
     assert "tool_calls" in msg
-    tool_calls: list[JsonObject] = msg["tool_calls"]
+    tool_calls = object_array(msg["tool_calls"])
     assert len(tool_calls) == 1
     tc = tool_calls[0]
     assert tc["id"] == "call_1"
@@ -647,7 +713,7 @@ def test_convert_assistant_tool_use_preserves_extra_content() -> None:
     ]
     result = AnthropicToOpenAIConverter.convert_messages(messages)
 
-    assert result[0]["tool_calls"][0]["extra_content"] == {
+    assert object_array(result[0]["tool_calls"])[0]["extra_content"] == {
         "google": {"thought_signature": "sig"}
     }
 
@@ -681,7 +747,7 @@ def test_convert_assistant_message_tool_use_no_text() -> None:
     assert (
         result[0]["content"] == ""
     )  # Should be empty string, not space, because tools exist
-    tool_calls: list[JsonObject] = result[0]["tool_calls"]
+    tool_calls = object_array(result[0]["tool_calls"])
     assert len(tool_calls) == 1
 
 
@@ -709,7 +775,7 @@ def test_convert_mixed_blocks_and_types_and_roles() -> None:
     assert len(result) == 4
     assert result[0]["role"] == "user"
     assert result[1]["reasoning_content"] == "Thinking..."
-    assert result[2]["tool_calls"][0]["id"] == "t1"
+    assert object_array(result[2]["tool_calls"])[0]["id"] == "t1"
 
 
 # --- Edge Cases ---
@@ -736,7 +802,8 @@ def test_input_not_dict() -> None:
     result = AnthropicToOpenAIConverter.convert_messages(messages)
     # The converter calls json.dumps(tool_input) if dict, else str(tool_input)
     # So it should be "some_string"
-    assert result[0]["tool_calls"][0]["function"]["arguments"] == "some_string"
+    call = object_array(result[0]["tool_calls"])[0]
+    assert object_payload(call["function"])["arguments"] == "some_string"
 
 
 # --- Parametrized Edge Case Tests ---
@@ -793,7 +860,7 @@ def test_convert_assistant_message_unknown_block_type() -> None:
     messages = [MockMessage("assistant", content)]
     result = AnthropicToOpenAIConverter.convert_messages(messages)
     assert len(result) == 1
-    assert "visible" in result[0]["content"]
+    assert "visible" in string_payload(result[0]["content"])
 
 
 def test_convert_tool_use_none_input() -> None:
@@ -838,7 +905,7 @@ def test_convert_assistant_interleaved_order_preserved() -> None:
     msg = result[0]
     assert msg["content"] == "Here is the answer."
     assert msg["reasoning_content"] == "First thought.\nSecond thought."
-    tool_calls: list[JsonObject] = msg["tool_calls"]
+    tool_calls = object_array(msg["tool_calls"])
     assert len(tool_calls) == 1
 
 
@@ -959,7 +1026,8 @@ def test_convert_user_message_canonicalizes_equivalent_base64(data: str) -> None
 
     result = AnthropicToOpenAIConverter.convert_messages(messages)
 
-    assert result[0]["content"][0]["image_url"]["url"] == (
+    image = object_array(result[0]["content"])[0]
+    assert object_payload(image["image_url"])["url"] == (
         "data:image/png;base64,aGVsbG8="
     )
 
@@ -1009,7 +1077,7 @@ def test_convert_image_tool_result_to_schema_valid_chat_history() -> None:
         },
         {"type": "image_url", "image_url": {"url": image_url}},
     ]
-    assert image_url not in result[1]["content"]
+    assert image_url not in string_payload(result[1]["content"])
 
 
 def test_convert_mixed_image_tool_result_preserves_part_order_once() -> None:
@@ -1058,7 +1126,7 @@ def test_convert_mixed_image_tool_result_preserves_part_order_once() -> None:
             part.get("text") == "before"
             for message in result
             if isinstance(message.get("content"), list)
-            for part in message["content"]
+            for part in object_array(message["content"])
         )
         == 1
     )
@@ -1153,7 +1221,7 @@ def test_convert_image_tool_result_precedes_following_user_text() -> None:
 
     result = AnthropicToOpenAIConverter.convert_messages(messages)
 
-    assert result[3]["content"][-1] == {
+    assert object_array(result[3]["content"])[-1] == {
         "type": "text",
         "text": "Now describe it.",
     }
@@ -1187,7 +1255,7 @@ def test_convert_image_tool_result_rejects_unportable_source_safely(
     ]
 
     with pytest.raises(OpenAIConversionError) as exc_info:
-        AnthropicToOpenAIConverter.convert_messages(messages)
+        _ = AnthropicToOpenAIConverter.convert_messages(messages)
 
     assert "SECRET_BAD" not in str(exc_info.value)
 
@@ -1293,7 +1361,7 @@ def test_convert_user_message_rejects_unconvertible_image_sources(
     messages = [MockMessage("user", [MockBlock(type="image", source=source)])]
 
     with pytest.raises(OpenAIConversionError, match=error):
-        AnthropicToOpenAIConverter.convert_messages(messages)
+        _ = AnthropicToOpenAIConverter.convert_messages(messages)
 
 
 def test_convert_assistant_text_after_tool_use_requires_matching_tool_result() -> None:
@@ -1304,7 +1372,7 @@ def test_convert_assistant_text_after_tool_use_requires_matching_tool_result() -
     ]
     messages = [MockMessage("assistant", content)]
     with pytest.raises(OpenAIConversionError, match="missing tool_result"):
-        AnthropicToOpenAIConverter.convert_messages(messages)
+        _ = AnthropicToOpenAIConverter.convert_messages(messages)
 
 
 def test_convert_assistant_text_after_tool_use_inserts_after_tool_results() -> None:
@@ -1333,7 +1401,7 @@ def test_convert_assistant_text_after_tool_use_inserts_after_tool_results() -> N
     assert result[2] == {"role": "assistant", "content": "Post-tool commentary"}
 
 
-def _completed_single_tool_turn(*, user_text: str | None = None):
+def _completed_single_tool_turn(*, user_text: str | None = None) -> list[MockMessage]:
     result_blocks = [
         MockBlock(
             type="tool_result",
@@ -1381,7 +1449,7 @@ def test_unrelated_user_text_before_tool_result_is_buffered_after_closed_tool_tu
         "assistant",
         "user",
     ]
-    assert result[0]["tool_calls"][0]["id"] == "call_z"
+    assert object_array(result[0]["tool_calls"])[0]["id"] == "call_z"
     assert result[1]["tool_call_id"] == "call_z"
     assert result[2] == {"role": "assistant", "content": " "}
     assert result[3]["content"] == "Please also summarize it."
@@ -1520,7 +1588,7 @@ def test_unrelated_assistant_text_before_tool_result_is_buffered_until_after_too
         "tool",
         "assistant",
     ]
-    assert result[0]["tool_calls"][0]["id"] == "call_z"
+    assert object_array(result[0]["tool_calls"])[0]["id"] == "call_z"
     assert result[1]["tool_call_id"] == "call_z"
     assert result[2]["content"] == "Waiting for the result."
 
@@ -1594,9 +1662,9 @@ def test_nested_pending_tool_use_waits_for_its_own_tool_result_before_deferred_t
         "tool",
         "assistant",
     ]
-    assert result[0]["tool_calls"][0]["id"] == "call_a"
+    assert object_array(result[0]["tool_calls"])[0]["id"] == "call_a"
     assert result[1]["tool_call_id"] == "call_a"
-    assert result[2]["tool_calls"][0]["id"] == "call_b"
+    assert object_array(result[2]["tool_calls"])[0]["id"] == "call_b"
     assert result[3]["tool_call_id"] == "call_b"
     assert result[4]["content"] == "Post-call-b commentary"
 
@@ -1632,9 +1700,9 @@ def test_nested_pending_uses_early_nested_tool_result_after_outer_result() -> No
         "tool",
         "assistant",
     ]
-    assert result[0]["tool_calls"][0]["id"] == "call_a"
+    assert object_array(result[0]["tool_calls"])[0]["id"] == "call_a"
     assert result[1]["tool_call_id"] == "call_a"
-    assert result[2]["tool_calls"][0]["id"] == "call_b"
+    assert object_array(result[2]["tool_calls"])[0]["id"] == "call_b"
     assert result[3]["tool_call_id"] == "call_b"
     assert result[4]["content"] == "Post-call-b commentary"
 
@@ -1789,7 +1857,7 @@ def test_openai_build_rejects_unknown_top_level_extras() -> None:
         }
     )
     with pytest.raises(OpenAIConversionError, match="top-level request fields"):
-        build_base_request_body(req)
+        _ = build_base_request_body(req)
 
 
 @pytest.mark.parametrize(
@@ -1813,7 +1881,7 @@ def test_convert_hosted_tool_history_preserves_results_and_rejects_active_calls(
     assert isinstance(content, list)
     if content[0].get("type") == "server_tool_use":
         with pytest.raises(OpenAIConversionError, match="active server tool"):
-            AnthropicToOpenAIConverter.convert_messages(messages)
+            _ = AnthropicToOpenAIConverter.convert_messages(messages)
     else:
         result = AnthropicToOpenAIConverter.convert_messages(messages)
-        assert "[Earlier tool record]" in result[0]["content"]
+        assert "[Earlier tool record]" in string_payload(result[0]["content"])

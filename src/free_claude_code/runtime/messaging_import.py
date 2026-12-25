@@ -5,10 +5,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any
 
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonValue, load_json_value
+from free_claude_code.core.text import display_text
 from free_claude_code.messaging.trees import (
+    ConversationSnapshot,
     TreeIdentity,
     TreeSnapshot,
     normalize_tree_snapshot,
@@ -26,9 +27,9 @@ class LegacyData:
     messages: list[tuple[str, str, str, str, str, str]] = field(default_factory=list)
     skipped: int = 0
 
-    def reject(self) -> None:
+    def reject(self, count: int = 1) -> None:
         self.outcome = "partial"
-        self.skipped += 1
+        self.skipped += count
 
 
 def read_legacy(path: Path) -> LegacyData:
@@ -52,20 +53,12 @@ def read_legacy(path: Path) -> LegacyData:
         candidates = list(candidates.values())
     if not isinstance(candidates, list):
         result.reject()
-        candidates = list[object]()
-    # Historical JSON loading used the last duplicate tree identity.
-    decoded: dict[TreeIdentity, TreeSnapshot] = {}
-    for candidate in candidates:
-        try:
-            snapshot = TreeSnapshot.from_json(candidate)
-            if snapshot is None:
-                raise ValueError("Missing tree scope")
-            if snapshot.identity in decoded:
-                result.reject()
-            decoded[snapshot.identity] = snapshot
-        except KeyError, TypeError, ValueError:
-            result.reject()
-    for snapshot in decoded.values():
+        candidates = list[JsonValue]()
+    decoded = ConversationSnapshot.from_legacy_trees(candidates)
+    skipped = len(candidates) - len(decoded.trees)
+    if skipped > 0:
+        result.reject(skipped)
+    for snapshot in decoded.trees.values():
         try:
             normalized = normalize_tree_snapshot(snapshot)
             result.trees[normalized.identity] = normalized
@@ -74,7 +67,7 @@ def read_legacy(path: Path) -> LegacyData:
     messages = raw.get("managed_messages", raw.get("message_log", {}))
     if not isinstance(messages, dict):
         result.reject()
-        messages = dict[str, object]()
+        messages = dict[str, JsonValue]()
     for chat_key, items in messages.items():
         if (
             not isinstance(chat_key, str)
@@ -94,18 +87,21 @@ def read_legacy(path: Path) -> LegacyData:
 
 
 def _message(
-    platform: str, chat_id: str, item: Any
+    platform: str, chat_id: str, item: JsonValue
 ) -> tuple[str, str, str, str, str, str] | None:
     if not isinstance(item, dict) or item.get("message_id") is None:
         return None
-    direction, kind = str(item.get("direction") or ""), str(item.get("kind") or "")
-    if direction not in {"in", "out"} or not kind:
+    direction, kind = (
+        display_text(item.get("direction")),
+        display_text(item.get("kind")),
+    )
+    if direction not in {"in", "out"} or kind == "":
         return None
     return (
         platform,
         chat_id,
         str(item["message_id"]),
-        str(item.get("ts") or ""),
+        display_text(item.get("ts")),
         direction,
         kind,
     )
@@ -115,16 +111,20 @@ async def import_legacy(database: SQLiteDatabase, path: Path) -> str | None:
     return await database.work(lambda: _import_legacy(database, path))
 
 
-def _try_import(connection: sqlite3.Connection, write: Callable[[], object]) -> bool:
+def _try_import(
+    connection: sqlite3.Connection, write: Callable[[], sqlite3.Cursor | None]
+) -> bool:
     """Reject one damaged unit without publishing part of a tree or its references."""
-    connection.execute("SAVEPOINT legacy_record")
+    connection.execute("SAVEPOINT legacy_record").close()
     try:
-        write()
+        cursor = write()
+        if cursor is not None:
+            cursor.close()
     except sqlite3.IntegrityError, UnicodeEncodeError:
-        connection.execute("ROLLBACK TO legacy_record")
-        connection.execute("RELEASE legacy_record")
+        connection.execute("ROLLBACK TO legacy_record").close()
+        connection.execute("RELEASE legacy_record").close()
         return False
-    connection.execute("RELEASE legacy_record")
+    connection.execute("RELEASE legacy_record").close()
     return True
 
 
@@ -147,7 +147,7 @@ def _import_legacy(database: SQLiteDatabase, path: Path) -> str | None:
                     (snapshot.scope.platform, snapshot.scope.chat_id, reference)
                     for reference in snapshot.lookup_ids()
                 }
-                if scoped & references or not _try_import(
+                if not scoped.isdisjoint(references) or not _try_import(
                     connection, partial(write_tree, connection, snapshot)
                 ):
                     data.reject()
@@ -180,7 +180,7 @@ def _import_legacy(database: SQLiteDatabase, path: Path) -> str | None:
                     data.skipped,
                     int(complete),
                 ),
-            )
+            ).close()
             return complete
 
         complete = database.execute(commit)

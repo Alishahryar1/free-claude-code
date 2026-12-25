@@ -1,10 +1,12 @@
 """The supported GenerateContent contract, independent of any client harness."""
 
-from collections.abc import Mapping
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
+
+from free_claude_code.core.json_types import is_wire_mapping
+from free_claude_code.core.text import text_or
 
 from ..anthropic.image_sources import portable_anthropic_image_url
 from ..json_types import JsonObject
@@ -23,10 +25,10 @@ class GeminiModel(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def protocol_fields(cls, value: object) -> object:
-        if not isinstance(value, Mapping):
+        if not is_wire_mapping(value):
             return value
         for name, field in cls.model_fields.items():
-            alias = field.alias or name
+            alias = text_or(field.alias, name)
             if alias != name and name in value and alias in value:
                 raise ValueError(f"Duplicate protocol field: {alias}")
         # ProtoJSON null means absent for protocol fields. Arbitrary JSON objects
@@ -40,7 +42,7 @@ class InlineData(GeminiModel):
 
     @model_validator(mode="after")
     def valid_image(self) -> Self:
-        portable_anthropic_image_url(self.source())
+        _ = portable_anthropic_image_url(self.source())
         return self
 
     def source(self) -> JsonObject:
@@ -103,6 +105,11 @@ class FunctionDeclaration(GeminiModel):
     description: str | None = None
     parameters: JsonObject | None = None
     parameters_json_schema: JsonObject | None = None
+    # Only Gemini upstreams receive these. Clients may wrap the described value
+    # inside functionResponse.response, so another protocol's schema for the exact
+    # tool output would be wrong.
+    response: JsonObject | None = None
+    response_json_schema: JsonObject | None = None
 
     @model_validator(mode="after")
     def one_schema(self) -> Self:
@@ -110,6 +117,8 @@ class FunctionDeclaration(GeminiModel):
             raise ValueError(
                 "parameters and parametersJsonSchema are mutually exclusive"
             )
+        if self.response is not None and self.response_json_schema is not None:
+            raise ValueError("response and responseJsonSchema are mutually exclusive")
         return self
 
 
@@ -123,7 +132,7 @@ class FunctionCallingConfig(GeminiModel):
 
     @model_validator(mode="after")
     def allowed_mode(self) -> Self:
-        if self.allowed_function_names and self.mode != "ANY":
+        if len(self.allowed_function_names) > 0 and self.mode != "ANY":
             raise ValueError("allowedFunctionNames requires ANY mode")
         return self
 
@@ -239,7 +248,7 @@ class GeminiRequest(GeminiModel):
 
     @model_validator(mode="after")
     def validate_request(self) -> Self:
-        if not self.model.strip():
+        if self.model.strip() == "":
             raise ValueError("Model must not be blank")
         if self.system_instruction is not None and any(
             part.text is None or part.thought or part.thought_signature is not None
@@ -256,7 +265,7 @@ class GeminiRequest(GeminiModel):
         config = self.tool_config.function_calling_config
         if any(name not in names for name in config.allowed_function_names):
             raise ValueError("allowedFunctionNames must name declared functions")
-        if config.mode == "ANY" and not names:
+        if config.mode == "ANY" and len(names) == 0:
             raise ValueError("ANY function calling requires declared functions")
         return self
 

@@ -5,7 +5,6 @@ import platform
 import re
 import shutil
 import subprocess
-from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -19,6 +18,7 @@ from free_claude_code.config.provider_catalog import PROVIDER_CATALOG, ProviderA
 from free_claude_code.config.server_urls import local_proxy_root_url
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
+from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 from free_claude_code.harnesses import (
     claude_desktop_integration,
@@ -43,6 +43,8 @@ RUNTIME_FIELDS = (
     "provider_rate_limit",
     "provider_rate_window",
     "provider_max_concurrency",
+    "nim_session_fair_scheduler",
+    "provider_auto_recovery",
     "provider_max_attempts",
     "http_read_timeout",
     "http_write_timeout",
@@ -71,6 +73,29 @@ ROUTING_FIELDS = (
     "model_sonnet",
     "model_haiku",
     "model_fallbacks",
+    "auto_restarter_model",
+    "auto_prompter_model",
+    "safety_classifier_model",
+)
+AUTOMATION_FIELDS = (
+    "auto_restarter_enabled",
+    "auto_restarter_base_delay_seconds",
+    "auto_restarter_max_delay_seconds",
+    "auto_restarter_max_consecutive_5xx",
+    "auto_restarter_restart_server",
+    "auto_prompter_enabled",
+    "auto_prompter_base_delay_seconds",
+    "auto_prompter_max_delay_seconds",
+    "auto_prompter_plan_enabled",
+    "auto_prompter_plan_discovery_mode",
+    "auto_prompter_plan_max_iterations",
+)
+SAFETY_FIELDS = (
+    "safety_classifier_enabled",
+    "safety_classifier_policy",
+    "safety_classifier_routing",
+    "safety_classifier_disable_all_checks",
+    "safety_classifier_bypass",
 )
 REASONING_FIELDS = (
     "reasoning_policy",
@@ -91,6 +116,8 @@ EXCLUDED_FIELDS = {
     "discord_bot_token",
     "allowed_discord_channels",
     "allowed_dir",
+    "editor_model_profiles",
+    "safety_classifier_allow_list",
 }
 URL_FIELDS = {"telegram_proxy_url"}
 HARNESS_NAMES = (
@@ -112,22 +139,32 @@ _VERSION = re.compile(
 
 def classified_settings() -> set[str]:
     return (
-        set(RUNTIME_FIELDS + ROUTING_FIELDS + REASONING_FIELDS + WEB_FIELDS)
+        set(
+            RUNTIME_FIELDS
+            + ROUTING_FIELDS
+            + AUTOMATION_FIELDS
+            + SAFETY_FIELDS
+            + REASONING_FIELDS
+            + WEB_FIELDS
+        )
         | EXCLUDED_FIELDS
         | URL_FIELDS
         | {"providers", "custom_providers"}
     )
 
 
-def _url_summary(value: str | None) -> dict[str, Any]:
+def _url_summary(value: str | None) -> JsonObject:
     origin = None
-    if value:
+    if value not in (None, ""):
         try:
             parsed = urlsplit(value)
-            if (
-                parsed.scheme in {"http", "https", "socks5", "socks5h", "socks4"}
-                and parsed.hostname
-            ):
+            if parsed.scheme in {
+                "http",
+                "https",
+                "socks5",
+                "socks5h",
+                "socks4",
+            } and parsed.hostname not in (None, ""):
                 host = parsed.hostname
                 if ":" in host:
                     host = f"[{host}]"
@@ -139,7 +176,7 @@ def _url_summary(value: str | None) -> dict[str, Any]:
     return {"configured": bool(value), "origin": origin}
 
 
-def settings_report(settings: Settings, accounts: dict[str, str]) -> dict[str, Any]:
+def settings_report(settings: Settings, accounts: dict[str, str]) -> JsonObject:
     referenced = referenced_provider_ids(settings)
     providers: dict[str, JsonObject] = {}
     for name, descriptor in sorted(PROVIDER_CATALOG.items()):
@@ -149,13 +186,13 @@ def settings_report(settings: Settings, accounts: dict[str, str]) -> dict[str, A
             configured = account == "connected" if account != "unavailable" else None
         row: JsonObject = {"configured": configured, "referenced": name in referenced}
         if descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT:
-            row["saved_connection"] = account or "unavailable"
+            row["saved_connection"] = text_or(account, "unavailable")
         provider = settings.providers[name]
-        if descriptor.base_url_env:
+        if descriptor.base_url_env not in (None, ""):
             row["base_url"] = _url_summary(
-                provider.base_url or descriptor.default_base_url
+                text_or(provider.base_url, descriptor.default_base_url)
             )
-        if descriptor.proxy_env:
+        if descriptor.proxy_env not in (None, ""):
             row["proxy"] = _url_summary(provider.proxy)
         if name == "vertex":
             row["location"] = provider.options["location"]
@@ -178,6 +215,8 @@ def settings_report(settings: Settings, accounts: dict[str, str]) -> dict[str, A
         "providers": providers,
         "runtime": runtime,
         "model_routing": settings.model_dump(mode="json", include=set(ROUTING_FIELDS)),
+        "automation": {name: getattr(settings, name) for name in AUTOMATION_FIELDS},
+        "safety": {name: getattr(settings, name) for name in SAFETY_FIELDS},
         "reasoning": {name: getattr(settings, name) for name in REASONING_FIELDS},
         "web_tools": {name: getattr(settings, name) for name in WEB_FIELDS},
     }
@@ -219,7 +258,7 @@ def integration_report(settings: Settings) -> dict[str, JsonObject]:
     return result
 
 
-def probe_harness(binary: str, args: tuple[str, ...]) -> dict[str, Any]:
+def probe_harness(binary: str, args: tuple[str, ...]) -> JsonObject:
     path = shutil.which(binary)
     result: JsonObject = {
         "installed": path is not None,
@@ -251,8 +290,8 @@ def probe_harness(binary: str, args: tuple[str, ...]) -> dict[str, Any]:
         else:
             output = f"{output}\n{probe.stderr}"
         match = _VERSION.search(output) if isinstance(output, str) else None
-        result["version"] = match[1] if match else None
-        result["status"] = "available" if match else "unrecognized_version"
+        result["version"] = match[1] if match is not None else None
+        result["status"] = "available" if match is not None else "unrecognized_version"
     except subprocess.TimeoutExpired:
         result["status"] = "timeout"
     except OSError:
@@ -262,8 +301,8 @@ def probe_harness(binary: str, args: tuple[str, ...]) -> dict[str, Any]:
     return result
 
 
-def harness_report() -> dict[str, Any]:
-    result = {}
+def harness_report() -> dict[str, JsonObject]:
+    result: dict[str, JsonObject] = {}
     from free_claude_code.cli.launchers.runner import HarnessSpec
 
     for name in HARNESS_NAMES:
@@ -273,16 +312,16 @@ def harness_report() -> dict[str, Any]:
             raise TypeError(f"Invalid harness specification for {name}")
         args = (
             tuple(spec.compatibility_check.args)
-            if spec.compatibility_check
+            if spec.compatibility_check is not None
             else ("--version",)
         )
         result[name] = probe_harness(spec.binary_name, args)
     return result
 
 
-def model_discovery_report(settings: Settings) -> dict[str, Any]:
+def model_discovery_report(settings: Settings) -> JsonObject:
     """Read a safe snapshot from an existing local server without refreshing it."""
-    unavailable = {"status": "unavailable", "source": "running_server"}
+    unavailable: JsonObject = {"status": "unavailable", "source": "running_server"}
     try:
         url = local_proxy_root_url(settings)
         if urlsplit(url).hostname not in {"127.0.0.1", "localhost", "::1"}:
@@ -293,8 +332,7 @@ def model_discovery_report(settings: Settings) -> dict[str, Any]:
             trust_env=False,
             follow_redirects=False,
         )
-        response.raise_for_status()
-        payload: JsonValue = response.json()
+        payload: JsonValue = response.raise_for_status().json()
     except httpx.HTTPError, httpx.InvalidURL, ValueError:
         return unavailable
     if not isinstance(payload, dict) or payload.get("status") != "running":
@@ -307,8 +345,9 @@ def model_discovery_report(settings: Settings) -> dict[str, Any]:
         return unavailable
     providers = {}
     for provider_id, state in states.items():
-        if provider_id not in PROVIDER_CATALOG and not re.fullmatch(
-            r"custom_[a-f0-9]{32}", provider_id
+        if (
+            provider_id not in PROVIDER_CATALOG
+            and re.fullmatch(r"custom_[a-f0-9]{32}", provider_id) is None
         ):
             continue
         if state not in ("starting", "ready", "failed", "unavailable"):
@@ -320,7 +359,7 @@ def model_discovery_report(settings: Settings) -> dict[str, Any]:
     return {"status": "available", "source": "running_server", "providers": providers}
 
 
-def collect_report() -> dict[str, Any]:
+def collect_report() -> JsonObject:
     configuration = {
         "source": "saved_config_with_process_overrides",
         "status": "available",

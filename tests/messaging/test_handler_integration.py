@@ -1,6 +1,6 @@
 import asyncio
-from collections.abc import Sequence
-from unittest.mock import AsyncMock, MagicMock
+from collections.abc import AsyncIterator, Sequence
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -9,18 +9,26 @@ from free_claude_code.messaging.models import MessageScope
 from free_claude_code.messaging.trees import MessageState
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.fixture_types import IncomingMessageFactory
+from tests.messaging.doubles import (
+    MockCliManager,
+    MockCliSession,
+    MockMessagingStore,
+    MockPlatform,
+)
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat_1")
 
 
 @pytest.fixture
 def handler_integration(
-    mock_platform: MagicMock, mock_cli_manager: MagicMock, mock_session_store: AsyncMock
-):
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
+) -> MessagingWorkflow:
     return MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
 
 
-async def _events(events: Sequence[JsonObject]):
+async def _events(events: Sequence[JsonObject]) -> AsyncIterator[JsonObject]:
     for event in events:
         yield event
 
@@ -36,12 +44,12 @@ async def _wait_for_idle(handler: MessagingWorkflow) -> None:
 @pytest.mark.asyncio
 async def test_full_conversation_flow_single_user(
     handler_integration: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_platform.queue_send_message = AsyncMock(side_effect=["s1", "s2"])
-    root_session = MagicMock()
+    root_session = MockCliSession()
     root_session.start_task.return_value = _events(
         [
             {"type": "session_info", "session_id": "sess1"},
@@ -52,7 +60,7 @@ async def test_full_conversation_flow_single_user(
             {"type": "exit", "code": 0, "stderr": None},
         ]
     )
-    reply_session = MagicMock()
+    reply_session = MockCliSession()
     reply_session.start_task.return_value = _events(
         [
             {"type": "session_info", "session_id": "sess2"},
@@ -98,19 +106,19 @@ async def test_full_conversation_flow_single_user(
 @pytest.mark.asyncio
 async def test_error_propagation_chain(
     handler_integration: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     started = asyncio.Event()
     release_error = asyncio.Event()
 
-    async def failing_events():
+    async def failing_events() -> AsyncIterator[JsonObject]:
         started.set()
         await release_error.wait()
         yield {"type": "error", "error": {"message": "failed"}}
 
-    session = MagicMock()
+    session = MockCliSession()
     session.start_task.return_value = failing_events()
     mock_cli_manager.get_or_create_session.return_value = (session, "sess1", False)
     mock_platform.queue_send_message = AsyncMock(side_effect=["s1", "s2"])
@@ -129,22 +137,19 @@ async def test_error_propagation_chain(
     child = await handler_integration.tree_queue.get_node(_SCOPE, "m2")
     assert root is not None and root.state is MessageState.ERROR
     assert child is not None and child.state is MessageState.ERROR
-    rendered = "\n".join(
-        call.args[2] for call in mock_platform.queue_edit_message.call_args_list
-    )
-    assert "Parent task failed" in rendered
+    assert any("Parent task failed" in text for text in mock_platform.edit_texts)
 
 
 @pytest.mark.asyncio
 async def test_different_trees_process_independently(
     handler_integration: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
-    session_one = MagicMock()
+    session_one = MockCliSession()
     session_one.start_task.return_value = _events([{"type": "exit", "code": 0}])
-    session_two = MagicMock()
+    session_two = MockCliSession()
     session_two.start_task.return_value = _events([{"type": "exit", "code": 0}])
     mock_cli_manager.get_or_create_session.side_effect = [
         (session_one, "s1", False),

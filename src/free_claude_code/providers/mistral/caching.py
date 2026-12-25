@@ -33,13 +33,11 @@ MISTRAL_SESSION_HEADER_NAMES: tuple[str, ...] = (
 
 def extract_mistral_affinity_key(headers: Mapping[str, str]) -> str | None:
     """Return the first non-empty session header value, case-insensitive."""
-    lowered = {
-        name.lower(): value for name, value in headers.items() if isinstance(value, str)
-    }
+    lowered = {name.lower(): value for name, value in headers.items()}
     for name in MISTRAL_SESSION_HEADER_NAMES:
-        value = lowered.get(name)
-        if value is not None and value.strip():
-            return value.strip()
+        value = lowered.get(name, "").strip()
+        if value != "":
+            return value
     return None
 
 
@@ -51,7 +49,7 @@ def mistral_affinity_headers(
     Only the affinity header is forwarded; other client headers (credentials,
     user-agent) must never leak upstream through this path.
     """
-    if not request_headers:
+    if request_headers is None:
         return {}
     key = extract_mistral_affinity_key(request_headers)
     if key is None:

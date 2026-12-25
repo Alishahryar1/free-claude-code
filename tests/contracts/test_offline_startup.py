@@ -36,6 +36,8 @@ assert calls == [], calls
         timeout=15,
     )
 
-    assert completed.returncode == 0, completed.stderr or completed.stdout
+    assert completed.returncode == 0, (
+        completed.stderr if completed.stderr != "" else completed.stdout
+    )
     assert "ProxyError" not in completed.stderr
     assert "Bearer secret" not in completed.stderr

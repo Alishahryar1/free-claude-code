@@ -9,7 +9,7 @@ import pytest
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
@@ -17,10 +17,14 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
-from tests.providers.support import assistant_history_text, without_empty_reasoning
-from tests.providers.test_anthropic_messages_transport import Wire, _sse
+from tests.providers.history_support import events_for, history_harness, saved_reply
+from tests.providers.messages_support import Wire, messages_sse
+from tests.providers.support import (
+    assistant_history_text,
+    immediate_admission,
+    without_empty_reasoning,
+)
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _events_for, _harness, _saved_reply
 from tests.wire_payload import array_payload, decode_object, object_array
 
 
@@ -30,14 +34,14 @@ from tests.wire_payload import array_payload, decode_object, object_array
 async def test_empty_continuation_fails_without_compatibility_padding(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         return 200, text_events(
             protocol,
             "Hello" if len(bodies) == 1 else "",
             complete=len(bodies) > 1,
         )
 
-    async with _harness(protocol, reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "greet"}]), wire
         )
@@ -54,7 +58,9 @@ async def test_empty_continuation_fails_without_compatibility_padding(
 async def test_empty_initial_generation_preserves_compatibility_padding(
     protocol: str, wire: WireProtocol
 ) -> None:
-    async with _harness(protocol, lambda _: (200, text_events(protocol, ""))) as (
+    async with history_harness(
+        protocol, lambda _: (200, text_events(protocol, ""))
+    ) as (
         send,
         bodies,
         _,
@@ -76,7 +82,7 @@ async def test_empty_initial_generation_preserves_compatibility_padding(
 async def test_real_provider_whitespace_is_continuation_output(
     protocol: str, wire: WireProtocol
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -107,7 +113,7 @@ async def test_readable_reasoning_continuation_succeeds_without_padding(
     object_array(reasoning[0]["choices"])[0]["delta"] = {
         "reasoning_content": "Consider the greeting."
     }
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -128,12 +134,12 @@ async def test_readable_reasoning_continuation_succeeds_without_padding(
     assert len(bodies) == 2
 
 
-def rejected_history_error(protocol: str, body: JsonObject):
+def rejected_history_error(protocol: str, body: JsonObject) -> JsonObject:
     if protocol == "responses":
         index = next(
             i
             for i, item in enumerate(object_array(body["input"]))
-            if item.get("encrypted_content")
+            if bool(item.get("encrypted_content"))
         )
         param = f"input[{index}].encrypted_content"
     else:
@@ -163,9 +169,9 @@ def rejected_history_error(protocol: str, body: JsonObject):
 async def test_history_correction_survives_another_interruption(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
-            return 200, _events_for(protocol)
+            return 200, events_for(protocol)
         if len(bodies) > 2 and "opaque-original" in json.dumps(bodies[-1]):
             return 400, rejected_history_error(protocol, bodies[-1])
         return 200, text_events(
@@ -178,8 +184,8 @@ async def test_history_correction_survives_another_interruption(
             complete=len(bodies) == 5,
         )
 
-    async with _harness(protocol, reply, max_attempts=4) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness(protocol, reply, max_attempts=4) as (send, bodies, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "think"}]), wire
         )
         history = [*saved, {"role": "user", "content": "greet"}]
@@ -218,7 +224,7 @@ async def test_removed_history_row_stays_removed_after_another_interruption() ->
         {"role": "user", "content": "greet"},
     ]
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) > 1 and "opaque-original" in json.dumps(bodies[-1]):
             return 400, rejected_history_error("responses", bodies[-1])
         return 200, text_events(
@@ -231,7 +237,7 @@ async def test_removed_history_row_stays_removed_after_another_interruption() ->
             complete=len(bodies) == 4,
         )
 
-    async with _harness("responses", reply, max_attempts=4) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=4) as (send, bodies, _):
         result = await delivered(send("responses", history), "responses")
 
     assert len(bodies) == 4
@@ -255,11 +261,11 @@ async def test_native_messages_repeated_continuation_replaces_only_private_tail(
 ):
     bodies = []
     wires = [
-        Wire([_sse(*text_events("messages", text, complete=index == 2))])
+        Wire([messages_sse(*text_events("messages", text, complete=index == 2))])
         for index, text in enumerate(["Hello ", "world ", "again."])
     ]
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         assert all(wire.closed for wire in wires[: len(bodies)])
         bodies.append(decode_object(request.content))
         return httpx.Response(
@@ -268,7 +274,7 @@ async def test_native_messages_repeated_continuation_replaces_only_private_tail(
             stream=wires[len(bodies) - 1],
         )
 
-    p = provider(reply, max_attempts=3)
+    p = provider(reply, admission=immediate_admission(max_attempts=3))
     initial = native_body(True)
     try:
         result = await delivered(

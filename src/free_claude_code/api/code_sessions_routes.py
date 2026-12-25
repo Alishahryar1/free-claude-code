@@ -5,6 +5,7 @@ import json
 from collections.abc import AsyncIterator, Mapping
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -79,7 +80,7 @@ def _code(services: ApiServices) -> CodeApplicationPort:
 
 @router.get("/admin/code", include_in_schema=False)
 @router.get("/admin/code/{session_id}", include_in_schema=False)
-def code_page(request: Request, session_id: str | None = None):
+def code_page(request: Request, session_id: str | None = None) -> HTMLResponse:
     return admin_page_response()
 
 
@@ -235,7 +236,7 @@ async def delete(
     return {
         "session_id": session_id,
         "deleted": session is None,
-        "session": _session_payload(session) if session else None,
+        "session": _session_payload(session) if session is not None else None,
     }
 
 
@@ -281,29 +282,53 @@ async def answer(
 def _session_payload(session: CodeSession) -> JsonObject:
     provider_id, model_name = split_provider_model_ref(session.model)
     return {
-        **session.model_dump(
-            mode="json",
-            exclude={
-                "native_thread_id",
-                "native_may_have_input",
-                "native_permission_defaults",
-                "auto_title",
-            },
-        ),
+        "id": session.id,
+        "cwd": session.cwd,
+        "model": session.model,
+        "reasoning_effort": session.reasoning_effort,
+        "mode": session.mode,
+        "harness": session.harness,
+        "title": session.title,
+        "context_used_tokens": session.context_used_tokens,
+        "revision": session.revision,
+        "status": session.status,
+        "error": session.error,
+        "created_at": session.created_at,
+        "updated_at": session.updated_at,
         "provider_id": provider_id,
         "model_name": model_name,
     }
 
 
 def _run_payload(run: CodeRun) -> JsonObject:
-    return run.model_dump(mode="json", exclude={"native_turn_id", "submission_started"})
+    return {
+        "id": run.id,
+        "session_id": run.session_id,
+        "text": run.text,
+        "model": run.model,
+        "reasoning_effort": run.reasoning_effort,
+        "mode": run.mode,
+        "ordinal": run.ordinal,
+        "status": run.status,
+        "stop_requested": run.stop_requested,
+        "error": run.error,
+        "error_details": run.error_details,
+        "created_at": run.created_at,
+        "finished_at": run.finished_at,
+    }
 
 
 def _item_payload(item: CodeItem) -> JsonObject:
     return {
-        **item.model_dump(
-            mode="json", exclude={"raw", "native_turn_id", "native_item_id"}
-        ),
+        "id": item.id,
+        "session_id": item.session_id,
+        "sequence": item.sequence,
+        "run_id": item.run_id,
+        "kind": item.kind,
+        "title": item.title,
+        "text": item.text,
+        "detail": item.detail,
+        "complete": item.complete,
         "html": render_markdown(item.text)
         if item.kind in {"text", "reasoning"}
         else None,
@@ -311,16 +336,21 @@ def _item_payload(item: CodeItem) -> JsonObject:
 
 
 def _prompt_payload(prompt: CodePrompt) -> JsonObject:
-    return prompt.model_dump(
-        mode="json",
-        exclude={"raw", "generation", "request_id", "native_turn_id", "native_item_id"},
-    )
+    return {
+        "id": prompt.id,
+        "session_id": prompt.session_id,
+        "kind": prompt.kind,
+        "form": prompt.form,
+        "status": prompt.status,
+        "response_id": prompt.response_id,
+        "error": prompt.error,
+    }
 
 
 def _detail_payload(detail: CodeDetail) -> JsonObject:
     return {
         "session": _session_payload(detail.session),
-        "run": _run_payload(detail.run) if detail.run else None,
+        "run": _run_payload(detail.run) if detail.run is not None else None,
         "runs": [_run_payload(run) for run in detail.runs],
         "active_prompt_ids": list(detail.active_prompt_ids),
         "active_review_ids": list(detail.active_review_ids),
@@ -364,7 +394,7 @@ def _event_payload(data: Mapping[str, JsonValue]) -> JsonObject:
 def _encode_cursor(cursor: tuple[int, str] | tuple[int, int] | None) -> str | None:
     return (
         base64.urlsafe_b64encode(json.dumps(cursor).encode()).decode()
-        if cursor
+        if cursor is not None
         else None
     )
 

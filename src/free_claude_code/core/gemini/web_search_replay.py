@@ -8,6 +8,7 @@ from free_claude_code.core.json_types import (
     json_text,
     optional_string,
 )
+from free_claude_code.core.text import text_or
 
 from ..anthropic.content import get_block_attr, get_block_type
 from ..anthropic.server_tool_types import HIDDEN_WEB_SEARCH_NAME
@@ -41,7 +42,7 @@ def restore_web_search_history(
             continue
         blocks = list(json_objects(blocks))
         search_ids = [json_text(block["id"]) for block in blocks if _is_search(block)]
-        if not search_ids:
+        if len(search_ids) == 0:
             yield message
             continue
         result_blocks = [block for block in blocks if _is_search_result(block)]
@@ -125,7 +126,7 @@ def _restore_turn(
             raise GeminiConversionError(error)
         # Gemini may omit a call ID. The replay validator removes the portable
         # alias from both the call and result when restoring the native turn.
-        call_id = optional_string(native.get("id")) or use_id
+        call_id = text_or(optional_string(native.get("id")), use_id)
         lifted[use_id] = {
             "type": "tool_use",
             "id": call_id,

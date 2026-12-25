@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal, cast
 
+from free_claude_code.core.text import text_or
+
 from ..anthropic.native import NativeMessagesOptions
 from ..history_replay import (
     ReplayRecord,
@@ -13,7 +15,7 @@ from ..history_replay import (
     protected_reasoning,
     readable_reasoning,
 )
-from ..json_types import JsonObject, JsonValue
+from ..json_types import JsonObject, JsonValue, json_array
 from ..openai_chat import (
     ChatToolResultImages,
     close_chat_tool_result_turns,
@@ -46,7 +48,7 @@ def _dump(value: JsonValue) -> str:
 
 def _append(items: list[JsonObject], role: str, part: JsonObject) -> None:
     if (
-        items
+        len(items) > 0
         and items[-1].get("role") == role
         and isinstance(items[-1].get("content"), list)
     ):
@@ -75,7 +77,7 @@ def _thought(items: list[JsonObject], text: str, destination: Destination) -> No
             }
         )
     else:
-        if not items or items[-1].get("role") != "assistant":
+        if len(items) == 0 or items[-1].get("role") != "assistant":
             items.append({"role": "assistant", "content": []})
         items[-1]["reasoning_content"] = (
             str(items[-1].get("reasoning_content", "")) + text
@@ -96,7 +98,7 @@ def _reasoning(
         elif destination == "responses":
             items.append({"type": "reasoning", "encrypted_content": carrier})
         else:
-            if not items or items[-1].get("role") != "assistant":
+            if len(items) == 0 or items[-1].get("role") != "assistant":
                 items.append({"role": "assistant", "content": []})
             details = items[-1].setdefault("reasoning_details", [])
             assert isinstance(details, list)
@@ -145,12 +147,14 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
             else "user"
         )
         records = [record for bundle in turn.replay for record in bundle.records]
-        echoed = "".join(part.text or "" for part in content.parts if part.thought)
+        echoed = "".join(
+            text_or(part.text, "") for part in content.parts if part.thought
+        )
         spans: list[tuple[int, int]] = []
         if len(turn.replay) == 1:
             bundle = turn.replay[0]
             if (
-                bundle.thought_echo_sha256
+                bundle.thought_echo_sha256 not in (None, "")
                 and sha256(echoed.encode("utf-8")).hexdigest()
                 == bundle.thought_echo_sha256.lower()
             ):
@@ -164,7 +168,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
                         )
         thought_offset = 0
         call_replay.extend(record for bundle in turn.replay for record in bundle.calls)
-        if records:
+        if len(records) > 0:
             if role != "assistant":
                 raise GeminiConversionError("Reasoning replay requires model content")
             flush_images()
@@ -202,7 +206,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
                         }
                     )
                 else:
-                    if not items or items[-1].get("role") != "assistant":
+                    if len(items) == 0 or items[-1].get("role") != "assistant":
                         items.append({"role": "assistant", "content": []})
                     calls = items[-1].setdefault("tool_calls", [])
                     assert isinstance(calls, list)
@@ -240,14 +244,14 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
                         {
                             "type": "function_call_output",
                             "call_id": result.id,
-                            "output": output if result.parts else text,
+                            "output": output if len(result.parts) > 0 else text,
                         }
                     )
                 else:
                     items.append(
                         {"role": "tool", "tool_call_id": result.id, "content": text}
                     )
-                    if result.parts:
+                    if len(result.parts) > 0:
                         images: list[JsonValue] = [
                             {"type": "text", "text": image_tool_result_label(result.id)}
                         ]
@@ -282,7 +286,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
                         cursor = min(right, end)
                     remaining.append(text[cursor - thought_offset :])
                     thought_offset = end
-                    if visible := "".join(remaining):
+                    if (visible := "".join(remaining)) != "":
                         _thought(items, visible, destination)
                     continue
                 kind = "output_text" if role == "assistant" else "input_text"
@@ -295,7 +299,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
                     },
                 )
     flush_images()
-    if not items:
+    if len(items) == 0:
         raise GeminiConversionError("contents has no representable conversation input")
     body: JsonObject = {"model": request.model, "stream": True}
     if destination == "chat":
@@ -306,7 +310,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
         )
     if request.system_instruction is not None:
         system = "\n\n".join(
-            part.text or "" for part in request.system_instruction.parts
+            text_or(part.text, "") for part in request.system_instruction.parts
         )
         if destination == "chat":
             messages = cast(list[JsonValue], body["messages"])
@@ -317,7 +321,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
     allowed = set(choice.allowed_function_names)
     tools: list[JsonValue] = []
     for declaration in declarations:
-        if allowed and declaration.name not in allowed:
+        if len(allowed) > 0 and declaration.name not in allowed:
             continue
         name = codec.encode(declaration.name)
         tool: JsonObject = {"name": name}
@@ -333,7 +337,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
             if destination == "messages"
             else {"type": "function", **tool}
         )
-    if tools:
+    if len(tools) > 0:
         body["tools"] = tools
         mode = {
             "MODE_UNSPECIFIED": "auto",
@@ -383,7 +387,7 @@ def _controls(
                     f"{destination} cannot represent generationConfig.{name}"
                 )
             body[mapping[name]] = value
-    if config.stop_sequences:
+    if len(config.stop_sequences) > 0:
         if destination == "responses":
             raise GeminiConversionError("Responses cannot represent stopSequences")
         body["stop_sequences" if destination == "messages" else "stop"] = list(
@@ -424,6 +428,14 @@ def _controls(
         )
 
 
+def build_gemini_history(
+    request: GeminiRequest, destination: Destination
+) -> list[JsonValue]:
+    """Convert the delivered prefix without inventing new generation options."""
+    body = _build(request, destination).body
+    return json_array(body["input" if destination == "responses" else "messages"])
+
+
 def build_gemini_chat_request(request: GeminiRequest) -> GeminiPreparedRequest:
     return _build(request, "chat")
 
@@ -446,7 +458,7 @@ def build_gemini_responses_request(
     request: GeminiRequest, reasoning: ReasoningPolicy
 ) -> GeminiPreparedRequest:
     prepared = _build(request, "responses")
-    if config := responses_reasoning_config(reasoning):
+    if len(config := responses_reasoning_config(reasoning)) > 0:
         prepared.body["reasoning"] = dict(config)
     prepared.body["store"] = False
     prepared.body["include"] = ["reasoning.encrypted_content"]

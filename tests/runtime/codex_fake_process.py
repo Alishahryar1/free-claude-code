@@ -8,12 +8,12 @@ from pathlib import Path
 from free_claude_code.core.json_types import JsonValue, json_object, load_json_value
 
 
-def emit(value: JsonValue):
+def emit(value: JsonValue) -> None:
     encoded = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
     # Exercise framing across both large messages and UTF-8 boundaries.
     for start in range(0, len(encoded), 32767):
-        sys.stdout.buffer.write(encoded[start : start + 32767])
-        sys.stdout.buffer.flush()
+        _ = sys.stdout.buffer.write(encoded[start : start + 32767])
+        _ = sys.stdout.buffer.flush()
 
 
 mode = sys.argv[1]
@@ -200,18 +200,18 @@ for line in sys.stdin.buffer:
     elif method == "test/eof":
         break
     elif method == "test/malformed":
-        sys.stdout.buffer.write(b"invalid-json\n")
-        sys.stdout.buffer.flush()
+        _ = sys.stdout.buffer.write(b"invalid-json\n")
+        _ = sys.stdout.buffer.flush()
     elif method == "test/malformed-flood":
-        sys.stdout.buffer.write(b"invalid-json\n" + b"x" * 500_000 + b"\n")
-        sys.stdout.buffer.flush()
+        _ = sys.stdout.buffer.write(b"invalid-json\n" + b"x" * 500_000 + b"\n")
+        _ = sys.stdout.buffer.flush()
     else:
         emit({"id": request_id, "result": {}})
 
 if mode.startswith("factory-"):
     # The catalog must still be readable when the native process exits.
-    catalog = json.loads(Path(sys.argv[2]).read_text()) if sys.argv[2] else None
-    Path(sys.argv[3]).write_text(json.dumps(catalog))
+    catalog = json.loads(Path(sys.argv[2]).read_text()) if sys.argv[2] != "" else None
+    _ = Path(sys.argv[3]).write_text(json.dumps(catalog))
 
 if mode == "child-warning-on-close":
     emit(

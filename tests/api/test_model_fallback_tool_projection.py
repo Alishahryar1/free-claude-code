@@ -1,37 +1,17 @@
 """A failed native tool snapshot must preserve routing and the provider error."""
 
-from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import pytest
 
-from free_claude_code.api.response_streams import (
-    openai_responses_sse_streaming_response,
-)
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import ResponsesToolPolicy
-from free_claude_code.core.stream_output import StreamOutput
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_midstream_model_fallback import delivered_candidates
-from tests.api.test_response_streams import _json_error
-from tests.core.openai_responses.test_client_tool_discovery import SEARCH
-from tests.providers.test_history_transports import _harness
+from tests.core.openai_responses.discovery_tools import SEARCH
+from tests.providers.history_support import history_harness
 from tests.wire_payload import array_payload, object_payload, string_payload
-
-
-@pytest.fixture(autouse=True)
-def public_responses(monkeypatch: pytest.MonkeyPatch):
-    async def response(wire: str, body: AsyncIterator[StreamOutput]):
-        assert wire == "responses"
-        return await openai_responses_sse_streaming_response(
-            body,
-            headers={},
-            pre_start_error_response=_json_error,
-            request_id="failed-tool-projection",
-        )
-
-    monkeypatch.setattr("tests.api.test_midstream_model_fallback._response", response)
 
 
 def interrupted_search(
@@ -40,12 +20,12 @@ def interrupted_search(
     *,
     text: str = "",
     terminal: str = "failed",
-):
+) -> list[JsonObject]:
     events = text_events("responses", text, complete=False)
-    if not text:
+    if text == "":
         events = events[:1]
     response = deepcopy(object_payload(text_events("responses", text)[-1]["response"]))
-    if not text:
+    if text == "":
         response.update(output=[])
     call = {
         "type": "function_call",
@@ -96,19 +76,19 @@ def interrupted_search(
 @pytest.mark.parametrize("release", [False, True])
 @pytest.mark.parametrize("status", [None, "completed", "incomplete"])
 async def test_failed_client_search_projection_preserves_model_fallback(
-    monkeypatch: pytest.MonkeyPatch, release: bool, status: str | None
+    release: bool, status: str | None
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "responses",
             lambda bodies: (200, interrupted_search(bodies, status)),
             max_attempts=1,
-        ) as (first, first_bodies, native),
-        _harness(
+            tool_policy=ResponsesToolPolicy(client_tool_search=True),
+        ) as (first, first_bodies, _),
+        history_harness(
             "chat", lambda _: (200, text_events("chat", "Recovered")), max_attempts=1
         ) as (second, second_bodies, _),
     ):
-        native._tool_policy = ResponsesToolPolicy(client_tool_search=True)
         raw = await delivered_candidates([first, second], "responses", tools=[SEARCH])
     assert len(first_bodies) == len(second_bodies) == 1
     events = parse_sse_text(raw)
@@ -120,16 +100,24 @@ async def test_failed_client_search_projection_preserves_model_fallback(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [None, "completed", "incomplete"])
 async def test_final_search_failure_keeps_native_error_metadata_and_valid_output(
-    monkeypatch: pytest.MonkeyPatch, status: str | None
+    status: str | None,
 ) -> None:
     source = []
 
-    def failed(bodies: list[JsonObject]):
+    def failed(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         source.extend(interrupted_search(bodies, status, text="Saved text"))
         return 200, source
 
-    async with _harness("responses", failed, max_attempts=1) as (send, bodies, native):
-        native._tool_policy = ResponsesToolPolicy(client_tool_search=True)
+    async with history_harness(
+        "responses",
+        failed,
+        max_attempts=1,
+        tool_policy=ResponsesToolPolicy(client_tool_search=True),
+    ) as (
+        send,
+        bodies,
+        _,
+    ):
         raw = await delivered_candidates([send], "responses", tools=[SEARCH])
     assert len(bodies) == 1
     events = parse_sse_text(raw)
@@ -161,23 +149,22 @@ async def test_final_search_failure_keeps_native_error_metadata_and_valid_output
 @pytest.mark.asyncio
 @pytest.mark.parametrize("terminal", ["completed", "incomplete"])
 async def test_invalid_successful_search_snapshot_still_fails_without_fallback(
-    monkeypatch: pytest.MonkeyPatch,
     terminal: str,
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "responses",
             lambda bodies: (
                 200,
                 interrupted_search(bodies, "completed", terminal=terminal),
             ),
             max_attempts=1,
-        ) as (first, first_bodies, native),
-        _harness("chat") as (second, second_bodies, _),
+            tool_policy=ResponsesToolPolicy(client_tool_search=True),
+        ) as (first, first_bodies, _),
+        history_harness("chat") as (second, second_bodies, _),
     ):
-        native._tool_policy = ResponsesToolPolicy(client_tool_search=True)
         raw = await delivered_candidates([first, second], "responses", tools=[SEARCH])
-    assert len(first_bodies) == 1 and not second_bodies
+    assert len(first_bodies) == 1 and second_bodies == []
     final = parse_sse_text(raw)[-1]
     assert final.event == "response.failed"
     assert "Invalid client search arguments" in string_payload(

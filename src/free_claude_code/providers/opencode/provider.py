@@ -19,7 +19,7 @@ from free_claude_code.core.openai_responses import (
     ResponsesToolPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.http import close_provider_stream
@@ -85,14 +85,14 @@ class OpenCodeProvider(BaseProvider):
         config: ProviderConfig,
         *,
         profile: OpenCodeProfile,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         catalog_client: httpx.AsyncClient | None = None,
     ) -> None:
         super().__init__(config, history_cache=history_cache)
         self._client = create_chat_client(
             config,
-            base_url=profile.chat_profile.base_url(config.base_url).rstrip("/"),
+            base_url=config.base_url.rstrip("/"),
             provider_name=profile.provider_name,
             default_headers={"User-Agent": "opencode"},
         )
@@ -142,7 +142,7 @@ class OpenCodeProvider(BaseProvider):
             errors.append(exc)
         if len(errors) == 1:
             raise errors[0]
-        if errors:
+        if len(errors) > 0:
             raise ExceptionGroup("OpenCode provider cleanup failed", errors)
 
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
@@ -155,7 +155,11 @@ class OpenCodeProvider(BaseProvider):
         headers = {name.lower(): value for name, value in request_headers.items()}
         upstream_headers = {}
         user_agent = headers.get("user-agent")
-        if user_agent and user_agent.isascii() and user_agent.strip():
+        if (
+            user_agent not in (None, "")
+            and user_agent.isascii()
+            and user_agent.strip() != ""
+        ):
             upstream_headers["User-Agent"] = user_agent
         for name in (
             "x-opencode-session",
@@ -169,7 +173,7 @@ class OpenCodeProvider(BaseProvider):
             "x-fcc-launch-id",
         ):
             session_id = headers.get(name)
-            if session_id and session_id.strip():
+            if session_id not in (None, "") and session_id.strip() != "":
                 upstream_headers["x-opencode-session"] = session_id
                 break
         return upstream_headers
@@ -293,7 +297,7 @@ def create_opencode_provider(
     config: ProviderConfig,
     *,
     provider_id: str,
-    admission: ProviderAdmissionController,
+    admission: ProviderAdmission,
     history_cache: HistoryModeCache | None = None,
     catalog_client: httpx.AsyncClient | None = None,
 ) -> OpenCodeProvider:

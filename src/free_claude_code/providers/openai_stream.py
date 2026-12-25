@@ -1,10 +1,17 @@
-"""Adapt the OpenAI SDK stream to FCC's asynchronous cleanup contract."""
+"""Adapt OpenAI SDK stream events and resource ownership for FCC."""
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 
 from openai import AsyncStream
+from openai.types.chat import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import Choice
 
 from .stream_read import read_stream_event
+
+
+def chunk_choices(chunk: ChatCompletionChunk) -> Sequence[Choice]:
+    """Usage trailers can omit choices or send null despite the SDK's list annotation."""
+    return () if chunk.choices is None else chunk.choices
 
 
 def _is_keepalive(event: object) -> bool:

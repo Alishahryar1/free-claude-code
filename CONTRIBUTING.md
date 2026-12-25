@@ -30,28 +30,32 @@ Use `uv run` for Python commands. Do not run the project with a global Python in
 
 ## Quality Checks
 
-Run the complete local CI sequence before opening a pull request:
+Install the pre-commit hook once per clone:
 
 ```bash
-./scripts/ci.sh
+uv run prek install
 ```
 
-```powershell
-.\scripts\ci.ps1
-```
+Each commit then checks for suppressions and legacy annotations, runs `ruff check --fix` and `ruff format`, and finishes with `pyrefly check`. If Ruff changes a file, stage it and commit again. To check every file without committing, run `uv run prek run --all-files`.
 
-Useful iteration flags are `--only`, `--skip`, and `--dry-run` on macOS/Linux, or `-Only`, `-Skip`, and `-DryRun` in PowerShell.
-
-Individual repair and test commands:
+Run the tests before opening a pull request:
 
 ```bash
-uv run ruff format
-uv run ruff check --fix
-uv run pyrefly check
-uv run pytest -v --tb=short
+uv run pytest
+uv run playwright install chromium
+uv run pytest e2e
 ```
 
-Pyrefly warnings fail the check. GitHub CI runs Ruff in check-only mode and also bans `# type: ignore`, `# ty: ignore`, `# pyrefly: ignore`, and legacy annotation workarounds. Fix underlying typing and import-boundary problems instead of suppressing them.
+For changes to the macOS app, also build and test it on a Mac with a desktop session:
+
+```bash
+uv run --locked python scripts/build_macos_launcher.py
+uv run --locked pytest --confcutdir=smoke/desktop -n 0 -s -v smoke/desktop
+```
+
+Pyrefly uses the `all` preset. New warnings and errors fail CI. Existing findings are recorded in `pyrefly_baseline.json`. When you fix one, run `uv run pyrefly check --prune-baseline` and commit the smaller baseline with your fix. CI rejects stale entries and checks baseline changes against the base branch.
+
+GitHub CI runs Ruff in check-only mode and also bans `# type: ignore`, `# ty: ignore`, `# pyrefly: ignore`, and legacy annotation workarounds. Fix underlying typing and import-boundary problems instead of suppressing them.
 
 ## Project Standards
 

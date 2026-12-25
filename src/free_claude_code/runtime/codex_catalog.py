@@ -32,12 +32,16 @@ class CodexModelCatalogPublisher:
     ) -> None:
         catalog = build_codex_model_catalog(read_model_catalog(runtime).models)
         models = catalog.get("models")
-        if not isinstance(models, list) or not models:
+        if not isinstance(models, list) or len(models) == 0:
             raise ValueError("Codex model catalog contains no routable models.")
-        write_codex_model_catalog(catalog_path, catalog)
+        _ = write_codex_model_catalog(catalog_path, catalog)
 
     def _resolved_catalog_path(self) -> Path:
-        return self._catalog_path or codex_model_catalog_path()
+        return (
+            self._catalog_path
+            if self._catalog_path is not None
+            else codex_model_catalog_path()
+        )
 
 
 def write_codex_model_catalog(
@@ -55,8 +59,8 @@ def write_codex_model_catalog(
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = catalog_path.with_name(f".{catalog_path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temp_path.write_bytes(content)
-        temp_path.replace(catalog_path)
+        _ = temp_path.write_bytes(content)
+        _ = temp_path.replace(catalog_path)
     finally:
         temp_path.unlink(missing_ok=True)
     return True

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
 from loguru import logger
 
@@ -25,10 +25,8 @@ from free_claude_code.providers.history_replay import (
 )
 
 MaxTokensField = Literal["max_tokens", "max_completion_tokens"]
-OpenAIChatPostprocessor = Callable[
-    [dict[str, Any], MessagesRequest, ReasoningPolicy], None
-]
-ExtraBodyValidator = Callable[[dict[str, Any]], None]
+OpenAIChatPostprocessor = Callable[[JsonObject, MessagesRequest, ReasoningPolicy], None]
+ExtraBodyValidator = Callable[[JsonObject], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,8 +72,8 @@ def build_openai_chat_request_body(
         raise InvalidRequestError(str(exc)) from exc
 
     request_extra = request_data.extra_body
-    if isinstance(request_extra, dict) and request_extra:
-        if policy.reject_extra_body_message:
+    if isinstance(request_extra, dict) and len(request_extra) > 0:
+        if policy.reject_extra_body_message not in (None, ""):
             raise InvalidRequestError(policy.reject_extra_body_message)
         if policy.include_extra_body:
             extra_body = deepcopy(request_extra)
@@ -104,14 +102,14 @@ def build_openai_chat_request_body(
 
 
 def apply_openai_chat_body_policy(
-    body: dict[str, Any], policy: OpenAIChatRequestPolicy
+    body: JsonObject, policy: OpenAIChatRequestPolicy
 ) -> None:
     """Apply source-independent Chat Completions body policy."""
     if policy.strip_message_names:
         _strip_message_names(body.get("messages"))
 
     for key in policy.unsupported_body_keys:
-        body.pop(key, None)
+        _ = body.pop(key, None)
 
     # unsupported_body_keys must also be stripped from a caller-supplied
     # extra_body: it becomes the SDK's own extra_body= kwarg and gets merged
@@ -120,7 +118,7 @@ def apply_openai_chat_body_policy(
     extra_body = body.get("extra_body")
     if isinstance(extra_body, dict):
         for key in policy.unsupported_body_keys:
-            extra_body.pop(key, None)
+            _ = extra_body.pop(key, None)
 
     if policy.max_tokens_field == "max_completion_tokens":
         _normalize_max_completion_tokens(body)
@@ -129,18 +127,17 @@ def apply_openai_chat_body_policy(
         body["n"] = 1
 
 
-def _strip_message_names(messages: Any) -> None:
+def _strip_message_names(messages: JsonValue) -> None:
     if not isinstance(messages, list):
         return
     for message in messages:
         if isinstance(message, dict):
-            message.pop("name", None)
+            _ = message.pop("name", None)
 
 
-def _normalize_max_completion_tokens(body: dict[str, Any]) -> None:
+def _normalize_max_completion_tokens(body: JsonObject) -> None:
     if "max_completion_tokens" in body:
-        body.pop("max_tokens", None)
+        _ = body.pop("max_tokens", None)
         return
     if "max_tokens" in body and body["max_tokens"] is not None:
-        max_tokens: JsonValue = body.pop("max_tokens")
-        body["max_completion_tokens"] = max_tokens
+        body["max_completion_tokens"] = body.pop("max_tokens")

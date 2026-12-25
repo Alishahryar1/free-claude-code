@@ -1,7 +1,6 @@
 """Admin config value state and API response assembly."""
 
 import json
-from enum import Enum
 
 from free_claude_code.config.api_keys import encode_api_keys, normalize_api_keys
 from free_claude_code.config.custom_providers import REASONING_FORMATS
@@ -9,7 +8,8 @@ from free_claude_code.config.loader import ConfigSource, ManagedConfigSnapshot
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import env_api_keys, env_setting
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_list_or_tuple
+from free_claude_code.core.text import text_or
 
 from .credentials import credential_projection
 from .manifest import FIELDS, SECTIONS
@@ -21,7 +21,7 @@ MASKED_SECRET = "********"
 _CREDENTIAL_KEYS = frozenset(
     provider.credential_env
     for provider in PROVIDER_CATALOG.values()
-    if provider.credential_env
+    if provider.credential_env not in (None, "")
 )
 
 
@@ -30,9 +30,9 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
 
     if value is None:
         return None
-    if key in _CREDENTIAL_KEYS and isinstance(value, (list, tuple)):
+    if key in _CREDENTIAL_KEYS and is_list_or_tuple(value):
         return encode_api_keys(normalize_api_keys(value))
-    if key == "MODEL_FALLBACKS" and isinstance(value, (list, tuple)):
+    if key == "MODEL_FALLBACKS" and is_list_or_tuple(value):
         return (
             json.dumps(
                 [
@@ -44,16 +44,11 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
-            if value
+            if len(value) > 0
             else None
         )
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, Enum):
-        return str(value.value)
-    if isinstance(value, tuple) and all(isinstance(item, str) for item in value):
-        items: tuple[str, ...] = value
-        return ",".join(items)
     return str(value).strip()
 
 
@@ -82,10 +77,10 @@ def load_value_state(snapshot: ManagedConfigSnapshot) -> ValueState:
             value = normalize_for_env(setting, key=field.key)
             source = snapshot.sources[field.key].value
         elif field.key in snapshot.process:
-            value = snapshot.process[field.key].strip() or None
+            value = text_or(snapshot.process[field.key].strip(), None)
             source = ConfigSource.PROCESS.value
         elif field.key in managed:
-            value = managed[field.key].strip() or None
+            value = text_or(managed[field.key].strip(), None)
             source = ConfigSource.MANAGED.value
         else:
             value = field.resolved_default()

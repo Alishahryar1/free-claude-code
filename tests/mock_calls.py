@@ -1,12 +1,20 @@
 """Typed views of arbitrary mock call arguments."""
 
 from collections.abc import Mapping
-from unittest.mock import _Call
+from typing import Protocol
 
 
-def positional_arguments(call: _Call) -> tuple[object, ...]:
+class MockCall(Protocol):
+    @property
+    def args(self) -> tuple[object, ...]: ...
+
+    @property
+    def kwargs(self) -> Mapping[str, object]: ...
+
+
+def positional_arguments(call: MockCall) -> tuple[object, ...]:
     return call.args
 
 
-def keyword_arguments(call: _Call) -> Mapping[str, object]:
+def keyword_arguments(call: MockCall) -> Mapping[str, object]:
     return call.kwargs

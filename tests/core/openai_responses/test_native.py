@@ -1,4 +1,3 @@
-import json
 from copy import deepcopy
 
 import pytest
@@ -11,12 +10,7 @@ from free_claude_code.core.openai_responses.native import (
     build_native_responses_request,
 )
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
-from tests.wire_payload import object_payload
-
-
-def _event_payload(frame: str) -> tuple[str, dict[str, object]]:
-    lines = frame.splitlines()
-    return lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))
+from tests.wire_payload import decode_event, object_payload
 
 
 def test_native_request_preserves_extensions_and_forces_stateless_streaming() -> None:
@@ -289,7 +283,7 @@ def test_native_relay_preserves_payload_and_assigns_public_model_and_sequence() 
         relay.feed("response.completed", completed),
     ]
 
-    event_types_and_payloads = [_event_payload(frame) for frame in frames]
+    event_types_and_payloads = [decode_event(frame) for frame in frames]
     assert [event_type for event_type, _ in event_types_and_payloads] == [
         "response.created",
         "response.output_item.added",
@@ -326,7 +320,9 @@ def test_native_relay_preserves_payload_and_assigns_public_model_and_sequence() 
 )
 @pytest.mark.parametrize("event_type", ["response.created", "response.failed"])
 def test_native_relay_serializes_whole_second_timestamps_as_integers(
-    timestamp: float | int | None, expected_type: type, event_type: str
+    timestamp: float | int | None,
+    expected_type: type[float | int | None],
+    event_type: str,
 ) -> None:
     relay = NativeResponsesRelay(public_model="gateway-model")
     original = {
@@ -340,23 +336,21 @@ def test_native_relay_serializes_whole_second_timestamps_as_integers(
         },
     }
 
-    _, payload = _event_payload(relay.feed(event_type, original))
+    _, payload = decode_event(relay.feed(event_type, original))
 
-    response = payload["response"]
-    assert isinstance(response, dict)
+    response = object_payload(payload["response"])
     for key in ("created_at", "completed_at"):
         assert type(response[key]) is expected_type
         assert response[key] == timestamp
         assert type(original["response"][key]) is type(timestamp)
     assert type(response["temperature"]) is float
-    metadata = response["metadata"]
-    assert isinstance(metadata, dict)
+    metadata = object_payload(response["metadata"])
     assert type(metadata["created_at"]) is float
 
 
 def test_native_relay_rejects_events_after_one_terminal() -> None:
     relay = NativeResponsesRelay(public_model="gateway-model")
-    relay.feed(
+    _ = relay.feed(
         "response.incomplete",
         {
             "type": "response.incomplete",
@@ -365,7 +359,7 @@ def test_native_relay_rejects_events_after_one_terminal() -> None:
     )
 
     with pytest.raises(ValueError, match="after terminal"):
-        relay.feed(
+        _ = relay.feed(
             "response.completed",
             {
                 "type": "response.completed",
@@ -376,7 +370,7 @@ def test_native_relay_rejects_events_after_one_terminal() -> None:
 
 def test_native_relay_synthesizes_one_failed_terminal_with_public_identity() -> None:
     relay = NativeResponsesRelay(public_model="gateway-model")
-    relay.feed(
+    _ = relay.feed(
         "response.created",
         {
             "type": "response.created",
@@ -399,8 +393,7 @@ def test_native_relay_synthesizes_one_failed_terminal_with_public_identity() -> 
     payload = relay.failure_payload(failure)
 
     assert payload["type"] == "response.failed"
-    response = payload["response"]
-    assert isinstance(response, dict)
+    response = object_payload(payload["response"])
     assert response["id"] == "resp_upstream"
     assert response["model"] == "gateway-model"
     assert response["status"] == "failed"
@@ -411,3 +404,19 @@ def test_native_relay_synthesizes_one_failed_terminal_with_public_identity() -> 
         "code": None,
     }
     assert relay.terminal_type == "response.failed"
+
+
+def test_native_failure_before_first_event_assigns_one_response_id() -> None:
+    relay = NativeResponsesRelay(public_model="gateway-model")
+    payload = relay.failure_payload(
+        ExecutionFailure(
+            kind=FailureKind.UPSTREAM,
+            status_code=502,
+            message="No events",
+            retryable=True,
+        )
+    )
+    response = object_payload(payload["response"])
+    assert relay.response_id is not None and relay.response_id.startswith("resp_")
+    assert response["id"] == relay.response_id
+    assert response["output"] == []

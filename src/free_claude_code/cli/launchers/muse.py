@@ -31,7 +31,7 @@ def _configure(
 ) -> PreparedLaunch:
     catalog = ctx.require_catalog()
     connection = ["--provider", "meta", "--base-url", proxy_v1_url(ctx.proxy_root_url)]
-    if args and args[0] in {"exec", "resume"}:
+    if len(args) > 0 and args[0] in {"exec", "resume"}:
         command = [ctx.binary_path, args[0], *connection, *args[1:]]
     else:
         command = [ctx.binary_path, *connection, *args]

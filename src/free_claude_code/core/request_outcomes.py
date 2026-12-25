@@ -35,4 +35,6 @@ def record_request_failure(reason: str) -> None:
 
 def record_request_exception(error: BaseException) -> None:
     failure = find_execution_failure(error)
-    record_request_failure(failure.kind.value if failure else type(error).__name__)
+    record_request_failure(
+        failure.kind.value if failure is not None else type(error).__name__
+    )

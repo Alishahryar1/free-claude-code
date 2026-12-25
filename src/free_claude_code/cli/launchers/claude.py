@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from free_claude_code.harnesses.claude import CLAUDE_BINARY_NAME, build_claude_proxy_env
-from free_claude_code.harnesses.config_file import decode_json
+from free_claude_code.harnesses.config_file import read_json
 from free_claude_code.harnesses.launch import PreparedLaunch
 from free_claude_code.harnesses.resources import LaunchResources
 
@@ -31,7 +31,8 @@ def _routes_requests(key: str) -> bool:
 
 
 def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
-    config = Path(base_env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    directory = base_env.get("CLAUDE_CONFIG_DIR")
+    config = Path(directory) if directory not in (None, "") else Path.home() / ".claude"
     project = Path.cwd() / ".claude"
     found = []
     for path in dict.fromkeys(
@@ -42,13 +43,13 @@ def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
         )
     ):
         try:
-            document = decode_json(path.read_text(encoding="utf-8-sig"))
+            document = read_json(path)
         except OSError, ValueError:
             continue  # Claude ignores a missing or invalid settings file too.
         env = document.get("env") if isinstance(document, dict) else None
         if isinstance(env, dict):
             keys = [key for key in env if _routes_requests(key)]
-            if keys:
+            if len(keys) > 0:
                 found.append(f"{path}: {', '.join(keys)}")
     return found
 
@@ -56,7 +57,7 @@ def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
 def _configure(
     ctx: LaunchContext, args: list[str], _files: LaunchResources
 ) -> PreparedLaunch:
-    if found := _bypassing_settings(ctx.base_env):
+    if len(found := _bypassing_settings(ctx.base_env)) > 0:
         raise LaunchError(
             "Claude Code settings would send requests past Free Claude Code. "
             'Remove these keys from the "env" block, then run fcc-claude again:\n  '

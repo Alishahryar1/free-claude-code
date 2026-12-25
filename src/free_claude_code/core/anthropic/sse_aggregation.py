@@ -9,8 +9,8 @@ call.
 
 import json
 import uuid
+from collections import defaultdict
 from collections.abc import AsyncIterator
-from typing import Any
 
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
@@ -24,7 +24,7 @@ __all__ = ["aggregate_anthropic_sse_to_message"]
 
 async def aggregate_anthropic_sse_to_message(
     stream: AsyncIterator[str],
-) -> tuple[dict[str, Any], dict[str, Any] | None, bool]:
+) -> tuple[JsonObject, JsonObject | None, bool]:
     """Assemble a complete Messages JSON body from an Anthropic SSE stream.
 
     Returns ``(message_body, error, complete)`` where ``error`` is the payload
@@ -32,14 +32,15 @@ async def aggregate_anthropic_sse_to_message(
     whether the stream emitted ``message_stop``.
     """
     decoder = AnthropicSSEDecoder()
-    message: dict[str, Any] = {}
+    message: JsonObject = {}
     blocks: dict[int, JsonObject] = {}
-    parts: dict[int, list[str]] = {}
-    error: dict[str, Any] | None = None
+    parts: defaultdict[int, list[str]] = defaultdict(list)
+    error: JsonObject | None = None
     complete = False
 
-    def handle_payload(payload: dict[str, Any]) -> None:
+    def handle_event(event: SSEEvent) -> None:
         nonlocal message, error, complete
+        payload = event.data
         ptype = payload.get("type")
         if ptype == "message_start":
             started = payload.get("message")
@@ -50,7 +51,6 @@ async def aggregate_anthropic_sse_to_message(
             block = payload.get("content_block")
             if isinstance(idx, int) and isinstance(block, dict):
                 blocks[idx] = dict(block)
-                parts.setdefault(idx, [])
         elif ptype == "content_block_delta":
             idx = payload.get("index")
             delta = payload.get("delta")
@@ -58,7 +58,6 @@ async def aggregate_anthropic_sse_to_message(
                 return
             if idx not in blocks:
                 blocks[idx] = {"type": "text", "text": ""}
-                parts[idx] = []
             dtype = delta.get("type")
             if dtype == "text_delta":
                 parts[idx].append(str(delta.get("text", "")))
@@ -72,7 +71,7 @@ async def aggregate_anthropic_sse_to_message(
                 )
             elif dtype == "citations_delta":
                 citation = delta.get("citation")
-                citations: object = blocks[idx].get("citations")
+                citations = blocks[idx].get("citations")
                 if citations is None:
                     citations = list[JsonValue]()
                 if isinstance(citation, dict) and isinstance(citations, list):
@@ -80,16 +79,16 @@ async def aggregate_anthropic_sse_to_message(
         elif ptype == "message_delta":
             delta = payload.get("delta")
             if isinstance(delta, dict):
-                if delta.get("stop_reason"):
-                    message["stop_reason"] = delta["stop_reason"]
+                stop_reason = delta.get("stop_reason")
+                if bool(stop_reason):
+                    message["stop_reason"] = stop_reason
                 if "stop_sequence" in delta:
                     message["stop_sequence"] = delta["stop_sequence"]
             usage = payload.get("usage")
             if isinstance(usage, dict):
-                merged = (
-                    dict(message["usage"])
-                    if isinstance(message.get("usage"), dict)
-                    else {}
+                previous = message.get("usage")
+                merged: JsonObject = (
+                    dict(previous) if isinstance(previous, dict) else {}
                 )
                 merged.update(
                     {k: v for k, v in usage.items() if isinstance(v, (int, dict))}
@@ -105,25 +104,23 @@ async def aggregate_anthropic_sse_to_message(
         elif ptype == "message_stop":
             complete = True
 
-    def handle_event(event: SSEEvent) -> None:
-        handle_payload(event.data)
-
     async for chunk in stream:
         for event in decoder.feed(chunk):
             handle_event(event)
     for event in decoder.finish():
         handle_event(event)
 
-    content: list[dict[str, Any]] = []
+    content: list[JsonObject] = []
     for idx in sorted(blocks):
         block = blocks[idx]
-        accumulated = "".join(parts.get(idx, []))
+        accumulated = "".join(parts[idx])
         btype = block.get("type")
         if btype == "text":
             block["text"] = str(block.get("text", "")) + accumulated
         elif btype == "thinking":
             block["thinking"] = str(block.get("thinking", "")) + accumulated
-            block.setdefault("signature", "")
+            if "signature" not in block:
+                block["signature"] = ""
         elif btype == "tool_use" and error is None:
             try:
                 value = load_json_value(
@@ -131,7 +128,9 @@ async def aggregate_anthropic_sse_to_message(
                 )
                 if not isinstance(value, dict):
                     raise ValueError("Tool input must be an object.")
-                json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                _ = json.dumps(value, ensure_ascii=False, allow_nan=False).encode(
+                    "utf-8"
+                )
             except (ValueError, RecursionError) as exc:
                 raise ExecutionFailure(
                     FailureKind.UPSTREAM,
@@ -142,15 +141,21 @@ async def aggregate_anthropic_sse_to_message(
             block["input"] = value
         content.append(block)
 
-    message["content"] = content
-    message.setdefault("id", f"msg_{uuid.uuid4()}")
-    message.setdefault("type", "message")
-    message.setdefault("role", "assistant")
-    message.setdefault("model", "unknown")
-    message.setdefault("stop_reason", "end_turn")
-    message.setdefault("stop_sequence", None)
-    usage = dict(message["usage"]) if isinstance(message.get("usage"), dict) else {}
-    usage.setdefault("input_tokens", 0)
-    usage.setdefault("output_tokens", 0)
-    message["usage"] = usage
+    if "id" not in message:
+        message["id"] = f"msg_{uuid.uuid4()}"
+    usage = message.get("usage")
+    message = {
+        "type": "message",
+        "role": "assistant",
+        "model": "unknown",
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        **message,
+        "content": content,
+        "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            **(usage if isinstance(usage, dict) else {}),
+        },
+    }
     return message, error, complete

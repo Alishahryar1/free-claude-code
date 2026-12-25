@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
@@ -13,8 +14,8 @@ from tests.api.test_four_protocol_matrix import (
     matrix_app,
     response_value,
 )
-from tests.providers.test_gemini import _sse
-from tests.wire_payload import decode_object, object_array
+from tests.providers.gemini_support import gemini_sse
+from tests.wire_payload import chat_message, decode_object, object_array
 
 
 @pytest.mark.parametrize("wire", ["chat", "messages", "responses"])
@@ -38,9 +39,9 @@ def test_signed_no_argument_call_can_be_echoed(
 ) -> None:
     sent = []
 
-    def reply(request: Request):
+    def reply(request: Request) -> httpx.Response:
         sent.append(decode_object(request.content))
-        return _sse([native_part] if len(sent) == 1 else [{"text": "done"}])
+        return gemini_sse([native_part] if len(sent) == 1 else [{"text": "done"}])
 
     streaming = wire == "responses"
     with TestClient(matrix_app("gemini", native_reply=reply)) as client:
@@ -48,8 +49,8 @@ def test_signed_no_argument_call_can_be_echoed(
         first = response_value(client.post(path, json=body), wire, streaming)
         initial = {"role": "user", "content": "hello"}
         if wire == "chat":
-            message = first["choices"][0]["message"]
-            call = message["tool_calls"][0]
+            message = chat_message(first)
+            call = object_array(message["tool_calls"])[0]
             history = [
                 initial,
                 message,
@@ -57,7 +58,9 @@ def test_signed_no_argument_call_can_be_echoed(
             ]
         elif wire == "messages":
             call = next(
-                block for block in first["content"] if block["type"] == "tool_use"
+                block
+                for block in object_array(first["content"])
+                if block["type"] == "tool_use"
             )
             history = [
                 initial,
@@ -75,11 +78,13 @@ def test_signed_no_argument_call_can_be_echoed(
             ]
         else:
             call = next(
-                item for item in first["output"] if item["type"] == "function_call"
+                item
+                for item in object_array(first["output"])
+                if item["type"] == "function_call"
             )
             history = [
                 initial,
-                *first["output"],
+                *object_array(first["output"]),
                 {
                     "type": "function_call_output",
                     "call_id": call["call_id"],
@@ -96,7 +101,7 @@ def test_signed_no_argument_call_can_be_echoed(
 def test_native_chat_allows_documented_allowed_tools_choice() -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         event = {
             "id": "chatcmpl-test",

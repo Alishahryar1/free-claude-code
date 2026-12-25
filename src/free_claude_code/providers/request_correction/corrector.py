@@ -72,8 +72,7 @@ class RequestCorrector:
                 )
         if (
             allow_history
-            and
-            rejection.history_source is not None
+            and rejection.history_source is not None
             and _http_response_status(rejection.error) == 400
         ):
             return NextHistoryMode()

@@ -1,11 +1,20 @@
 """Request-scoped subscription credentials for the Codex backend."""
 
 from collections.abc import Mapping
+from typing import Protocol
 
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 
-from .auth import OpenAIAccess, OpenAIAuthManager, OpenAIReconnectRequired
+from .auth import OpenAIAccess, OpenAIReconnectRequired
+
+
+class CodexCredentials(Protocol):
+    """The two credential operations used by a Codex request."""
+
+    async def access(self) -> OpenAIAccess: ...
+
+    async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess: ...
 
 
 class CodexEndpointContext:
@@ -13,7 +22,7 @@ class CodexEndpointContext:
 
     def __init__(
         self,
-        auth: OpenAIAuthManager,
+        auth: CodexCredentials,
         *,
         base_url: str,
         headers: Mapping[str, str],

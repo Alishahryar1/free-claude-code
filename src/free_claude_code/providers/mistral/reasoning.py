@@ -2,9 +2,8 @@
 
 import json
 import sys
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator
 from copy import deepcopy
-from typing import TypeGuard
 
 import openai
 from openai.types.chat.chat_completion_chunk import (
@@ -16,11 +15,15 @@ from openai.types.chat.chat_completion_chunk import (
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
+    is_wire_mapping,
+    is_wire_sequence,
     load_json_value,
     wire_field,
 )
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.http import close_provider_stream
+from free_claude_code.providers.openai_stream import chunk_choices
 
 MISTRAL_REASONING_EFFORT = "high"
 
@@ -43,7 +46,7 @@ def apply_mistral_reasoning_request_shape(
     elif reasoning.requests_reasoning:
         body["reasoning_effort"] = MISTRAL_REASONING_EFFORT
     else:
-        body.pop("reasoning_effort", None)
+        _ = body.pop("reasoning_effort", None)
 
 
 def apply_mistral_history_shape(body: JsonObject) -> None:
@@ -91,7 +94,7 @@ def is_mistral_reasoning_rejection(error: Exception) -> bool:
             response_text = wire_field(response, "text")
         except Exception:
             response_text = None
-        if isinstance(response_text, str) and response_text:
+        if isinstance(response_text, str) and response_text != "":
             if _contains_reasoning_rejection(_json_payload(response_text)):
                 return True
             error_text_parts.append(response_text)
@@ -124,13 +127,9 @@ def normalize_mistral_stream(
 
 def normalize_mistral_chunk(chunk: ChatCompletionChunk) -> ChatCompletionChunk:
     """Normalize one Mistral OpenAI-compatible stream chunk."""
-    choices = chunk.choices
-    if not choices:
-        return chunk
-
     normalized_choices: list[Choice] = []
     changed = False
-    for choice in choices:
+    for choice in chunk_choices(chunk):
         delta: ChoiceDelta | None = getattr(choice, "delta", None)
         normalized_delta = _normalize_mistral_delta(delta)
         if normalized_delta is delta:
@@ -151,21 +150,25 @@ def _normalize_mistral_delta(delta: ChoiceDelta | None) -> ChoiceDelta | None:
     content = wire_field(delta, "content")
     text, reasoning, changed = _split_mistral_content(content)
     native_reasoning = _extract_native_reasoning(delta)
-    if native_reasoning:
-        reasoning = "\n".join(part for part in (reasoning, native_reasoning) if part)
+    if native_reasoning not in (None, ""):
+        reasoning = "\n".join(
+            part for part in (reasoning, native_reasoning) if part not in (None, "")
+        )
         if isinstance(content, str):
             text = content
         changed = True
 
     existing_reasoning = wire_field(delta, "reasoning_content")
-    if isinstance(existing_reasoning, str) and existing_reasoning:
-        reasoning = "\n".join(part for part in (existing_reasoning, reasoning) if part)
+    if isinstance(existing_reasoning, str) and existing_reasoning != "":
+        reasoning = "\n".join(
+            part for part in (existing_reasoning, reasoning) if part not in (None, "")
+        )
 
     if not changed:
         return delta
 
     return delta.model_copy(
-        update={"content": text, "reasoning_content": reasoning or None}
+        update={"content": text, "reasoning_content": text_or(reasoning, None)}
     )
 
 
@@ -179,10 +182,10 @@ def _content_with_prepended_thinking(
 
 def _content_to_mistral_text_chunks(content: object) -> list[JsonObject]:
     if isinstance(content, str):
-        return [_text_chunk(content)] if content else []
-    if not _is_sequence(content):
+        return [_text_chunk(content)] if content != "" else []
+    if not is_wire_sequence(content):
         text = _clean_text(content)
-        return [_text_chunk(text)] if text else []
+        return [_text_chunk(text)] if text not in (None, "") else []
 
     chunks: list[JsonObject] = []
     for chunk in content:
@@ -190,13 +193,13 @@ def _content_to_mistral_text_chunks(content: object) -> list[JsonObject]:
         if _is_thinking_chunk_type(chunk_type):
             continue
         text = _chunk_text(chunk)
-        if text:
+        if text != "":
             chunks.append(_text_chunk(text))
     return chunks
 
 
 def _split_mistral_content(content: object) -> tuple[str | None, str | None, bool]:
-    if not _is_sequence(content):
+    if not is_wire_sequence(content):
         return None, None, False
 
     text_parts: list[str] = []
@@ -205,16 +208,16 @@ def _split_mistral_content(content: object) -> tuple[str | None, str | None, boo
         chunk_type = _chunk_type(chunk)
         if _is_thinking_chunk_type(chunk_type):
             reasoning = _chunk_reasoning(chunk)
-            if reasoning:
+            if reasoning not in (None, ""):
                 reasoning_parts.append(reasoning)
             continue
         text = _chunk_text(chunk)
-        if text:
+        if text != "":
             text_parts.append(text)
 
     return (
-        "".join(text_parts) or None,
-        "".join(reasoning_parts) or None,
+        text_or("".join(text_parts), None),
+        text_or("".join(reasoning_parts), None),
         True,
     )
 
@@ -223,7 +226,7 @@ def _extract_native_reasoning(delta: object) -> str | None:
     for name in ("thinking", "reasoning"):
         value = wire_field(delta, name)
         text = _chunk_reasoning(value)
-        if text:
+        if text not in (None, ""):
             return text
     return None
 
@@ -231,7 +234,7 @@ def _extract_native_reasoning(delta: object) -> str | None:
 def _contains_reasoning_rejection(value: object) -> bool:
     if value is None:
         return False
-    if isinstance(value, Mapping):
+    if is_wire_mapping(value):
         for key, item in value.items():
             key_text = str(key).lower()
             if key_text in _REASONING_FIELD_NAMES:
@@ -241,7 +244,7 @@ def _contains_reasoning_rejection(value: object) -> bool:
             if _contains_reasoning_rejection(item):
                 return True
         return False
-    if _is_sequence(value):
+    if is_wire_sequence(value):
         if _is_reasoning_field_path(value):
             return True
         return any(_contains_reasoning_rejection(item) for item in value)
@@ -251,7 +254,7 @@ def _contains_reasoning_rejection(value: object) -> bool:
 
 
 def _is_reasoning_field_path(value: object) -> bool:
-    if not _is_sequence(value):
+    if not is_wire_sequence(value):
         return False
     parts = [str(part).lower() for part in value]
     if any(part in _REASONING_FIELD_NAMES for part in parts):
@@ -322,20 +325,20 @@ def _text_chunk(text: str) -> JsonObject:
 
 def _chunk_reasoning(chunk: object) -> str | None:
     if isinstance(chunk, str):
-        return chunk or None
+        return text_or(chunk, None)
     thinking = wire_field(chunk, "thinking")
     if thinking is not None:
         text = _chunk_text(thinking)
-        if text:
+        if text != "":
             return text
     text = _chunk_text(chunk)
-    return text or None
+    return text_or(text, None)
 
 
 def _chunk_text(chunk: object) -> str:
     if isinstance(chunk, str):
         return chunk
-    if _is_sequence(chunk):
+    if is_wire_sequence(chunk):
         return "".join(_chunk_text(part) for part in chunk)
     text = wire_field(chunk, "text")
     if isinstance(text, str):
@@ -359,11 +362,5 @@ def _is_thinking_chunk_type(chunk_type: str | None) -> bool:
 
 def _clean_text(value: object) -> str | None:
     if isinstance(value, str):
-        return value if value else None
+        return value if value != "" else None
     return None
-
-
-def _is_sequence(value: object) -> TypeGuard[Sequence[object]]:
-    return isinstance(value, Sequence) and not isinstance(
-        value, str | bytes | bytearray
-    )

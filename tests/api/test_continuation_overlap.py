@@ -1,6 +1,7 @@
 """Continuation replay is independent of how source text is represented."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from itertools import pairwise
 
@@ -10,12 +11,13 @@ from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.stream_delivery import current_stream_delivery
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_tool_call_buffer import _frames, _response
+from tests.api.tool_streams import sse_frames, stream_response
+from tests.assertions import cancel_and_assert_cancelled
+from tests.providers.history_support import history_harness
 from tests.providers.support import assistant_history_text
-from tests.providers.test_history_transports import _harness
 from tests.wire_payload import (
     array_payload,
     int_payload,
@@ -27,22 +29,22 @@ from tests.wire_payload import (
 
 def responses_parts(
     parts: list[str], *, separate_items: bool = False, representation: str = "deltas"
-):
+) -> list[JsonObject]:
     """Describe one answer with consistent source snapshots at every level."""
     template = text_events("responses", "")
-    items = []
+    items: list[JsonObject] = []
     events = [template[0]]
     groups = [[part] for part in parts] if separate_items else [parts]
     for index, group in enumerate(groups):
-        item = {
+        content: list[JsonObject] = [
+            {"type": "output_text", "text": text, "annotations": []} for text in group
+        ]
+        item: JsonObject = {
             "id": f"msg_piece_{index}",
             "type": "message",
             "role": "assistant",
             "status": "completed",
-            "content": [
-                {"type": "output_text", "text": text, "annotations": []}
-                for text in group
-            ],
+            "content": content,
         }
         items.append(item)
         events.append(
@@ -51,14 +53,13 @@ def responses_parts(
                 "output_index": index,
                 "item": {
                     **item,
-                    "content": item["content"]
-                    if representation == "item_added"
-                    else [],
+                    "content": content if representation == "item_added" else [],
                     "status": "in_progress",
                 },
             }
         )
-        for position, part in enumerate(item["content"]):
+        for position, text in enumerate(group):
+            part = content[position]
             identity = {
                 "output_index": index,
                 "item_id": item["id"],
@@ -70,9 +71,9 @@ def responses_parts(
                     **identity,
                     "part": {
                         **part,
-                        "text": part["text"]
+                        "text": text
                         if representation in {"part_added", "item_added"}
-                        else part["text"][:1]
+                        else text[:1]
                         if representation == "mixed"
                         else "",
                     },
@@ -85,16 +86,14 @@ def responses_parts(
                         **identity,
                         "delta": character,
                     }
-                    for character in (
-                        part["text"][1:] if representation == "mixed" else part["text"]
-                    )
+                    for character in (text[1:] if representation == "mixed" else text)
                 )
             if representation not in {"item_done", "part_done", "terminal"}:
                 events.append(
                     {
                         "type": "response.output_text.done",
                         **identity,
-                        "text": part["text"],
+                        "text": text,
                     }
                 )
             if representation not in {"item_done", "terminal"}:
@@ -115,7 +114,7 @@ def responses_parts(
     ]
 
 
-def response_text(event: SSEEvent):
+def response_text(event: SSEEvent) -> str:
     return "".join(
         string_payload(object_payload(part).get("text", ""))
         for item in array_payload(object_payload(event.data["response"])["output"])
@@ -123,7 +122,7 @@ def response_text(event: SSEEvent):
     )
 
 
-def assert_completion_text_agrees(events: list[SSEEvent]):
+def assert_completion_text_agrees(events: list[SSEEvent]) -> None:
     final = {
         object_payload(item)["id"]: item
         for item in array_payload(object_payload(events[-1].data["response"])["output"])
@@ -168,7 +167,7 @@ def assert_completion_text_agrees(events: list[SSEEvent]):
 async def test_split_replay_has_one_answer_across_representations(
     separate_items: bool, representation: str
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         return 200, responses_parts(
@@ -177,7 +176,7 @@ async def test_split_replay_has_one_answer_across_representations(
             representation=representation,
         )
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -217,7 +216,7 @@ async def test_split_replay_has_one_answer_across_representations(
 async def test_responses_continuation_preserves_text_with_provider_index_encodings(
     index_case: str, index_value: JsonValue
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", "Hello world.")
@@ -235,7 +234,7 @@ async def test_responses_continuation_preserves_text_with_provider_index_encodin
                 delta[index_case] = index_value
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -264,7 +263,7 @@ async def test_responses_continuation_preserves_text_with_provider_index_encodin
 async def test_split_pure_replay_is_not_public_progress(
     representation: str, input_tokens: int | float
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             events = text_events("responses", "Hello ", complete=False)
             usage = object_payload(object_payload(events[0]["response"])["usage"])
@@ -272,7 +271,7 @@ async def test_split_pure_replay_is_not_public_progress(
             return 200, events
         return 200, responses_parts(["He", "llo "], representation=representation)
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -291,7 +290,7 @@ async def test_split_pure_replay_is_not_public_progress(
 async def test_messages_replay_across_blocks_uses_the_same_rule(
     wire: WireProtocol, seeded: bool
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("messages", "abcabc", complete=False)
         template = text_events("messages", "")
@@ -302,11 +301,11 @@ async def test_messages_replay_across_blocks_uses_the_same_rule(
                 event["index"] = index
             if seeded:
                 object_payload(part[0]["content_block"])["text"] = text
-                part.pop(1)
+                del part[1]
             events.extend(part)
         return 200, [*events, *template[-2:]]
 
-    async with _harness("messages", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send(wire, [{"role": "user", "content": "continue"}]), wire
         )
@@ -331,13 +330,13 @@ async def test_overflow_preserves_public_prefix_and_closes_the_source(
     closed = []
     attempts = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         try:
             state.begin_attempt()
             attempts.append(1)
-            for frame in _frames(
+            for frame in sse_frames(
                 "responses",
                 [
                     (event["type"], event)
@@ -350,12 +349,12 @@ async def test_overflow_preserves_public_prefix_and_closes_the_source(
             attempts.append(2)
             for event in responses_parts(["He"], representation="text_done")[:4]:
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
             for _ in range(30):
                 event = {"type": "ping", "padding": "x" * 60}
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
             pytest.fail("the owner must stop reading after its overlap limit")
         finally:
@@ -376,11 +375,11 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
     states = []
     resumed = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         states.append(state)
-        for frame in _frames(
+        for frame in sse_frames(
             "responses",
             [
                 (event["type"], event)
@@ -390,7 +389,9 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
             yield completed_output((frame,))
         state.begin_continuation()
         for event in responses_parts(["He", "llo world."], representation="text_done"):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
             prefix = state.prefix
             assert prefix is not None
             if (
@@ -404,7 +405,7 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
             ):
                 resumed.append(prefix.text)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     events = []
     try:
         async for chunk in response.body_iterator:
@@ -428,12 +429,14 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
 async def test_hidden_attempt_replacement_discards_queued_replay() -> None:
     unpublished = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()
         prefix = text_events("responses", "Hello ", complete=False)
-        for frame in _frames("responses", [(event["type"], event) for event in prefix]):
+        for frame in sse_frames(
+            "responses", [(event["type"], event) for event in prefix]
+        ):
             yield completed_output((frame,))
         state.begin_continuation()
         for _ in range(2):
@@ -445,13 +448,17 @@ async def test_hidden_attempt_replacement_discards_queued_replay() -> None:
                 "item_id": "msg_abandoned",
                 "delta": "He",
             }
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
             prefix = state.prefix
             assert prefix is not None
             unpublished.append((state.attempt_content_released, prefix.text))
         state.begin_attempt()
         for event in responses_parts(["world."], representation="text_done"):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
 
     raw = await delivered(source(), "responses")
     assert unpublished == [(False, "Hello "), (False, "Hello ")]
@@ -468,30 +475,30 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
     closed = []
     states = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         states.append(state)
         try:
             prefix = text_events("responses", "Hello ", complete=False)
-            for frame in _frames(
+            for frame in sse_frames(
                 "responses", [(event["type"], event) for event in prefix]
             ):
                 yield completed_output((frame,))
             state.begin_continuation()
             for event in responses_parts(["He"], representation="text_done")[:4]:
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
             waiting.set()
             await asyncio.Event().wait()
         finally:
             closed.append(True)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     returned = []
 
-    async def consume():
+    async def consume() -> None:
         async for chunk in response.body_iterator:
             returned.extend(parse_sse_text(str(chunk)))
 
@@ -500,11 +507,9 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
         await asyncio.wait_for(waiting.wait(), 1)
         assert states[0].prefix is not None
         assert states[0].prefix.text == "Hello "
-        reader.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await reader
+        await cancel_and_assert_cancelled(reader)
     finally:
-        reader.cancel()
+        _ = reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
         await response.aclose()
     assert closed == [True]
@@ -523,7 +528,7 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
 async def test_snapshot_text_is_published_once_before_another_interruption(
     representation: str,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         if len(bodies) == 2:
@@ -532,7 +537,7 @@ async def test_snapshot_text_is_published_once_before_another_interruption(
             )[:-1]
         return 200, text_events("responses", " Finished.")
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )

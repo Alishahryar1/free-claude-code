@@ -7,7 +7,7 @@ import pytest
 
 from free_claude_code.cli.launchers import codex, runner
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 def test_external_credential_command_needs_no_native_launch(
@@ -18,9 +18,9 @@ def test_external_credential_command_needs_no_native_launch(
     ):
         codex.launch(["--print-proxy-auth-token"])
     assert capsys.readouterr() == ("launcher-test-token\n", "")
-    assert not launch_capture.commands
-    assert not launch_capture.probes
-    assert not launch_capture.requests
+    assert launch_capture.commands == []
+    assert launch_capture.probes == []
+    assert launch_capture.requests == []
 
 
 def test_codex_selects_the_advertised_slug_from_opaque_catalog_data(

@@ -30,4 +30,4 @@ def test_package_version_does_not_hide_invalid_installed_metadata(
     monkeypatch.setattr(version_module, "distribution_version", invalid)
 
     with pytest.raises(ValueError, match="invalid metadata"):
-        version_module.package_version()
+        _ = version_module.package_version()

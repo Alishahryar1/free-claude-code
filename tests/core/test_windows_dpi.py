@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from typing import Never
 
 import pytest
 
@@ -10,7 +11,7 @@ def test_other_platforms_do_not_load_windows_ui(
 ) -> None:
     from free_claude_code.core import windows_dpi
 
-    def load_windows(*_args, **_kwargs):
+    def load_windows(*_args: object, **_kwargs: object) -> Never:
         pytest.fail("Windows UI library loaded on another platform")
 
     monkeypatch.setattr(windows_dpi.sys, "platform", platform)

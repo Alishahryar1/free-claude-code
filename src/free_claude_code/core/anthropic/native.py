@@ -54,7 +54,7 @@ class NativeMessagesOptions:
     output_effort: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.model.strip():
+        if self.model.strip() == "":
             raise NativeMessagesError("Messages model must not be empty.")
         if (
             not isinstance(self.max_tokens, int)
@@ -70,11 +70,11 @@ class PreparedMessagesRequest:
     betas: tuple[str, ...] = ()
 
 
-def validate_messages_json(body: JsonObject) -> None:
+def validate_messages_json(body: Mapping[str, object]) -> None:
     """Reject values the HTTP JSON encoder cannot send before opening an attempt."""
 
     try:
-        json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        _ = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, RecursionError) as exc:
         raise NativeMessagesError(
             "Messages request must be finite JSON encodable as UTF-8."
@@ -87,7 +87,7 @@ def apply_messages_options(body: JsonObject, options: NativeMessagesOptions) -> 
     body["model"] = options.model
     body["max_tokens"] = options.max_tokens
     body["stream"] = True
-    body.pop("thinking", None)
+    _ = body.pop("thinking", None)
     if options.thinking is not None:
         body["thinking"] = deepcopy(options.thinking)
     raw_output = body.pop("output_config", None)
@@ -96,10 +96,10 @@ def apply_messages_options(body: JsonObject, options: NativeMessagesOptions) -> 
         if not isinstance(raw_output, Mapping):
             raise NativeMessagesError("Messages output_config must be an object.")
         output = dict(raw_output)
-        output.pop("effort", None)
+        _ = output.pop("effort", None)
     if options.output_effort is not None:
         output["effort"] = options.output_effort
-    if output:
+    if len(output) > 0:
         body["output_config"] = output
     choice = body.get("tool_choice")
     if (
@@ -118,11 +118,12 @@ def build_native_messages_request(
 ) -> PreparedMessagesRequest:
     """Prepare native input, preserving supported nested protocol extensions."""
 
-    if not request.messages:
+    if len(request.messages) == 0:
         raise NativeMessagesError("Messages input must not be empty.")
     body = dump_messages_request(request)
     raw_request = cast(JsonObject, request.model_dump(mode="json", exclude_none=True))
-    for name in request.model_extra or ():
+    extras = request.model_extra
+    for name in extras if extras is not None else ():
         if name not in raw_request:
             continue
         if name not in _NATIVE_EXTRA_FIELDS:
@@ -145,10 +146,10 @@ def build_native_messages_request(
             )
         raw = cast(JsonObject, message.model_dump(mode="json", exclude_none=True))
         messages.append(raw)
-    if not messages:
+    if len(messages) == 0:
         raise NativeMessagesError("Messages input must contain a conversational turn.")
     body["messages"] = messages
-    if system:
+    if len(system) > 0:
         body["system"] = system
     extra = body.pop("extra_body", None)
     if extra is not None:
@@ -161,7 +162,7 @@ def build_native_messages_request(
                 )
             body[name] = deepcopy(value)
     apply_messages_options(body, options)
-    betas = tuple(request.betas or ())
+    betas = tuple(request.betas) if request.betas is not None else ()
     if any(_BETA_NAME.fullmatch(beta) is None for beta in betas):
         raise NativeMessagesError("Messages beta names must be valid header tokens.")
     validate_messages_json(body)

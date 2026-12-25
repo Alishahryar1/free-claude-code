@@ -6,12 +6,10 @@ import re
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-from typing import cast
 
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonValue, load_json_value
 
 from ..history_replay import (
-    HistoryProtocol,
     ReplayOrigin,
     ReplayRecord,
     decode_replay,
@@ -84,7 +82,7 @@ def decode_bundle(signature: str) -> ReplayBundle | None:
             or re.fullmatch(r"[0-9a-fA-F]{64}", digest) is None
         ):
             raise ValueError("Invalid thought echo digest")
-        if not isinstance(value["response_id"], str) or not value["response_id"]:
+        if not isinstance(value["response_id"], str) or value["response_id"] == "":
             raise ValueError("Missing response identity")
         if not isinstance(value["records"], list) or not isinstance(
             value["calls"], list
@@ -120,7 +118,7 @@ def decode_bundle(signature: str) -> ReplayBundle | None:
                     raise ValueError("Invalid protected echo range")
                 echo.append((record_index, start, end))
                 previous_end = end
-            if echo and digest is None:
+            if len(echo) > 0 and digest is None:
                 raise ValueError("Missing protected echo digest")
         calls = tuple(_call_record(item) for item in value["calls"])
         if len({call.call_id for call in calls}) != len(calls):
@@ -143,7 +141,7 @@ def decode_bundle(signature: str) -> ReplayBundle | None:
         ) from error
 
 
-def _call_record(value: object) -> CallReplay:
+def _call_record(value: JsonValue) -> CallReplay:
     if not isinstance(value, dict) or set(value) != {
         "origin",
         "call_id",
@@ -154,19 +152,22 @@ def _call_record(value: object) -> CallReplay:
     if (
         not isinstance(origin, dict)
         or set(origin) != {"provider", "protocol", "endpoint", "connection", "model"}
-        or not all(isinstance(item, str) for item in origin.values())
+        or not isinstance(origin["provider"], str)
+        or not isinstance(origin["endpoint"], str)
+        or not isinstance(origin["connection"], str)
+        or not isinstance(origin["model"], str)
         or origin["protocol"] != "chat"
-        or not origin["provider"]
-        or not origin["model"]
+        or origin["provider"] == ""
+        or origin["model"] == ""
         or not isinstance(value["call_id"], str)
-        or not value["call_id"]
+        or value["call_id"] == ""
         or not isinstance(value["extra_content"], dict)
     ):
         raise ValueError("Invalid call replay provenance")
     return CallReplay(
         ReplayOrigin(
             origin["provider"],
-            cast(HistoryProtocol, origin["protocol"]),
+            "chat",
             origin["endpoint"],
             origin["connection"],
             origin["model"],
@@ -183,7 +184,7 @@ def apply_call_replay(
     applicable = {
         record.call_id: record for record in records if origin.accepts(record.origin)
     }
-    if not applicable:
+    if len(applicable) == 0:
         return body
     result = deepcopy(body)
     messages = result.get("messages")

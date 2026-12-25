@@ -25,7 +25,7 @@ from tests.core.test_native_gemini_history import ORIGIN
 from tests.wire_payload import array_payload, object_array
 
 
-def recovered(*, echo: bool = True):
+def recovered(*, echo: bool = True) -> ReplayRecord:
     return ReplayRecord(
         ORIGIN,
         {
@@ -46,7 +46,7 @@ def recovered(*, echo: bool = True):
     )
 
 
-def request(record: ReplayRecord):
+def request(record: ReplayRecord) -> dict[str, list[JsonObject]]:
     return {
         "contents": [
             {"role": "user", "parts": [{"text": "original"}]},
@@ -101,7 +101,7 @@ def test_invalid_echo_or_origin_never_replays(damage: str) -> None:
     if damage == "origin":
         origin = replace(ORIGIN, connection="other-account")
     with pytest.raises(HistoryReplayError):
-        prepare_history(body, origin)
+        _ = prepare_history(body, origin)
 
 
 @pytest.mark.parametrize(
@@ -139,7 +139,7 @@ def test_continuation_metadata_is_validated(damage: str) -> None:
     if damage == "foreign_protocol":
         record = replace(record, origin=replace(ORIGIN, protocol="chat"))
     with pytest.raises(HistoryReplayError):
-        encode_replay(record)
+        _ = encode_replay(record)
 
 
 def test_complete_encoded_record_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,7 +149,7 @@ def test_complete_encoded_record_is_bounded(monkeypatch: pytest.MonkeyPatch) -> 
         "free_claude_code.core.history_replay.RECOVERY_RETENTION_BYTES", size - 1
     )
     with pytest.raises(HistoryReplayError, match="retention"):
-        encode_replay(record)
+        _ = encode_replay(record)
 
 
 def test_captures_corrected_sent_context() -> None:
@@ -251,7 +251,7 @@ def test_fragmented_replay_cannot_hide_edits_or_cross_turns(damage: str) -> None
     else:
         body["contents"].insert(2, {"role": "model", "parts": [carrier]})
     with pytest.raises(HistoryReplayError):
-        prepare_history(body, ORIGIN)
+        _ = prepare_history(body, ORIGIN)
 
 
 def test_fragmented_previous_replay_does_not_absorb_injected_model_prefix() -> None:

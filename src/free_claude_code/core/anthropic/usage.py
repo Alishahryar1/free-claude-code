@@ -33,6 +33,6 @@ def anthropic_input_usage_fields(
         fields["cache_creation_input_tokens"] = cache_creation_tokens
         remaining_tokens -= cache_creation_tokens
 
-    if not fields:
+    if len(fields) == 0:
         return {}
     return {"input_tokens": remaining_tokens, **fields}

@@ -9,16 +9,20 @@ from unittest.mock import AsyncMock
 import pytest
 
 from free_claude_code.messaging.models import IncomingMessage, MessageScope
+from free_claude_code.messaging.trees import QueueEntry
 from free_claude_code.messaging.trees import manager as manager_module
 from free_claude_code.messaging.trees.manager import TreeQueueManager
+from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.trees.transitions import (
     AdmissionRejection,
     CancellationReason,
     CancellationResult,
     CancellationUiOwner,
+    CompletionResult,
     MessageSubtreeRemovalResult,
     NodeClaim,
 )
+from tests.assertions import cancel_pending
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -40,7 +44,7 @@ async def _wait_for_no_tasks(manager: TreeQueueManager) -> None:
         if manager.task_count() == 0:
             return
         checkpoint = asyncio.Event()
-        loop.call_soon(checkpoint.set)
+        _ = loop.call_soon(checkpoint.set)
         await checkpoint.wait()
     assert manager.task_count() == 0
 
@@ -179,19 +183,19 @@ async def test_terminal_operation_serializes_with_successor_task_publication(
         "status-child",
         parent_reference_id="root",
     )
-    tree = manager._repository.get_tree(root.claim.identity)
-    assert tree is not None
-    original_finish = tree.finish_and_claim_next
+    original_finish = MessageTree.finish_and_claim_next
 
-    async def pause_after_successor_selection(claim_id: str):
-        completion = await original_finish(claim_id)
+    async def pause_after_successor_selection(
+        tree: MessageTree, claim_id: str
+    ) -> CompletionResult:
+        completion = await original_finish(tree, claim_id)
         if completion.next_claim is not None:
             successor_selected.set()
             await release_successor_publication.wait()
         return completion
 
     monkeypatch.setattr(
-        tree,
+        MessageTree,
         "finish_and_claim_next",
         pause_after_successor_selection,
     )
@@ -293,10 +297,10 @@ async def test_callback_failure_does_not_block_the_next_claim() -> None:
             child_started.set()
             await release_child.wait()
 
-    async def broken_queue_callback(_queue) -> None:
+    async def broken_queue_callback(_queue: tuple[QueueEntry, ...]) -> None:
         raise RuntimeError("UI unavailable")
 
-    async def broken_started_callback(_claim) -> None:
+    async def broken_started_callback(_claim: NodeClaim) -> None:
         raise RuntimeError("UI unavailable")
 
     manager = TreeQueueManager(
@@ -402,7 +406,7 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     checkpoint = asyncio.Event()
-    asyncio.get_running_loop().call_soon(checkpoint.set)
+    _ = asyncio.get_running_loop().call_soon(checkpoint.set)
     await checkpoint.wait()
 
     clear_task = asyncio.create_task(
@@ -411,9 +415,9 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     await runner_cancelled.wait()
 
     try:
-        clear_task.cancel()
+        cancel_pending(clear_task)
         cancellation_checkpoint = asyncio.Event()
-        asyncio.get_running_loop().call_soon(cancellation_checkpoint.set)
+        _ = asyncio.get_running_loop().call_soon(cancellation_checkpoint.set)
         await cancellation_checkpoint.wait()
 
         assert not clear_task.done()
@@ -426,7 +430,7 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     finally:
         release_cleanup.set()
         if not clear_task.done():
-            clear_task.cancel()
+            _ = clear_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await clear_task
         await _wait_for_no_tasks(manager)
@@ -480,7 +484,7 @@ async def test_claim_launch_uses_portable_event_loop_task_contract(
         *,
         name: str | None = None,
         context: Context | None = None,
-    ):
+    ) -> asyncio.Task[None]:
         return original_create_task(coro, name=name, context=context)
 
     monkeypatch.setattr(loop, "create_task", portable_create_task)

@@ -14,48 +14,29 @@ from free_claude_code.core.gemini.replay import (
     encode_bundle,
 )
 from free_claude_code.core.history_replay import ReplayOrigin, ReplayRecord
-from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
-from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
-from free_claude_code.providers.openai_chat import OpenAIChatTransport
-from free_claude_code.providers.openai_chat.client import OpenAIAsyncCredentialProvider
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
 from tests.provider_calls import provider_call
-from tests.providers.support import immediate_admission
-from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
+from tests.providers.gemini_support import (
+    CALL,
+    TOOLS,
+    chat_response,
+    collect,
+    gemini_content,
+    gemini_request,
+    transport,
+    vertex_behavior,
+)
 from tests.providers.test_lmstudio import (
     completion_response,
     metadata_response,
     provider_with_http,
 )
-from tests.wire_payload import array_payload, decode_object, object_payload
-
-
-def transport(
-    client: AsyncOpenAI,
-    behavior: DeepSeekChatBehavior | GoogleChatBehavior,
-    *,
-    api_key_provider: OpenAIAsyncCredentialProvider | None = None,
-    endpoint_transport: httpx2.AsyncBaseTransport | None = None,
-):
-    return OpenAIChatTransport(
-        client=client,
-        behavior=behavior,
-        admission=immediate_admission(),
-        read_timeout_s=2,
-        log_raw_sse_events=False,
-        log_api_error_tracebacks=False,
-        api_key_provider=api_key_provider,
-        endpoint_transport=endpoint_transport,
-    )
-
-
-TOOLS = [{"functionDeclarations": [{"name": "read"}]}]
-CALL = {
-    "index": 0,
-    "id": "call_a",
-    "type": "function",
-    "function": {"name": "read", "arguments": "{}"},
-}
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
+)
 
 
 @pytest.mark.asyncio
@@ -67,7 +48,7 @@ async def test_plain_reasoning_survives_gemini_round_trip(
 ) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response(
             [
@@ -85,7 +66,10 @@ async def test_plain_reasoning_survives_gemini_round_trip(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         adapter = transport(
-            client, DeepSeekChatBehavior(replace(_PROFILE, reasoning_delta_field=field))
+            client,
+            DeepSeekChatBehavior(
+                replace(DeepSeekChatBehavior().profile, reasoning_delta_field=field)
+            ),
         )
         request = gemini_request(
             tools=TOOLS,
@@ -94,11 +78,13 @@ async def test_plain_reasoning_survives_gemini_round_trip(
         value, _ = await collect(
             adapter.stream_gemini(request, provider_call(request.model))
         )
-        content = value["candidates"][0]["content"]
+        content = gemini_content(value)
         signatures = [
-            p["thoughtSignature"] for p in content["parts"] if "thoughtSignature" in p
+            p["thoughtSignature"]
+            for p in object_array(content["parts"])
+            if "thoughtSignature" in p
         ]
-        assert not signatures
+        assert signatures == []
         result = (
             {
                 "functionResponse": {
@@ -144,7 +130,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
         "extra_content": {"google": {"thought_signature": "account-a-signature"}},
     }
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response([{"tool_calls": [call]}], finish="tool_calls")
 
@@ -154,7 +140,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        adapter = transport(client, GoogleChatBehavior(GOOGLE_PROFILE))
+        adapter = transport(client, vertex_behavior())
         value, _ = await collect(
             adapter.stream_gemini(gemini_request(tools=TOOLS), provider_call("model"))
         )
@@ -165,7 +151,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
                     tools=TOOLS,
                     contents=[
                         {"role": "user", "parts": [{"text": "hello"}]},
-                        value["candidates"][0]["content"],
+                        gemini_content(value),
                         {
                             "role": "user",
                             "parts": [
@@ -191,7 +177,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
 async def test_lmstudio_counts_projected_replay_and_images(kind: str) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
             return metadata_response(100 if kind == "image" else 1024)
         sent.append(decode_object(request.content))
@@ -216,8 +202,8 @@ async def test_lmstudio_counts_projected_replay_and_images(kind: str) -> None:
             {"role": "user", "parts": [{"text": "continue"}]},
         ]
     )
-    async with provider_with_http(reply) as provider:
+    async with provider_with_http(reply) as (provider, _, _):
         with pytest.raises(ExecutionFailure) as caught:
             await collect(provider.stream_gemini(request, provider_call(request.model)))
         assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
-    assert not sent
+    assert sent == []

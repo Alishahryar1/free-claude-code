@@ -65,8 +65,8 @@ def test_claude_shortcuts_are_exactly_four_current_versions_and_route_by_tier(
 ) -> None:
     expected = {
         "claude-fable-5-2": "Claude Fable 5.2",
-        "claude-opus-5-5": "Claude Opus 5.5",
-        "claude-sonnet-5-5": "Claude Sonnet 5.5",
+        "claude-opus-5-6": "Claude Opus 5.6",
+        "claude-sonnet-5-6": "Claude Sonnet 5.6",
         "claude-haiku-5-5": "Claude Haiku 5.5",
     }
     settings = _settings().model_copy(
@@ -215,7 +215,7 @@ def test_models_list_includes_configured_refs_cached_provider_models_and_aliases
         display_names["claude-3-freecc-no-thinking/open_router/meta/llama-3.3"]
         == "open_router/meta/llama-3.3 (no thinking)"
     )
-    assert "claude-sonnet-5-5" in ids
+    assert "claude-sonnet-5-6" in ids
     assert "claude-fable-5-2" in ids
     assert data["first_id"] == ids[0]
     assert data["last_id"] == ids[-1]
@@ -376,7 +376,7 @@ def test_models_list_works_with_empty_discovery_catalog() -> None:
         "anthropic/open_router/anthropic/claude-opus",
         "claude-3-freecc-no-thinking/open_router/anthropic/claude-opus",
     ]
-    assert "claude-sonnet-5-5" in ids
+    assert "claude-sonnet-5-6" in ids
 
 
 def test_direct_model_views_exclude_claude_aliases_and_duplicate_variants() -> None:
@@ -398,7 +398,7 @@ def test_direct_model_views_exclude_claude_aliases_and_duplicate_variants() -> N
         "claude-3-freecc-no-thinking/open_router/plain-model",
         "open_router/reasoning-model",
     ]
-    assert "claude-sonnet-5-5" not in {
+    assert "claude-sonnet-5-6" not in {
         object_payload(row)["id"] for row in array_payload(messages["data"])
     }
     assert all(

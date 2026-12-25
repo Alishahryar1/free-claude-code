@@ -36,20 +36,20 @@ def observed_launches(installed_desktop: InstalledDesktop) -> LaunchReports:
         finally:
             if process.poll() is None:
                 process.kill()
-                process.wait()
+                _ = process.wait()
     # Preserve the pre-fix exec wrapper as the regression control.
     legacy = installed["home"] / "Legacy FCC.app"
     contents = legacy / "Contents"
     (contents / "MacOS").mkdir(parents=True)
-    (contents / "Info.plist").write_bytes(
+    _ = (contents / "Info.plist").write_bytes(
         (installed["app"] / "Contents/Info.plist").read_bytes()
     )
     (contents / "Resources").mkdir()
-    (contents / "Resources/AppIcon.icns").write_bytes(
+    _ = (contents / "Resources/AppIcon.icns").write_bytes(
         (installed["app"] / "Contents/Resources/AppIcon.icns").read_bytes()
     )
     executable = contents / "MacOS/fcc-desktop"
-    executable.write_text(
+    _ = executable.write_text(
         f"#!/bin/sh\nexec {shlex.quote(str(installed['python']))} {shlex.quote(str(probe))}\n"
     )
     executable.chmod(0o755)
@@ -74,7 +74,7 @@ def observed_launches(installed_desktop: InstalledDesktop) -> LaunchReports:
 
 def test_finder_launch_keeps_fcc_bundle_identity(
     installed_desktop: InstalledDesktop, observed_launches: LaunchReports
-):
+) -> None:
     _terminal, legacy, actual = observed_launches
     assert legacy["bundle_id"] != "io.github.alishahryar1.free-claude-code"
     assert actual["bundle_id"] == "io.github.alishahryar1.free-claude-code"
@@ -86,7 +86,7 @@ def test_finder_launch_keeps_fcc_bundle_identity(
         Path(string_payload(actual["process_executable"])).resolve()
         == (installed_desktop["app"] / "Contents/MacOS/fcc-desktop").resolve()
     )
-    assert actual["main_thread"]
+    assert actual["main_thread"] is True
     assert string_payload(actual["text_encoding"]).lower().replace("-", "") == "utf8"
     assert actual["executable"] == str(installed_desktop["python"])
     assert actual["prefix"] == str(installed_desktop["venv"])
@@ -96,11 +96,13 @@ def test_finder_launch_keeps_fcc_bundle_identity(
     ]
 
 
-def test_finder_status_item_is_placed_on_screen(observed_launches: LaunchReports):
+def test_finder_status_item_is_placed_on_screen(
+    observed_launches: LaunchReports,
+) -> None:
     terminal, _legacy, actual = observed_launches
-    assert terminal["intersects_screen"], terminal
-    assert actual["visible"] and not actual["button_hidden"], actual
-    assert actual["intersects_screen"], actual
+    assert terminal["intersects_screen"] is True, terminal
+    assert actual["visible"] is True and actual["button_hidden"] is False, actual
+    assert actual["intersects_screen"] is True, actual
     frame = array_payload(actual["frame"])
     width, height = frame[2:4]
     assert isinstance(width, (int, float)) and isinstance(height, (int, float))

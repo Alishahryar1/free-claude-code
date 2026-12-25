@@ -4,7 +4,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .anthropic.streaming.decoder import AnthropicSSEDecoder
-from .json_types import json_index, json_object, json_objects, optional_string
+from .chat_completions.response import chat_delta
+from .json_types import (
+    json_index,
+    json_object,
+    json_object_or_empty,
+    json_objects,
+    json_objects_or_empty,
+    optional_string,
+)
 from .openai_responses import is_client_call
 from .stream_recovery import CompletedCall as CompletedCall
 
@@ -13,16 +21,21 @@ from .stream_recovery import CompletedCall as CompletedCall
 class StreamOutput:
     frames: tuple[str, ...]
     completed_calls: tuple[CompletedCall, ...] = ()
+    translated_chat: bool = False
 
 
-def completed_output(frames: Iterable[str]) -> StreamOutput:
+def completed_output(
+    frames: Iterable[str], *, translated_chat: bool = False
+) -> StreamOutput:
     """Address calls in an already source-complete presentation, without retaining bodies.
 
     Only source owners may use this constructor. Serialization events are used to
     address the destination call, never to decide whether the source finished it.
     """
-    packet = tuple(frame for frame in frames if frame)
-    return StreamOutput(packet, call_references(packet))
+    packet = tuple(frame for frame in frames if frame != "")
+    return StreamOutput(
+        packet, call_references(packet), translated_chat=translated_chat
+    )
 
 
 def call_references(frames: Iterable[str]) -> tuple[CompletedCall, ...]:
@@ -53,12 +66,13 @@ def call_references(frames: Iterable[str]) -> tuple[CompletedCall, ...]:
                         )
                     )
             for choice in json_objects(data.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
-                for call in json_objects(delta.get("tool_calls") or []):
-                    function = json_object(
-                        call.get("function") or call.get("custom") or {}
+                delta = chat_delta(choice)
+                for call in json_objects_or_empty(delta.get("tool_calls")):
+                    target = call.get("function")
+                    function = json_object_or_empty(
+                        target if bool(target) else call.get("custom")
                     )
-                    if function.get("name"):
+                    if bool(function.get("name")):
                         result.append(
                             CompletedCall(
                                 "chat",

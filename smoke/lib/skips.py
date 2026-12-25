@@ -1,11 +1,20 @@
 """Skip helpers for expected live-smoke environment gaps."""
 
+import shutil
+
 import httpx
 import pytest
 
 from free_claude_code.core.anthropic.sse import SSEEvent
 from smoke.lib.outcomes import is_upstream_unavailable_text
 from tests.stream_contracts import text_content
+
+
+def require_claude_cli(command: str) -> str:
+    executable = shutil.which(command)
+    if executable is None:
+        pytest.skip(f"missing_env: Claude CLI not found: {command}")
+    return executable
 
 
 def skip_upstream_unavailable(reason: str) -> None:
@@ -38,15 +47,13 @@ def skip_if_upstream_unavailable_events(events: list[SSEEvent]) -> None:
         skip_upstream_unavailable(text[:500])
 
     for event in events:
-        if getattr(event, "event", None) != "error":
+        if event.event != "error":
             continue
-        data = getattr(event, "data", {})
-        message = ""
-        if isinstance(data, dict):
-            error = data.get("error")
-            if isinstance(error, dict):
-                message = str(error.get("message", ""))
-            else:
-                message = str(data)
+        error = event.data.get("error")
+        message = (
+            str(error.get("message", ""))
+            if isinstance(error, dict)
+            else str(event.data)
+        )
         if is_upstream_unavailable_text(message):
             skip_upstream_unavailable(message[:500])

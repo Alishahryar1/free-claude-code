@@ -47,7 +47,7 @@ def retry_after_seconds(value: object, *, now: datetime) -> float | None:
 
     Accepts delta-seconds or an HTTP date; a date without a zone is UTC.
     """
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or value.strip() == "":
         return None
     stripped = value.strip()
     try:
@@ -57,7 +57,7 @@ def retry_after_seconds(value: object, *, now: datetime) -> float | None:
             retry_at = parsedate_to_datetime(stripped)
         except TypeError, ValueError, OverflowError:
             return None
-        if retry_at.tzinfo is None:
+        if retry_at.utcoffset() is None:
             retry_at = retry_at.replace(tzinfo=UTC)
         seconds = (retry_at - now).total_seconds()
     if not math.isfinite(seconds):

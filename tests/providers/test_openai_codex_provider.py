@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any, override
+from typing import override
 from unittest.mock import patch
 
 import httpx
@@ -19,19 +19,23 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
-from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import ProviderAdmissionController
-from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_codex import provider as codex_provider_module
 from free_claude_code.providers.openai_codex.auth import (
     OpenAIAccess,
-    OpenAIAuthManager,
     OpenAIReconnectRequired,
 )
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
 from tests.mock_calls import keyword_arguments
 from tests.provider_calls import provider_call
-from tests.providers.support import immediate_admission, make_provider_config
+from tests.providers.responses_support import (
+    FakeCodexAuth,
+    codex_config,
+    collect_stream,
+    complete_stream,
+    response_events,
+)
+from tests.providers.support import immediate_admission
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     decode_object,
@@ -39,25 +43,6 @@ from tests.wire_payload import (
     object_payload,
     string_payload,
 )
-
-
-class _FakeAuth(OpenAIAuthManager):
-    def __init__(self) -> None:
-        self.access_calls = 0
-        self.recovery_calls = 0
-        self.current_token = "access_1"
-
-    @override
-    async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
-        self.access_calls += 1
-        return OpenAIAccess(self.current_token, "account_1", False)
-
-    @override
-    async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
-        assert rejected_token == self.current_token
-        self.recovery_calls += 1
-        self.current_token = "access_2"
-        return OpenAIAccess(self.current_token, "account_1", False)
 
 
 class _CloseTrackingResponse(httpx2.Response):
@@ -68,9 +53,20 @@ class _CloseTrackingResponse(httpx2.Response):
         status_code: int,
         *,
         close_error: Exception | None = None,
-        **kwargs: Any,
+        request: httpx2.Request,
+        headers: dict[str, str] | None = None,
+        stream: httpx2.AsyncByteStream | None = None,
+        text: str | None = None,
+        json: JsonObject | None = None,
     ) -> None:
-        super().__init__(status_code, **kwargs)
+        super().__init__(
+            status_code,
+            request=request,
+            headers=headers,
+            stream=stream,
+            text=text,
+            json=json,
+        )
         self.close_calls = 0
         self._close_error = close_error
 
@@ -91,7 +87,7 @@ class _StaticAsyncBody(httpx2.AsyncByteStream):
         yield self._body
 
 
-class _CloseAwareAuth(_FakeAuth):
+class _CloseAwareAuth(FakeCodexAuth):
     def __init__(self, responses: list[_CloseTrackingResponse]) -> None:
         super().__init__()
         self._responses = responses
@@ -100,13 +96,6 @@ class _CloseAwareAuth(_FakeAuth):
     async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
         assert self._responses[-1].is_closed
         return await super().recover_unauthorized(rejected_token)
-
-
-def _config() -> ProviderConfig:
-    return make_provider_config(
-        api_key="",
-        base_url="https://chatgpt.com/backend-api/codex",
-    )
 
 
 def _admission(*, max_concurrency: int = 2) -> ProviderAdmissionController:
@@ -167,40 +156,6 @@ def _client_control_request() -> MessagesRequest:
     )
 
 
-def _sse(*events: tuple[str, dict[str, Any]]) -> str:
-    return "".join(
-        f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
-        for event_type, payload in events
-    )
-
-
-def _complete_stream(text: str) -> str:
-    return _sse(
-        (
-            "response.created",
-            {"type": "response.created", "response": {"id": "resp_1"}},
-        ),
-        (
-            "response.output_text.delta",
-            {"type": "response.output_text.delta", "delta": text},
-        ),
-        (
-            "response.completed",
-            {
-                "type": "response.completed",
-                "response": {
-                    "id": "resp_1",
-                    "usage": {"input_tokens": 3, "output_tokens": 2},
-                },
-            },
-        ),
-    )
-
-
-async def _collect(stream: AsyncIterator[StreamOutput]) -> str:
-    return "".join([frame async for chunk in stream for frame in chunk.frames])
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("responses_ingress", [False, True])
 async def test_completion_followed_by_ping_stays_successful(
@@ -210,13 +165,13 @@ async def test_completion_followed_by_ping_stays_successful(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_complete_stream("hello") + _sse(("ping", {"type": "ping"})),
+            text=complete_stream("hello") + response_events(("ping", {"type": "ping"})),
         )
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(),
-        auth=_FakeAuth(),
+        codex_config(),
+        auth=FakeCodexAuth(),
         admission=immediate_admission(max_attempts=1),
         transport=pool,
     )
@@ -225,7 +180,7 @@ async def test_completion_followed_by_ping_stays_successful(
         if responses_ingress
         else provider.stream_messages(_request(), provider_call("gpt-test"))
     )
-    events = parse_sse_text(await _collect(stream))
+    events = parse_sse_text(await collect_stream(stream))
     await provider.cleanup()
     terminal = "response.completed" if responses_ingress else "message_stop"
     assert [event.event for event in events].count(terminal) == 1
@@ -241,7 +196,7 @@ async def test_streamed_authentication_error_has_authentication_status(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(
+            text=response_events(
                 (
                     "error",
                     {"type": "error", "code": "invalid_api_key", "message": "expired"},
@@ -249,10 +204,10 @@ async def test_streamed_authentication_error_has_authentication_status(
             ),
         )
 
-    auth = _FakeAuth()
+    auth = FakeCodexAuth()
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(),
+        codex_config(),
         auth=auth,
         admission=immediate_admission(max_attempts=1),
         transport=pool,
@@ -263,7 +218,7 @@ async def test_streamed_authentication_error_has_authentication_status(
         else provider.stream_messages(_request(), provider_call("gpt-test"))
     )
     with pytest.raises(ExecutionFailure) as failure:
-        await _collect(stream)
+        await collect_stream(stream)
     await provider.cleanup()
     assert failure.value.status_code == 401
     assert failure.value.kind is FailureKind.AUTHENTICATION
@@ -299,8 +254,8 @@ async def test_model_discovery_formats_package_version_for_upstream(
         )
 
     provider = OpenAICodexProvider(
-        _config(),
-        auth=_FakeAuth(),
+        codex_config(),
+        auth=FakeCodexAuth(),
         admission=immediate_admission(max_attempts=1),
         transport=httpx2.MockTransport(handler),
     )
@@ -352,18 +307,18 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
         assert request.url.path.endswith("/responses")
         return httpx2.Response(
             200,
-            content=_complete_stream("hello").encode(),
+            content=complete_stream("hello").encode(),
             request=request,
         )
 
     pool = httpx2.MockTransport(handler)
-    auth = _FakeAuth()
+    auth = FakeCodexAuth()
     provider = OpenAICodexProvider(
-        _config(), auth=auth, admission=_admission(), transport=pool
+        codex_config(), auth=auth, admission=_admission(), transport=pool
     )
 
     infos = await provider.list_model_infos()
-    body = await _collect(
+    body = await collect_stream(
         provider.stream_messages(
             _request(),
             provider_call(
@@ -394,7 +349,7 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
     assert response_request.headers["chatgpt-account-id"] == "account_1"
     assert response_request.headers["originator"] == "codex_cli_rs"
     assert response_request.headers["accept"] == "text/event-stream"
-    assert response_request.headers["session_id"]
+    assert response_request.headers["session_id"] != ""
     payload = decode_object(response_request.content)
     assert payload["model"] == "gpt-test"
     assert payload["store"] is False
@@ -411,7 +366,7 @@ async def test_generation_close_failure_preserves_success_and_permit() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         response = _CloseTrackingResponse(
             200,
-            text=_complete_stream("hello"),
+            text=complete_stream("hello"),
             headers={"content-type": "text/event-stream"},
             request=request,
             close_error=RuntimeError("cleanup failed"),
@@ -421,18 +376,22 @@ async def test_generation_close_failure_preserves_success_and_permit() -> None:
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(),
-        auth=_FakeAuth(),
+        codex_config(),
+        auth=FakeCodexAuth(),
         admission=_admission(max_concurrency=1),
         transport=pool,
     )
 
     first = await asyncio.wait_for(
-        _collect(provider.stream_messages(_request(), provider_call("claude-opus-4"))),
+        collect_stream(
+            provider.stream_messages(_request(), provider_call("claude-opus-4"))
+        ),
         timeout=1,
     )
     second = await asyncio.wait_for(
-        _collect(provider.stream_messages(_request(), provider_call("claude-opus-4"))),
+        collect_stream(
+            provider.stream_messages(_request(), provider_call("claude-opus-4"))
+        ),
         timeout=1,
     )
 
@@ -458,11 +417,11 @@ async def test_generation_close_failure_preserves_provider_failure() -> None:
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
+        codex_config(), auth=FakeCodexAuth(), admission=_admission(), transport=pool
     )
 
     with pytest.raises(ExecutionFailure) as exc_info:
-        await _collect(
+        await collect_stream(
             provider.stream_messages(
                 _request(),
                 provider_call("claude-opus-4", request_id="req_close_failure"),
@@ -484,14 +443,14 @@ async def test_provider_accepts_claude_client_controls_before_upstream_io() -> N
         requests.append(request)
         return httpx2.Response(
             200,
-            text=_complete_stream("hello"),
+            text=complete_stream("hello"),
             headers={"content-type": "text/event-stream"},
             request=request,
         )
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
+        codex_config(), auth=FakeCodexAuth(), admission=_admission(), transport=pool
     )
     request = _client_control_request()
     original_request = request.model_dump()
@@ -504,7 +463,7 @@ async def test_provider_accepts_claude_client_controls_before_upstream_io() -> N
         ),
     )
     assert requests == []
-    body = await _collect(stream)
+    body = await collect_stream(stream)
 
     assert len(requests) == 1
     upstream = requests[0]
@@ -529,14 +488,14 @@ async def test_provider_relays_native_responses_with_private_field_policy() -> N
         requests.append(request)
         return httpx2.Response(
             200,
-            text=_complete_stream("hello"),
+            text=complete_stream("hello"),
             headers={"content-type": "text/event-stream"},
             request=request,
         )
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
+        codex_config(), auth=FakeCodexAuth(), admission=_admission(), transport=pool
     )
     request = _responses_request()
     original = request.model_dump()
@@ -545,7 +504,7 @@ async def test_provider_relays_native_responses_with_private_field_policy() -> N
         request, provider_call("openai/gpt-test", request_id="req_native_responses")
     )
     assert requests == []
-    body = await _collect(stream)
+    body = await collect_stream(stream)
 
     assert len(requests) == 1
     upstream = decode_object(requests[0].content)
@@ -608,7 +567,7 @@ async def test_provider_validation_rejects_unrepresentable_client_controls(
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
+        codex_config(), auth=FakeCodexAuth(), admission=_admission(), transport=pool
     )
     payload = {
         "model": "gpt-test",
@@ -617,7 +576,7 @@ async def test_provider_validation_rejects_unrepresentable_client_controls(
     }
 
     with pytest.raises(InvalidRequestError, match=error_path):
-        provider.stream_messages(
+        _ = provider.stream_messages(
             MessagesRequest.model_validate(payload), provider_call("gpt-test")
         )
 
@@ -642,13 +601,13 @@ async def test_provider_round_trips_portable_tool_name_alias() -> None:
             "tool_choice": {"type": "tool", "name": original},
         }
     )
-    payloads: list[dict[str, Any]] = []
+    payloads: list[JsonObject] = []
 
     def handler(http_request: httpx2.Request) -> httpx2.Response:
         payload = decode_object(http_request.content)
         payloads.append(payload)
         alias = object_array(payload["tools"])[0]["name"]
-        body = _sse(
+        body = response_events(
             (
                 "response.output_item.added",
                 {
@@ -696,10 +655,10 @@ async def test_provider_round_trips_portable_tool_name_alias() -> None:
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
+        codex_config(), auth=FakeCodexAuth(), admission=_admission(), transport=pool
     )
 
-    body = await _collect(
+    body = await collect_stream(
         provider.stream_messages(request, provider_call(request.model))
     )
 
@@ -736,11 +695,11 @@ async def test_non_streaming_success_cannot_complete_generation() -> None:
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
+        codex_config(), auth=FakeCodexAuth(), admission=_admission(), transport=pool
     )
 
     with pytest.raises(ExecutionFailure) as exc_info:
-        await _collect(
+        await collect_stream(
             provider.stream_messages(
                 _request(), provider_call("claude-opus-4", request_id="req_non_stream")
             )
@@ -789,7 +748,7 @@ async def test_unauthorized_response_forces_one_auth_refresh(
             return response
         return httpx2.Response(
             200,
-            text=_complete_stream("recovered"),
+            text=complete_stream("recovered"),
             headers={"content-type": "text/event-stream"},
             request=request,
         )
@@ -797,10 +756,10 @@ async def test_unauthorized_response_forces_one_auth_refresh(
     pool = httpx2.MockTransport(handler)
     auth = _CloseAwareAuth(unauthorized_responses)
     provider = OpenAICodexProvider(
-        _config(), auth=auth, admission=_admission(), transport=pool
+        codex_config(), auth=auth, admission=_admission(), transport=pool
     )
 
-    body = await _collect(
+    body = await collect_stream(
         provider.stream_responses(
             _responses_request(), provider_call("gpt-test", request_id="req_auth")
         )
@@ -827,9 +786,9 @@ async def test_unauthorized_response_forces_one_auth_refresh(
 async def test_concurrent_credentials_keep_request_identity_and_pool_ownership() -> (
     None
 ):
-    class ConcurrentAuth(_FakeAuth):
+    class ConcurrentAuth(FakeCodexAuth):
         @override
-        async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
+        async def access(self) -> OpenAIAccess:
             self.access_calls += 1
             return OpenAIAccess(
                 f"access_{self.access_calls}", f"account_{self.access_calls}", False
@@ -841,7 +800,6 @@ async def test_concurrent_credentials_keep_request_identity_and_pool_ownership()
             self.recovery_calls += 1
             return OpenAIAccess("access_3", "account_3", True)
 
-        @override
         async def close(self) -> None:
             raise AssertionError("Provider must not close the runtime-owned account")
 
@@ -866,22 +824,22 @@ async def test_concurrent_credentials_keep_request_identity_and_pool_ownership()
             second_started.set()
         return httpx2.Response(
             200,
-            text=_complete_stream("hello"),
+            text=complete_stream("hello"),
             headers={"content-type": "text/event-stream"},
         )
 
     auth = ConcurrentAuth()
     pool = Pool(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=auth, admission=_admission(), transport=pool
+        codex_config(), auth=auth, admission=_admission(), transport=pool
     )
     try:
         results = await asyncio.wait_for(
             asyncio.gather(
-                _collect(
+                collect_stream(
                     provider.stream_messages(_request(), provider_call("gpt-test"))
                 ),
-                _collect(
+                collect_stream(
                     provider.stream_messages(_request(), provider_call("gpt-test"))
                 ),
             ),
@@ -931,7 +889,7 @@ async def test_nested_authentication_error_keeps_its_type(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(
+            text=response_events(
                 (
                     "response.failed",
                     {
@@ -950,9 +908,9 @@ async def test_nested_authentication_error_keeps_its_type(
             ),
         )
 
-    auth = _FakeAuth()
+    auth = FakeCodexAuth()
     provider = OpenAICodexProvider(
-        _config(),
+        codex_config(),
         auth=auth,
         admission=immediate_admission(max_attempts=2),
         transport=httpx2.MockTransport(handler),
@@ -964,7 +922,7 @@ async def test_nested_authentication_error_keeps_its_type(
             else provider.stream_messages(_request(), provider_call("gpt-test"))
         )
         with pytest.raises(ExecutionFailure) as failure:
-            await _collect(stream)
+            await collect_stream(stream)
         assert failure.value.status_code == status
         assert failure.value.kind is kind
         assert auth.recovery_calls == 1
@@ -978,9 +936,9 @@ async def test_nested_authentication_error_keeps_its_type(
 async def test_disconnected_account_never_opens_or_refreshes_a_request(
     operation: str,
 ) -> None:
-    class DisconnectedAuth(_FakeAuth):
+    class DisconnectedAuth(FakeCodexAuth):
         @override
-        async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
+        async def access(self) -> OpenAIAccess:
             self.access_calls += 1
             raise OpenAIReconnectRequired("Reconnect in Admin.")
 
@@ -989,7 +947,7 @@ async def test_disconnected_account_never_opens_or_refreshes_a_request(
 
     auth = DisconnectedAuth()
     provider = OpenAICodexProvider(
-        _config(),
+        codex_config(),
         auth=auth,
         admission=_admission(),
         transport=httpx2.MockTransport(handler),
@@ -999,13 +957,13 @@ async def test_disconnected_account_never_opens_or_refreshes_a_request(
             if operation == "catalog":
                 await provider.list_model_infos()
             elif operation == "responses":
-                await _collect(
+                await collect_stream(
                     provider.stream_responses(
                         _responses_request(), provider_call("gpt-test")
                     )
                 )
             else:
-                await _collect(
+                await collect_stream(
                     provider.stream_messages(_request(), provider_call("gpt-test"))
                 )
         assert failure.value.kind is FailureKind.AUTHENTICATION
@@ -1044,7 +1002,7 @@ async def test_model_discovery_re_request_is_a_second_admitted_attempt() -> None
     pool = httpx2.MockTransport(handler)
     auth = _CloseAwareAuth(unauthorized_responses)
     provider = OpenAICodexProvider(
-        _config(), auth=auth, admission=_admission(), transport=pool
+        codex_config(), auth=auth, admission=_admission(), transport=pool
     )
 
     with patch("free_claude_code.providers.admission.trace_event") as trace:
@@ -1080,7 +1038,7 @@ async def test_model_discovery_re_request_is_a_second_admitted_attempt() -> None
 
 @pytest.mark.asyncio
 async def test_auth_refresh_failure_does_not_repeat_rejected_provider_call() -> None:
-    class FailingRecoveryAuth(_FakeAuth):
+    class FailingRecoveryAuth(FakeCodexAuth):
         @override
         async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
             assert rejected_token == self.current_token
@@ -1099,7 +1057,7 @@ async def test_auth_refresh_failure_does_not_repeat_rejected_provider_call() -> 
             return httpx2.Response(401, request=request)
         return httpx2.Response(
             200,
-            text=_complete_stream("recovered"),
+            text=complete_stream("recovered"),
             headers={"content-type": "text/event-stream"},
             request=request,
         )
@@ -1107,11 +1065,11 @@ async def test_auth_refresh_failure_does_not_repeat_rejected_provider_call() -> 
     pool = httpx2.MockTransport(handler)
     auth = FailingRecoveryAuth()
     provider = OpenAICodexProvider(
-        _config(), auth=auth, admission=_admission(), transport=pool
+        codex_config(), auth=auth, admission=_admission(), transport=pool
     )
 
     with pytest.raises(ExecutionFailure, match="refresh interrupted") as exc_info:
-        await _collect(
+        await collect_stream(
             provider.stream_messages(
                 _request(),
                 provider_call("claude-opus-4", request_id="req_auth_transient"),
@@ -1137,13 +1095,13 @@ async def test_second_unauthorized_response_is_terminal_without_refresh_loop() -
         )
 
     pool = httpx2.MockTransport(handler)
-    auth = _FakeAuth()
+    auth = FakeCodexAuth()
     provider = OpenAICodexProvider(
-        _config(), auth=auth, admission=_admission(), transport=pool
+        codex_config(), auth=auth, admission=_admission(), transport=pool
     )
 
     with pytest.raises(ExecutionFailure) as exc_info:
-        await _collect(
+        await collect_stream(
             provider.stream_messages(
                 _request(),
                 provider_call("claude-opus-4", request_id="req_auth_terminal"),
@@ -1171,13 +1129,13 @@ async def test_final_attempt_unauthorized_preserves_the_provider_401() -> None:
         )
 
     pool = httpx2.MockTransport(handler)
-    auth = _FakeAuth()
+    auth = FakeCodexAuth()
     provider = OpenAICodexProvider(
-        _config(), auth=auth, admission=_admission(), transport=pool
+        codex_config(), auth=auth, admission=_admission(), transport=pool
     )
 
     with pytest.raises(ExecutionFailure) as exc_info:
-        await _collect(
+        await collect_stream(
             provider.stream_messages(
                 _request(), provider_call("claude-opus-4", request_id="req_final_401")
             )
@@ -1197,7 +1155,7 @@ async def test_stream_failure_redacts_credentials_from_customer_diagnostic() -> 
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
             200,
-            text=_sse(
+            text=response_events(
                 (
                     "response.failed",
                     {
@@ -1220,11 +1178,11 @@ async def test_stream_failure_redacts_credentials_from_customer_diagnostic() -> 
 
     pool = httpx2.MockTransport(handler)
     provider = OpenAICodexProvider(
-        _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
+        codex_config(), auth=FakeCodexAuth(), admission=_admission(), transport=pool
     )
 
     with pytest.raises(ExecutionFailure) as exc_info:
-        await _collect(
+        await collect_stream(
             provider.stream_messages(
                 _request(), provider_call("claude-opus-4", request_id="req_redaction")
             )

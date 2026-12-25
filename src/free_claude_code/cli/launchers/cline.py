@@ -34,7 +34,7 @@ def _configure(
         launch_id=ctx.launch_id,
     )
     providers_path = files.write_json("settings/providers.json", config.providers)
-    files.write_json("settings/models.json", config.models)
+    _ = files.write_json("settings/models.json", config.models)
     # Interactive Cline passes backendMode:"auto" to core, which overrides
     # CLINE_SESSION_BACKEND_MODE and may attach to (or start) a detached Hub
     # that resolves provider settings from the user's global store instead of

@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.core.json_types import JsonObject
 from smoke.lib.config import SmokeConfig
 from smoke.lib.server import RunningServer, start_server
 from tests.wire_payload import (
@@ -32,7 +33,7 @@ class FakeOpenAIUpstream:
         self.hold_stream = hold_stream
         self.chat_started = threading.Event()
         self.release_stream = threading.Event()
-        self.chat_requests: list[dict[str, Any]] = []
+        self.chat_requests: list[JsonObject] = []
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -101,12 +102,12 @@ class FakeOpenAIUpstream:
         handler.send_header("Content-Type", "application/json")
         handler.send_header("Content-Length", str(len(payload)))
         handler.end_headers()
-        handler.wfile.write(payload)
+        _ = handler.wfile.write(payload)
 
     def _send_chat(self, handler: BaseHTTPRequestHandler) -> None:
         length = int(handler.headers.get("content-length", "0"))
         body = handler.rfile.read(length)
-        request = json.loads(body) if body else {}
+        request = json.loads(body) if body != b"" else {}
         self.chat_requests.append(request)
         handler.send_response(200)
         handler.send_header("Content-Type", "text/event-stream")
@@ -135,7 +136,7 @@ class FakeOpenAIUpstream:
                 finish_reason=None,
             )
             self._write_chunk(handler, content=None, finish_reason="stop")
-            handler.wfile.write(b"data: [DONE]\n\n")
+            _ = handler.wfile.write(b"data: [DONE]\n\n")
             handler.wfile.flush()
         except OSError:
             return
@@ -163,11 +164,11 @@ class FakeOpenAIUpstream:
                 }
             ],
         }
-        handler.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
+        _ = handler.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
         handler.wfile.flush()
 
 
-def _message_payload(*, stream: bool) -> dict[str, Any]:
+def _message_payload(*, stream: bool) -> JsonObject:
     return {
         "model": "claude-sonnet-4-20250514",
         "max_tokens": 64,
@@ -179,7 +180,7 @@ def _message_payload(*, stream: bool) -> dict[str, Any]:
 def _write_initial_managed_config(home: Path, upstream: FakeOpenAIUpstream) -> None:
     config_path = home / ".fcc" / ".env"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(
+    _ = config_path.write_text(
         "\n".join(
             [
                 "MODEL=lmstudio/model-a",
@@ -267,7 +268,7 @@ def test_provider_hot_swap_preserves_inflight_stream_e2e(
                     json=_message_payload(stream=True),
                     timeout=30,
                 ) as response:
-                    response.raise_for_status()
+                    _ = response.raise_for_status()
                     downstream_started.set()
                     old_body.append("".join(response.iter_text()))
             except BaseException as exc:
@@ -310,7 +311,7 @@ def test_provider_hot_swap_preserves_inflight_stream_e2e(
             for block in array_payload(response_object(new_response)["content"])
         )
         assert new_text == "provider-b-start provider-b-finish"
-        assert not old_body
+        assert old_body == []
 
         upstream_a.release_stream.set()
         old_thread.join(timeout=10)

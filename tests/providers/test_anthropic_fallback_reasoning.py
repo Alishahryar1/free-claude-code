@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from tests.providers.support import without_empty_reasoning
 from tests.providers.test_anthropic_native_transport import collect
@@ -15,7 +16,7 @@ from tests.wire_payload import decode_object, object_payload
 
 def model_metadata(
     *, adaptive: bool = True, supported_efforts: list[str] | None = None
-):
+) -> JsonObject:
     return {
         "id": "claude-test",
         "max_tokens": 10000,
@@ -31,8 +32,11 @@ def model_metadata(
                 "supported": adaptive,
                 **{
                     level: {"supported": True}
-                    for level in supported_efforts
-                    or ["low", "medium", "high", "xhigh", "max"]
+                    for level in (
+                        supported_efforts
+                        if supported_efforts is not None and len(supported_efforts) > 0
+                        else ["low", "medium", "high", "xhigh", "max"]
+                    )
                 },
             },
         },
@@ -48,7 +52,7 @@ async def test_native_override_replaces_controls_and_preserves_extensions(
     received = []
     lookups = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             lookups.append(request.url.path)
             return httpx.Response(200, json=model_metadata(adaptive=adaptive))
@@ -138,7 +142,7 @@ async def test_native_override_replaces_controls_and_preserves_extensions(
 async def test_native_override_uses_existing_capability_validation(case: str) -> None:
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             if case == "unknown":
                 return httpx.Response(404, json={"error": "unknown"})
@@ -171,7 +175,7 @@ async def test_native_override_uses_existing_capability_validation(case: str) ->
 async def test_native_inherit_preserves_unknown_controls_without_metadata() -> None:
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
         sent.append(decode_object(request.content))
         return httpx.Response(

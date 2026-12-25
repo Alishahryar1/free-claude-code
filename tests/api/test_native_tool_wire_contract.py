@@ -1,7 +1,8 @@
 """Buffered native calls still satisfy the destination's executable wire contract."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from copy import deepcopy
+from typing import Never
 
 import httpx
 import pytest
@@ -22,11 +23,11 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
-from tests.api.test_tool_call_buffer import _response
+from tests.api.tool_streams import stream_response
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import Wire, _sse
+from tests.providers.history_support import history_harness
+from tests.providers.messages_support import Wire, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -36,17 +37,17 @@ from tests.wire_payload import (
 )
 
 
-async def public_frames(body: AsyncIterator[StreamOutput], wire: str):
+async def public_frames(body: AsyncIterator[StreamOutput], wire: str) -> list[str]:
     if wire == "chat":
 
-        def fail(error: BaseException):
+        def fail(error: BaseException) -> Never:
             raise error
 
         response = await chat_sse_streaming_response(
             body, request_id="native-wire", pre_start_error_response=fail
         )
     else:
-        response = await _response(wire, body)
+        response = await stream_response(wire, body)
     assert isinstance(response, ManagedStreamingResponse)
     try:
         return [str(frame) async for frame in response.body_iterator]
@@ -54,7 +55,7 @@ async def public_frames(body: AsyncIterator[StreamOutput], wire: str):
         await response.aclose()
 
 
-def truncated_messages():
+def truncated_messages() -> list[JsonObject]:
     events = tool_events("messages", "{}")
     object_payload(events[-2]["delta"])["stop_reason"] = "max_tokens"
     events[-2:-2] = [
@@ -81,7 +82,7 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
 ) -> None:
     events = truncated_messages()
 
-    async def consume(body: AsyncIterator[StreamOutput]):
+    async def consume(body: AsyncIterator[StreamOutput]) -> Sequence[str]:
         return (
             await public_frames(body, "messages")
             if public
@@ -90,11 +91,11 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
 
     if passthrough:
 
-        def callback(_: object):
+        def callback(_: object) -> httpx.Response:
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                stream=Wire([_sse(*events)]),
+                stream=Wire([messages_sse(*events)]),
             )
 
         p = provider(callback)
@@ -109,7 +110,9 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
         finally:
             await p.cleanup()
     else:
-        async with _harness("messages", lambda _: (200, events), max_attempts=1) as (
+        async with history_harness(
+            "messages", lambda _: (200, events), max_attempts=1
+        ) as (
             send,
             _,
             _,
@@ -128,7 +131,7 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
     assert object_payload(output[-2]["delta"])["stop_reason"] == "max_tokens"
 
 
-def parallel_responses():
+def parallel_responses() -> list[JsonObject]:
     events = tool_events("responses", "{}")
     first = object_payload(events[1]["item"])
     second = {**first, "id": "fc_second", "call_id": "call_second"}
@@ -166,7 +169,9 @@ async def test_native_responses_number_every_emitted_event_in_output_order(
     events = parallel_responses()
     if snapshot_only:
         events = [events[0], events[-1]]
-    async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=1
+    ) as (
         send,
         bodies,
         _,
@@ -183,7 +188,7 @@ async def test_native_responses_number_every_emitted_event_in_output_order(
     )
     for value in output:
         if value["type"] == "response.output_item.added":
-            ResponseOutputItemAddedEvent.model_validate(value)
+            _ = ResponseOutputItemAddedEvent.model_validate(value)
     assert len(bodies) == 1
 
 
@@ -205,7 +210,7 @@ async def test_native_chat_never_releases_calls_without_unambiguous_ids(
         ).append(other)
         events = [events[0], events[-1]]
     elif invalid is None:
-        first.pop("id")
+        del first["id"]
     else:
         object_payload(first)["id"] = invalid
     prefix = {
@@ -215,7 +220,7 @@ async def test_native_chat_never_releases_calls_without_unambiguous_ids(
         ],
     }
     events.insert(0, prefix)
-    async with _harness("chat", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=2) as (
         _,
         bodies,
         p,
@@ -234,7 +239,7 @@ async def test_native_chat_never_releases_calls_without_unambiguous_ids(
     output = [event.data for event in parse_sse_text("".join(frames))]
     assert any("error" in event for event in output)
     assert not any(
-        (object_payload(object_payload(choice).get("delta") or {})).get("tool_calls")
+        (object_payload(object_payload(choice).get("delta", {}))).get("tool_calls")
         for event in output
         for choice in array_payload(event.get("choices", []))
     )
@@ -256,13 +261,13 @@ async def test_native_complete_calls_require_execution_identity(
 ) -> None:
     events = tool_events(protocol, "{}")
     if protocol == "messages":
-        object_payload(events[1]["content_block"]).pop(field)
+        del object_payload(events[1]["content_block"])[field]
 
-        def callback(_: object):
+        def callback(_: object) -> httpx.Response:
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                stream=Wire([_sse(*events)]),
+                stream=Wire([messages_sse(*events)]),
             )
 
         p = provider(callback)
@@ -280,11 +285,13 @@ async def test_native_complete_calls_require_execution_identity(
     else:
         for event in events:
             if "item" in event:
-                object_payload(event["item"]).pop(field, None)
+                _ = object_payload(event["item"]).pop(field, None)
             if "response" in event:
                 for item in object_array(object_payload(event["response"])["output"]):
-                    item.pop(field, None)
-        async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+                    _ = item.pop(field, None)
+        async with history_harness(
+            "responses", lambda _: (200, events), max_attempts=1
+        ) as (
             send,
             _,
             _,
@@ -311,9 +318,9 @@ async def test_native_json_messages_validate_the_same_complete_call_identity(
     if invalid == "duplicate":
         content.append(deepcopy(block))
     else:
-        block.pop(invalid)
+        del block[invalid]
 
-    def callback(_: object):
+    def callback(_: object) -> httpx.Response:
         return httpx.Response(
             200, json={"type": "message", "stop_reason": "tool_use", "content": content}
         )
@@ -344,7 +351,7 @@ async def test_generated_alias_with_arguments_waits_for_remaining_name_and_sourc
 ) -> None:
     original = "synthetic.invalid/name:" + "long_" * 20
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         alias = string_payload(
             object_payload(object_array(bodies[-1]["tools"])[0]["function"])["name"]
         )
@@ -366,7 +373,7 @@ async def test_generated_alias_with_arguments_waits_for_remaining_name_and_sourc
         if wire == "messages"
         else [{"type": "function", "name": original, "parameters": {"type": "object"}}]
     )
-    async with _harness("chat", reply, max_attempts=1) as (send, bodies, _):
+    async with history_harness("chat", reply, max_attempts=1) as (send, bodies, _):
         frames = await public_frames(
             send(wire, [{"role": "user", "content": "read"}], tools=tools), wire
         )
@@ -404,7 +411,9 @@ async def test_contradictory_snapshot_never_replaces_a_completed_native_call(
             "message": "upstream failed",
         }
     events[-1:] = [changed, final] if kind == "response.in_progress" else [changed]
-    async with _harness("responses", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=2
+    ) as (
         send,
         bodies,
         _,
@@ -437,7 +446,7 @@ async def test_chat_fragment_placeholders_preserve_the_resolved_execution_id(
     object_array(
         object_payload(object_array(events[1]["choices"])[0]["delta"])["tool_calls"]
     )[0]["id"] = placeholder
-    async with _harness("chat", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=1) as (
         send,
         bodies,
         source,

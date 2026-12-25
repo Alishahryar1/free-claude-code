@@ -4,6 +4,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
 
 from .server_tool_types import (
@@ -167,7 +168,7 @@ def server_tool_finish_frames(
             "delta": {"stop_reason": stop_reason, "stop_sequence": None},
             "usage": _completion_usage(
                 context.input_tokens,
-                summary or "",
+                text_or(summary, ""),
                 context.provider_usage,
                 usage_key=f"{context.tool_name}_requests",
                 request_count=request_count,
@@ -202,11 +203,11 @@ def _summary_frames(summary: str, *, index: int) -> Iterator[str]:
 def _message_start_usage(
     input_tokens: int,
     provider_usage: Mapping[str, object] | None,
-) -> dict[str, object]:
+) -> JsonObject:
     if provider_usage is None:
         return {"input_tokens": input_tokens, "output_tokens": 1}
     usage = _integer_usage(provider_usage)
-    usage.setdefault("input_tokens", input_tokens)
+    _ = usage.setdefault("input_tokens", input_tokens)
     usage["output_tokens"] = 1
     return usage
 
@@ -218,21 +219,21 @@ def _completion_usage(
     *,
     usage_key: str,
     request_count: int,
-) -> dict[str, object]:
+) -> JsonObject:
     if provider_usage is None:
-        usage: dict[str, object] = {
+        usage: JsonObject = {
             "input_tokens": input_tokens,
             "output_tokens": max(1, len(summary) // 4),
         }
     else:
         usage = _integer_usage(provider_usage)
-        usage.setdefault("input_tokens", input_tokens)
-        usage.setdefault("output_tokens", max(1, len(summary) // 4))
+        _ = usage.setdefault("input_tokens", input_tokens)
+        _ = usage.setdefault("output_tokens", max(1, len(summary) // 4))
     usage["server_tool_use"] = {usage_key: request_count}
     return usage
 
 
-def _integer_usage(usage: Mapping[str, object]) -> dict[str, object]:
+def _integer_usage(usage: Mapping[str, object]) -> JsonObject:
     return {
         key: value
         for key, value in usage.items()

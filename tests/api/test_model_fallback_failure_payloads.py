@@ -20,7 +20,6 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.endpoint_types import EndpointContext
-from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from tests.api.test_delivered_stream_recovery import (
     after_text,
     public_text,
@@ -28,9 +27,9 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import partial_tool
 from tests.api.test_midstream_model_fallback import delivered_candidates
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools
 from tests.assertions import require_present
-from tests.providers.test_history_transports import _harness
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -41,7 +40,7 @@ from tests.wire_payload import (
 )
 
 
-def failed_response(text: str, label: str):
+def failed_response(text: str, label: str) -> list[JsonObject]:
     events = text_events("responses", text)
     for event in events:
         if "response" in event:
@@ -71,7 +70,9 @@ async def test_final_native_failure_preserves_projected_error_output_usage_and_e
 ):
     source = failed_response("Partial text", "only")
     expected = deepcopy(source[-1])
-    async with _harness("responses", lambda _: (200, source), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, source), max_attempts=1
+    ) as (
         send,
         bodies,
         _,
@@ -107,12 +108,16 @@ async def test_final_native_snapshot_cannot_release_a_withheld_call() -> None:
     array_payload(object_payload(final["response"])["output"]).append(call)
     final["sequence_number"] = len(source)
     source.append(final)
-    async with _harness("responses", lambda _: (200, source), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, source), max_attempts=1
+    ) as (
         send,
         _,
         _,
     ):
-        raw = await delivered_candidates([send], "responses", tools=_tools("responses"))
+        raw = await delivered_candidates(
+            [send], "responses", tools=read_tools("responses")
+        )
     events = parse_sse_text(raw)
     assert "call_abandoned" not in raw and "unreleased" not in raw
     assert (
@@ -140,21 +145,17 @@ async def test_zero_call_final_candidate_keeps_published_response_identity(
         jitter=0,
     )
     async with (
-        _harness(
+        history_harness(
             "responses",
             lambda _: (200, text_events("responses", "")[:1]),
             max_attempts=1,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             protocol,
             lambda _: (503, {"type": "server_error", "message": "Unavailable"}),
-            max_attempts=1,
-        ) as (last, last_bodies, provider),
+            admission=admission,
+        ) as (last, last_bodies, _),
     ):
-        transport = (
-            provider._chat if isinstance(provider, OpenAIChatProvider) else provider
-        )
-        transport._admission = admission
         warmup = last(
             "responses",
             [{"role": "user", "content": "earlier request"}],
@@ -189,7 +190,7 @@ async def test_zero_call_final_candidate_keeps_published_response_identity(
     )
 
 
-def failed_overlapping_calls():
+def failed_overlapping_calls() -> list[JsonObject]:
     template = tool_events("responses", '{"path":"finished"}')
     response = deepcopy(object_payload(template[-1]["response"]))
     finished = {
@@ -245,7 +246,7 @@ async def test_failed_snapshot_preserves_independently_completed_call(
     monkeypatch: pytest.MonkeyPatch, same_candidate: bool, hold_final_attempt: bool
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "responses",
             lambda bodies: (
                 200,
@@ -255,14 +256,14 @@ async def test_failed_snapshot_preserves_independently_completed_call(
             ),
             max_attempts=2 if same_candidate else 1,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             "responses", lambda _: (200, failed_overlapping_calls()), max_attempts=1
         ) as (last, last_bodies, _),
     ):
         raw = await delivered_candidates(
             [first] if same_candidate else [first, last],
             "responses",
-            tools=_tools("responses"),
+            tools=read_tools("responses"),
         )
     assert len(first_bodies) == (2 if same_candidate else 1)
     assert len(last_bodies) == (0 if same_candidate else 1)
@@ -280,12 +281,12 @@ async def test_last_model_error_keeps_combined_output_with_public_item_ids() -> 
     first_events = failed_response("One ", "first")
     last_events = failed_response("two", "last")
     async with (
-        _harness("responses", lambda _: (200, first_events), max_attempts=5) as (
+        history_harness("responses", lambda _: (200, first_events), max_attempts=5) as (
             first,
             first_bodies,
             _,
         ),
-        _harness("responses", lambda _: (200, last_events), max_attempts=5) as (
+        history_harness("responses", lambda _: (200, last_events), max_attempts=5) as (
             last,
             last_bodies,
             _,
@@ -364,7 +365,7 @@ async def test_fallback_timeout_before_its_first_frame_retains_prefix_and_closes
         finally:
             closed.append(True)
 
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, text_events("chat", "Before. ", complete=False)),
         max_attempts=1,

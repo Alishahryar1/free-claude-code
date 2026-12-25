@@ -1,10 +1,10 @@
 """Safe metadata summaries for HTTP 422 validation logging (no raw text content)."""
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 
 def summarize_request_validation_body(
-    body: object,
+    body: JsonValue,
 ) -> tuple[list[JsonObject], list[str]]:
     """Return message shape summary and tool name list for debug logs."""
     messages = body.get("messages") if isinstance(body, dict) else None
@@ -27,7 +27,7 @@ def summarize_request_validation_body(
                     for block in content[:12]
                 ]
                 item["block_keys"] = [
-                    sorted(str(key) for key in block)[:12]
+                    sorted(block)[:12]
                     for block in content[:5]
                     if isinstance(block, dict)
                 ]
@@ -36,11 +36,10 @@ def summarize_request_validation_body(
             message_summary.append(item)
 
     tool_names: list[str] = []
-    if isinstance(body, dict) and isinstance(body.get("tools"), list):
+    tools = body.get("tools") if isinstance(body, dict) else None
+    if isinstance(tools, list):
         tool_names = [
-            str(tool.get("name", ""))
-            for tool in body["tools"]
-            if isinstance(tool, dict)
+            str(tool.get("name", "")) for tool in tools if isinstance(tool, dict)
         ]
 
     return message_summary, tool_names

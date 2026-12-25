@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Literal
 
@@ -10,15 +11,16 @@ import pytest
 from playwright.sync_api import Page, expect
 from ruamel.yaml import YAML
 
+from e2e.navigation import assert_page_loaded
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.runtime.integration_service import IntegrationService
 
 
-def install(tmp_path: Path):
+def install(tmp_path: Path) -> Path:
     home = tmp_path / ".dsh"
     profile = home / "profiles/desktop"
     profile.mkdir(parents=True, exist_ok=True)
-    (profile / "package.json").write_text(
+    _ = (profile / "package.json").write_text(
         json.dumps(
             {
                 "dsh": {
@@ -34,11 +36,11 @@ def install(tmp_path: Path):
 
 def test_connect_disconnect_preserves_native_settings(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     home = install(tmp_path)
     patch = home / "profiles/desktop/cordis.patch.yml"
-    patch.write_text("- id: unrelated\n  config: {keep: unchanged}\n")
-    page.goto(admin_base_url + "/admin/integrations")
+    _ = patch.write_text("- id: unrelated\n  config: {keep: unchanged}\n")
+    assert_page_loaded(page.goto(admin_base_url + "/admin/integrations"))
     opener = page.locator("#openDshDesktopIntegration")
     expect(opener).to_have_text("Connect")
     opener.click()
@@ -51,9 +53,9 @@ def test_connect_disconnect_preserves_native_settings(
     expect(dialog).not_to_be_visible()
     expect(opener).to_have_text("Disconnect")
     expect(opener).to_have_css("color", "rgb(239, 68, 68)")
-    page.screenshot(path=str(tmp_path / "dsh-integrations.png"), full_page=True)
+    _ = page.screenshot(path=str(tmp_path / "dsh-integrations.png"), full_page=True)
     assert "free-claude-code" in patch.read_text()
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(opener).to_have_text("Disconnect")
     opener.click()
     expect(dialog.locator("#dshDesktopIntegrationDescription")).to_contain_text(
@@ -69,8 +71,8 @@ def test_connect_disconnect_preserves_native_settings(
 
 def test_setup_error_and_retry_remain_in_dialog(
     page: Page, admin_base_url: str, tmp_path: Path
-):
-    page.goto(admin_base_url + "/admin/integrations")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin/integrations"))
     opener = page.locator("#openDshDesktopIntegration")
     expect(opener).to_have_text("Connect")
     opener.click()
@@ -78,7 +80,7 @@ def test_setup_error_and_retry_remain_in_dialog(
     dialog.get_by_role("button", name="Connect", exact=True).click()
     expect(dialog.get_by_role("alert")).to_contain_text("open")
     expect(dialog.get_by_role("button", name="Connect", exact=True)).to_be_enabled()
-    install(tmp_path)
+    _ = install(tmp_path)
     dialog.get_by_role("button", name="Connect", exact=True).click()
     expect(dialog).not_to_be_visible()
     expect(opener).to_have_text("Disconnect")
@@ -86,13 +88,13 @@ def test_setup_error_and_retry_remain_in_dialog(
 
 def test_superseded_connect_notice_matches_real_disconnect(
     page: Page, admin_base_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     from contextlib import asynccontextmanager
 
     from free_claude_code.runtime.integration_service import IntegrationService
 
     home = install(tmp_path)
-    page.goto(admin_base_url + "/admin/integrations")
+    assert_page_loaded(page.goto(admin_base_url + "/admin/integrations"))
     opener = page.locator("#openDshDesktopIntegration")
     expect(opener).to_have_text("Connect")
     entered, release = threading.Event(), threading.Event()
@@ -101,13 +103,13 @@ def test_superseded_connect_notice_matches_real_disconnect(
     async def held(
         service: IntegrationService,
         action: Literal["connect", "disconnect", "refresh", "status"],
-    ):
+    ) -> JsonObject:
         if action == "connect":
             write = service._dsh_update.access.write
             first = True
 
             @asynccontextmanager
-            async def held_write():
+            async def held_write() -> AsyncGenerator[None]:
                 nonlocal first
                 if first:
                     first = False
@@ -141,17 +143,17 @@ def test_superseded_connect_notice_matches_real_disconnect(
 
 def test_changed_fcc_setting_shows_connect_and_is_replaced(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     home = install(tmp_path)
-    page.goto(admin_base_url + "/admin/integrations")
+    assert_page_loaded(page.goto(admin_base_url + "/admin/integrations"))
     opener = page.locator("#openDshDesktopIntegration")
     expect(opener).to_have_text("Connect")
     opener.click()
     page.locator("#confirmDshDesktopIntegration").click()
     expect(opener).to_have_text("Disconnect")
     credentials = home / ".credentials.yaml"
-    credentials.write_text("version: 1\nrefs: {FCC_DSH_DESKTOP_API_KEY: edited}\n")
-    page.reload()
+    _ = credentials.write_text("version: 1\nrefs: {FCC_DSH_DESKTOP_API_KEY: edited}\n")
+    assert_page_loaded(page.reload())
     expect(opener).to_have_text("Connect")
     opener.click()
     page.locator("#confirmDshDesktopIntegration").click()

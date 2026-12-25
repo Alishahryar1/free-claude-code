@@ -35,4 +35,4 @@ def test_desktop_ids_roundtrip_without_vendor_fragments(
 @pytest.mark.parametrize("prefix", ["claude-fcc/", "claude-3-fcc/"])
 def test_malformed_reserved_ids_do_not_fall_through(prefix: str, suffix: str) -> None:
     with pytest.raises(ValueError):
-        decode_gateway_model_id(prefix + suffix)
+        _ = decode_gateway_model_id(prefix + suffix)

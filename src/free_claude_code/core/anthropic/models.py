@@ -1,10 +1,22 @@
 """Pydantic models for the Anthropic Messages protocol."""
 
-from typing import Any, Literal
+from collections.abc import Sequence
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    SkipValidation,
+    field_validator,
+)
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+
+# Serialize decoded JSON at its native depth. Keep SkipValidation outermost so
+# Pydantic retains the JsonValue definition in the standalone Tool schema.
+_DecodedObject = dict[str, SkipValidation[SerializeAsAny[JsonValue]]]
 
 
 class _AnthropicBlockBase(BaseModel):
@@ -20,27 +32,27 @@ class ContentBlockText(_AnthropicBlockBase):
 
 class ContentBlockImage(_AnthropicBlockBase):
     type: Literal["image"]
-    source: dict[str, Any]
+    source: dict[str, object]
 
 
 class ContentBlockDocument(_AnthropicBlockBase):
     """Anthropic document block (e.g. PDF files via the Files API)."""
 
     type: Literal["document"]
-    source: dict[str, Any]
+    source: dict[str, object]
 
 
 class ContentBlockToolUse(_AnthropicBlockBase):
     type: Literal["tool_use"]
     id: str
     name: str
-    input: dict[str, Any]
+    input: dict[str, object]
 
 
 class ContentBlockToolResult(_AnthropicBlockBase):
     type: Literal["tool_result"]
     tool_use_id: str
-    content: str | list[Any] | dict[str, Any]
+    content: str | list[object] | dict[str, object]
 
 
 class ContentBlockThinking(_AnthropicBlockBase):
@@ -60,7 +72,7 @@ class ContentBlockServerToolUse(_AnthropicBlockBase):
     type: Literal["server_tool_use"]
     id: str
     name: str
-    input: dict[str, Any]
+    input: dict[str, object]
 
 
 class ContentBlockWebSearchToolResult(_AnthropicBlockBase):
@@ -104,7 +116,7 @@ class Tool(_AnthropicBlockBase):
     name: str
     type: str | None = None
     description: str | None = None
-    input_schema: dict[str, Any] | None = None
+    input_schema: _DecodedObject | None = None
 
 
 class ThinkingConfig(BaseModel):
@@ -130,15 +142,22 @@ class MessagesRequest(BaseModel):
     temperature: float | None = None
     top_p: float | None = None
     top_k: int | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: _DecodedObject | None = None
     tools: list[Tool] | None = None
     tool_choice: JsonObject | None = None
     thinking: ThinkingConfig | None = None
-    context_management: dict[str, Any] | None = None
-    output_config: dict[str, Any] | None = None
-    mcp_servers: list[dict[str, Any]] | None = None
-    extra_body: dict[str, Any] | None = None
+    context_management: dict[str, object] | None = None
+    output_config: dict[str, object] | None = None
+    mcp_servers: list[dict[str, object]] | None = None
+    extra_body: _DecodedObject | None = None
+    # Only native Anthropic passthrough can carry Claude Code's server review.
+    safeguards: list[JsonObject] | None = Field(default=None, exclude=True)
     betas: list[str] | None = Field(default=None, exclude=True)
+
+    @property
+    def listed_tools(self) -> Sequence[Tool]:
+        """Read the tool list without changing omission or null on the wire."""
+        return self.tools if self.tools is not None else ()
 
     @field_validator("max_tokens", mode="before")
     @classmethod
@@ -159,9 +178,9 @@ class TokenCountRequest(BaseModel):
     tools: list[Tool] | None = None
     thinking: ThinkingConfig | None = None
     tool_choice: JsonObject | None = None
-    context_management: dict[str, Any] | None = None
-    output_config: dict[str, Any] | None = None
-    mcp_servers: list[dict[str, Any]] | None = None
+    context_management: dict[str, object] | None = None
+    output_config: dict[str, object] | None = None
+    mcp_servers: list[dict[str, object]] | None = None
     betas: list[str] | None = Field(default=None, exclude=True)
 
 
@@ -175,7 +194,7 @@ class NativeTokenCountMessage(BaseModel):
     model_config = ConfigDict(extra="allow", strict=True)
 
     role: str
-    content: str | list[dict[str, Any]]
+    content: str | list[dict[str, object]]
 
 
 class NativeTokenCountRequest(BaseModel):
@@ -185,8 +204,8 @@ class NativeTokenCountRequest(BaseModel):
 
     model: str = Field(min_length=1)
     messages: list[NativeTokenCountMessage]
-    system: str | list[dict[str, Any]] | None = None
-    tools: list[dict[str, Any]] | None = None
+    system: str | list[dict[str, object]] | None = None
+    tools: list[dict[str, object]] | None = None
 
 
 class Usage(BaseModel):
@@ -205,7 +224,7 @@ class MessagesResponse(BaseModel):
         | ContentBlockToolUse
         | ContentBlockThinking
         | ContentBlockRedactedThinking
-        | dict[str, Any]
+        | dict[str, object]
     ]
     type: Literal["message"] = "message"
     stop_reason: (

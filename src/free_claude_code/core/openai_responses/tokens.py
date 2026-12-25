@@ -65,7 +65,7 @@ def _bounded_json_text(value: JsonValue, *, limit: int) -> str:
 
     output = StringIO()
     stack: list[_TraversalStep] = [_ValueStep(value)]
-    while stack and output.tell() < limit:
+    while len(stack) > 0 and output.tell() < limit:
         step = stack.pop()
         if isinstance(step, _TextStep):
             _write_bounded(output, step.text, limit=limit)
@@ -130,4 +130,4 @@ def _bounded_json_text(value: JsonValue, *, limit: int) -> str:
 def _write_bounded(output: StringIO, text: str, *, limit: int) -> None:
     remaining = limit - output.tell()
     if remaining > 0:
-        output.write(text[:remaining])
+        _ = output.write(text[:remaining])

@@ -1,7 +1,6 @@
 import json
 from copy import deepcopy
 from decimal import Decimal
-from typing import Any, cast
 
 import pytest
 from openai import omit
@@ -36,42 +35,16 @@ from free_claude_code.providers.openai_chat.stream_output import (
 from free_claude_code.providers.openai_responses.presentation import (
     NativeResponsesPresenter,
 )
-from tests.providers.test_opencode import _responses_event_stream
+from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
+from tests.providers.opencode_support import responses_event_stream
 from tests.wire_payload import (
     array_payload,
+    decode_object,
     int_payload,
     object_array,
     object_payload,
     string_payload,
 )
-
-SEARCH: JsonObject = {
-    "type": "tool_search",
-    "execution": "client",
-    "description": "Find callable tools.",
-    "parameters": {
-        "type": "object",
-        "properties": {"query": {"type": "string"}},
-        "required": ["query"],
-        "additionalProperties": False,
-    },
-}
-AGENTS: JsonObject = {
-    "type": "namespace",
-    "name": "agents",
-    "tools": [
-        {
-            "type": "function",
-            "name": "spawn_agent",
-            "defer_loading": True,
-            "parameters": {
-                "type": "object",
-                "properties": {"message": {"type": "string"}},
-                "required": ["message"],
-            },
-        }
-    ],
-}
 
 
 def test_chat_exposes_client_search_as_a_callable_function() -> None:
@@ -81,9 +54,11 @@ def test_chat_exposes_client_search_as_a_callable_function() -> None:
     translated = build_responses_chat_request(
         request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
     )
-    functions = cast(list[dict[str, Any]], translated.body.get("tools", []))
+    functions = object_array(translated.body.get("tools", []))
     assert len(functions) == 1
-    assert functions[0]["function"]["parameters"] == SEARCH["parameters"]
+    assert (
+        object_payload(functions[0]["function"])["parameters"] == SEARCH["parameters"]
+    )
 
 
 def test_chat_discovery_preserves_pairing_and_activates_returned_tool() -> None:
@@ -133,15 +108,14 @@ def test_chat_discovery_preserves_pairing_and_activates_returned_tool() -> None:
 
 
 def test_unique_bare_tool_name_restores_declared_namespace() -> None:
-    item = cast(
-        dict[str, Any],
+    item = object_payload(
         _native_adapter([AGENTS]).restore_item(
             {
                 "type": "function_call",
                 "name": "spawn_agent",
                 "arguments": '{"message":"hello"}',
             }
-        ),
+        )
     )
     assert item["name"] == "spawn_agent"
     assert item["namespace"] == "agents"
@@ -185,7 +159,7 @@ def test_native_namespaced_argument_done_event_matches_completed_item() -> None:
     added = list(
         events.feed("response.output_item.added", {"item": item, "output_index": 0})
     )
-    assert cast(dict[str, Any], added[-1][1]["item"])["name"] == "spawn_agent"
+    assert object_payload(added[-1][1]["item"])["name"] == "spawn_agent"
     done = list(
         events.feed(
             "response.function_call_arguments.done",
@@ -218,8 +192,7 @@ def test_native_namespaced_argument_done_event_matches_completed_item() -> None:
     assert done_event["namespace"] == "agents"
 
     assert (
-        done_event["arguments"]
-        == cast(dict[str, Any], completed[-1][1]["item"])["arguments"]
+        done_event["arguments"] == object_payload(completed[-1][1]["item"])["arguments"]
     )
 
 
@@ -228,7 +201,7 @@ def test_native_rejects_ambiguous_bare_names() -> None:
     other["name"] = "other"
     adapter = _native_adapter([AGENTS, other])
     with pytest.raises(ResponsesConversionError, match="Ambiguous"):
-        adapter.restore_item(
+        _ = adapter.restore_item(
             {
                 "type": "function_call",
                 "name": "spawn_agent",
@@ -305,8 +278,8 @@ def test_native_search_buffers_partial_added_arguments() -> None:
             },
         )
     )
-    assert cast(dict[str, Any], added[-1][1]["item"])["type"] == "tool_search_call"
-    assert cast(dict[str, Any], added[-1][1]["item"])["arguments"] == {}
+    assert object_payload(added[-1][1]["item"])["type"] == "tool_search_call"
+    assert object_payload(added[-1][1]["item"])["arguments"] == {}
     assert (
         list(
             events.feed(
@@ -331,9 +304,7 @@ def test_native_search_buffers_partial_added_arguments() -> None:
             },
         )
     )
-    assert cast(dict[str, Any], completed[-1][1]["item"])["arguments"] == {
-        "query": "agent"
-    }
+    assert object_payload(completed[-1][1]["item"])["arguments"] == {"query": "agent"}
 
 
 def test_native_preserves_empty_completed_arguments_for_the_harness() -> None:
@@ -372,7 +343,7 @@ def test_interrupted_discovery_preserves_terminal_failure(
         "status": "completed",
         "content": [{"type": "output_text", "text": "Saved work", "annotations": []}],
     }
-    response = parse_sse_text(_responses_event_stream(""))[-1].data["response"]
+    response = parse_sse_text(responses_event_stream(""))[-1].data["response"]
     object_payload(
         object_payload(object_payload(response)["usage"])["input_tokens_details"]
     )["cache_write_tokens"] = 0
@@ -423,7 +394,7 @@ def test_interrupted_discovery_preserves_terminal_failure(
     assert response == original
     parser: TypeAdapter[ResponseStreamEvent] = TypeAdapter(ResponseStreamEvent)
     for event in events:
-        parser.validate_python(event.data)
+        _ = parser.validate_python(event.data)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -463,7 +434,7 @@ def test_interrupted_discovery_is_excluded_before_tool_activation(
         else [AGENTS],
     }
     if implicit_execution == "call":
-        call.pop("execution")
+        del call["execution"]
     elif implicit_execution == "output":
         result["execution"] = None
     user: JsonObject = {"role": "user", "content": "Find a tool"}
@@ -478,7 +449,7 @@ def test_interrupted_discovery_is_excluded_before_tool_activation(
             ResponsesToolPolicy(client_tool_search=True, flatten_namespaces=True),
         ).request
         assert prepared.input == [user, retry]
-        assert [tool["name"] for tool in prepared.tools or []] == ["fcc_tool_search"]
+        assert [tool["name"] for tool in prepared.listed_tools] == ["fcc_tool_search"]
     else:
         body = build_responses_chat_request(
             request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
@@ -540,7 +511,7 @@ def test_interrupted_discovery_keeps_completed_occurrences_of_reused_id(
             for item in items
             if item.get("type") == "function_call_output"
         ]
-        names = [tool["name"] for tool in prepared.tools or []]
+        names = [tool["name"] for tool in prepared.listed_tools]
     else:
         body = build_responses_chat_request(
             request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
@@ -709,9 +680,11 @@ def test_interrupted_discovery_cannot_leave_empty_provider_input(native: bool) -
     )
     with pytest.raises(ResponsesConversionError, match="usable input"):
         if native:
-            ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
+            _ = ResponsesToolAdapter(
+                request, ResponsesToolPolicy(client_tool_search=True)
+            )
         else:
-            build_responses_chat_request(
+            _ = build_responses_chat_request(
                 request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
             )
 
@@ -730,7 +703,7 @@ def test_completed_discovery_history_still_requires_object_arguments(
     if status != "omitted":
         call["status"] = status
     with pytest.raises(ResponsesConversionError, match="arguments must be an object"):
-        ResponsesToolAdapter(
+        _ = ResponsesToolAdapter(
             OpenAIResponsesRequest(model="example", input=[call], tools=[SEARCH]),
             ResponsesToolPolicy(client_tool_search=True),
         )
@@ -829,7 +802,7 @@ def test_interrupted_discovery_snapshot_can_be_followed_by_completed_call() -> N
         object_array(load_json_value(string_payload(items[2]["output"])))[0]["name"]
         == "agents__spawn_agent"
     )
-    assert "agents__spawn_agent" in [tool["name"] for tool in prepared.tools or []]
+    assert "agents__spawn_agent" in [tool["name"] for tool in prepared.listed_tools]
 
 
 def test_search_lowering_does_not_shadow_a_real_function() -> None:
@@ -843,7 +816,7 @@ def test_search_lowering_does_not_shadow_a_real_function() -> None:
             },
         ]
     )
-    assert len({tool["name"] for tool in (adapter.request.tools or [])}) == 2
+    assert len({tool["name"] for tool in (adapter.request.listed_tools)}) == 2
     result = adapter.restore_item(
         {
             "type": "function_call",
@@ -858,7 +831,7 @@ def test_search_lowering_does_not_shadow_a_real_function() -> None:
 
 def test_flattened_function_collision_is_rejected() -> None:
     with pytest.raises(ResponsesConversionError, match="collide"):
-        _native_adapter(
+        _ = _native_adapter(
             [
                 AGENTS,
                 {
@@ -881,13 +854,11 @@ def test_only_object_conversion_normalizes_integral_numbers(search: bool) -> Non
             "arguments": '{"limit":8.0,"fraction":0.25,"nested":[30000.0]}',
         }
     )
-    assert isinstance(value, dict)
-    arguments = value["arguments"] if search else json.loads(str(value["arguments"]))
-    assert isinstance(arguments, dict)
+    raw = object_payload(value)["arguments"]
+    arguments = object_payload(raw) if search else decode_object(string_payload(raw))
     assert type(arguments["limit"]) is (int if search else float)
     assert arguments["fraction"] == 0.25
-    nested = arguments["nested"]
-    assert isinstance(nested, list)
+    nested = array_payload(arguments["nested"])
     assert type(nested[0]) is (int if search else float)
 
 
@@ -933,19 +904,16 @@ def test_latest_discovery_and_explicit_definitions_have_stable_precedence() -> N
     adapter = ResponsesToolAdapter(
         request, ResponsesToolPolicy(client_tool_search=True)
     )
-    definitions = adapter.request.tools or []
+    definitions = adapter.request.listed_tools
     assert len(definitions) == 2
     assert (
         next(t for t in definitions if t.get("name") == "lookup")["description"]
         == "new"
     )
     explicit = request.model_copy(update={"tools": [SEARCH, declaration("current")]})
-    definitions = (
-        ResponsesToolAdapter(
-            explicit, ResponsesToolPolicy(client_tool_search=True)
-        ).request.tools
-        or []
-    )
+    definitions = ResponsesToolAdapter(
+        explicit, ResponsesToolPolicy(client_tool_search=True)
+    ).request.listed_tools
     assert (
         next(t for t in definitions if t.get("name") == "lookup")["description"]
         == "current"
@@ -979,7 +947,7 @@ def test_conflicting_discovered_definitions_are_rejected() -> None:
         tools=[SEARCH],
     )
     with pytest.raises(ResponsesConversionError, match="Conflicting"):
-        ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
+        _ = ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
 
 
 def test_native_custom_namespace_is_removed_from_provider_definition() -> None:
@@ -993,7 +961,7 @@ def test_native_custom_namespace_is_removed_from_provider_definition() -> None:
             }
         ]
     )
-    tool = (adapter.request.tools or [])[0]
+    tool = adapter.request.listed_tools[0]
     assert tool["name"] == "editor__edit"
     assert "namespace" not in tool
 
@@ -1003,11 +971,10 @@ def test_real_unnamespaced_tool_wins_over_bare_namespace_alias() -> None:
         AGENTS,
         {"type": "function", "name": "spawn_agent", "parameters": {"type": "object"}},
     ]
-    item = cast(
-        dict[str, Any],
+    item = object_payload(
         _native_adapter(tools).restore_item(
             {"type": "function_call", "name": "spawn_agent", "arguments": "{}"}
-        ),
+        )
     )
     assert "namespace" not in item
 
@@ -1025,7 +992,7 @@ def test_native_original_arguments_agree_across_the_stream(prefix: str) -> None:
         "status": "in_progress",
         "arguments": prefix,
     }
-    created = parse_sse_text(_responses_event_stream(""))[0].data
+    created = parse_sse_text(responses_event_stream(""))[0].data
     events = list(stream.feed("response.created", created))
     events.extend(
         stream.feed("response.output_item.added", {"item": item, "output_index": 0})
@@ -1069,9 +1036,7 @@ def test_native_original_arguments_agree_across_the_stream(prefix: str) -> None:
         data for kind, data in events if kind == "response.function_call_arguments.done"
     )
     assert prefix + delta == done["arguments"] == completed["arguments"]
-    sdk: ResponseStreamState[Any] = ResponseStreamState(
-        input_tools=omit, text_format=omit
-    )
+    sdk = ResponseStreamState(input_tools=omit, text_format=omit)
     parser: TypeAdapter[ResponseStreamEvent] = TypeAdapter(ResponseStreamEvent)
     snapshots = [
         event.snapshot
@@ -1143,7 +1108,7 @@ def test_unspecified_tool_metadata_keeps_native_defaults() -> None:
             {"response": {"output": [], "tools": [], "tool_choice": "auto"}},
         )
     )
-    response = cast(dict[str, Any], result[-1][1]["response"])
+    response = object_payload(result[-1][1]["response"])
     assert response["tool_choice"] == "auto"
     assert response["tools"] == []
 
@@ -1191,7 +1156,7 @@ def test_generic_choice_uses_declared_tool_kind(
         definition["parameters"] = {"type": "object"}
     choice: JsonObject = {"type": "tool", "name": "edit"}
     tools = [definition]
-    if namespace:
+    if namespace not in (None, ""):
         tools = [{"type": "namespace", "name": namespace, "tools": tools}]
         choice["namespace"] = namespace
     if nested:
@@ -1205,7 +1170,7 @@ def test_generic_choice_uses_declared_tool_kind(
         model="example", input="Edit", tools=tools, tool_choice=choice
     )
     original = request.model_dump()
-    wire_name = "editor__edit" if namespace else "edit"
+    wire_name = "editor__edit" if namespace not in (None, "") else "edit"
     if native:
         prepared = ResponsesToolAdapter(
             request,
@@ -1214,7 +1179,9 @@ def test_generic_choice_uses_declared_tool_kind(
             ),
         ).request
         assert prepared.tool_choice == {"type": "function", "name": wire_name}
-        assert prepared.tools and prepared.tools[0]["name"] == wire_name
+        assert (
+            prepared.tools is not None and len(prepared.tools) > 0
+        ) and prepared.tools[0]["name"] == wire_name
     else:
         body = build_responses_chat_request(
             request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
@@ -1267,7 +1234,7 @@ def test_discovery_optional_status_preserves_valid_tools(
             request,
             ResponsesToolPolicy(client_tool_search=True, flatten_namespaces=True),
         )
-        definitions = adapter.request.tools or []
+        definitions = adapter.request.listed_tools
         names = [tool.get("name") for tool in definitions]
         items = object_array(adapter.request.input)
         payload = load_json_value(string_payload(items[-1]["output"]))
@@ -1311,7 +1278,7 @@ def test_discovery_execution_is_inferred_from_the_matching_record(
     }
     item = call if missing_side == "call" else result
     if missing == "omitted":
-        item.pop("execution")
+        del item["execution"]
     else:
         item["execution"] = missing
     request = OpenAIResponsesRequest(
@@ -1330,7 +1297,7 @@ def test_discovery_execution_is_inferred_from_the_matching_record(
         assert items[-1]["type"] == "function_call_output"
         assert items[-2]["call_id"] == items[-1]["call_id"] == "search"
         assert "agents__spawn_agent" in [
-            tool.get("name") for tool in prepared.tools or []
+            tool.get("name") for tool in prepared.listed_tools
         ]
         assert "spawn_agent" in string_payload(items[-1]["output"])
     else:
@@ -1375,7 +1342,7 @@ def test_discovery_call_id_does_not_imply_client_execution(execution: str) -> No
         "tool_search_output",
     ]
     assert "agents__spawn_agent" not in [
-        tool.get("name") for tool in prepared.tools or []
+        tool.get("name") for tool in prepared.listed_tools
     ]
 
 
@@ -1402,9 +1369,11 @@ def test_discovery_rejects_conflicting_execution_for_one_call(native: bool) -> N
     )
     with pytest.raises(ResponsesConversionError, match="execution"):
         if native:
-            ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
+            _ = ResponsesToolAdapter(
+                request, ResponsesToolPolicy(client_tool_search=True)
+            )
         else:
-            build_responses_chat_request(
+            _ = build_responses_chat_request(
                 request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
             )
 
@@ -1528,12 +1497,10 @@ def test_search_name_reserves_ordinary_calls_from_history() -> None:
             flatten_namespaces=True,
         ),
     )
-    helper = (adapter.request.tools or [])[0]
+    helper = adapter.request.listed_tools[0]
     replay = object_array(adapter.request.input)[0]
     assert helper["name"] != replay["name"]
-    restored = cast(
-        dict[str, Any], adapter.restore_item({**replay, "status": "completed"})
-    )
+    restored = object_payload(adapter.restore_item({**replay, "status": "completed"}))
     assert restored["type"] == "function_call"
 
 
@@ -1565,7 +1532,7 @@ def test_nested_function_definition_and_choice_use_one_provider_name(
         prepared = ResponsesToolAdapter(
             request, ResponsesToolPolicy(flatten_namespaces=True)
         ).request
-        definition = (prepared.tools or [])[0]
+        definition = prepared.listed_tools[0]
         assert "function" not in definition
         assert definition["name"] == "group__lookup"
         assert prepared.tool_choice == {"type": "function", "name": "group__lookup"}
@@ -1633,7 +1600,7 @@ def test_discovery_preserves_outer_namespace_in_nested_tools(
                 flatten_namespaces=True,
             ),
         ).request
-        assert {tool["name"] for tool in prepared.tools or []} == {
+        assert {tool["name"] for tool in prepared.listed_tools} == {
             "fcc_tool_search",
             "agents__run",
         }
@@ -1677,7 +1644,7 @@ def test_discovery_preserves_outer_namespace_in_nested_tools(
 
 def test_chat_does_not_turn_missing_search_arguments_into_a_successful_call() -> None:
     with pytest.raises(ExecutionFailure, match="cannot be represented"):
-        _completed_tool_events(
+        _ = _completed_tool_events(
             OpenAIResponsesRequest(model="example", input="Search", tools=[SEARCH]),
             native=False,
             name="fcc_tool_search",
@@ -1732,9 +1699,11 @@ def test_malformed_namespace_is_not_silently_dropped(native: bool) -> None:
     )
     with pytest.raises(ResponsesConversionError, match="list"):
         if native:
-            ResponsesToolAdapter(request, ResponsesToolPolicy(flatten_namespaces=True))
+            _ = ResponsesToolAdapter(
+                request, ResponsesToolPolicy(flatten_namespaces=True)
+            )
         else:
-            build_responses_chat_request(
+            _ = build_responses_chat_request(
                 request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
             )
 
@@ -1766,7 +1735,8 @@ def test_interleaved_tool_kinds_keep_arguments_and_terminal_output_consistent(
     fragments = [['{"query":', '"agent"}'], ['{"n":', "8.0}"], ["plain ", "patch"]]
     events: list[JsonObject]
     if native:
-        adapter = _native_adapter(cast(list[JsonObject], request.tools))
+        assert request.tools is not None
+        adapter = _native_adapter(request.tools)
         stream = adapter.event_adapter()
         assert stream is not None
         items: list[JsonObject] = [
@@ -1923,12 +1893,12 @@ def test_non_finite_arguments_are_opaque_except_in_object_conversion(
     arguments = '{"nested":[{"limit":' + constant + "}]}"
     if search and native:
         with pytest.raises(ResponsesConversionError, match="arguments"):
-            _completed_tool_events(
+            _ = _completed_tool_events(
                 request, native=native, name=name, arguments=arguments
             )
     elif search:
         with pytest.raises(ExecutionFailure, match="cannot be represented"):
-            _completed_tool_events(
+            _ = _completed_tool_events(
                 request, native=native, name=name, arguments=arguments
             )
     else:
@@ -1942,7 +1912,7 @@ def test_non_finite_arguments_are_opaque_except_in_object_conversion(
             )["arguments"]
             == arguments
         )
-        json.dumps(events, allow_nan=False)
+        _ = json.dumps(events, allow_nan=False)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -1963,7 +1933,7 @@ def test_non_finite_spellings_remain_valid_custom_text(native: bool) -> None:
         )["input"]
         == "NaN Infinity -Infinity"
     )
-    json.dumps(events, allow_nan=False)
+    _ = json.dumps(events, allow_nan=False)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -1988,7 +1958,7 @@ def test_non_finite_spellings_in_json_strings_remain_valid(
     )
     assert arguments == {"text": "NaN Infinity -Infinity", "limit": 8}
     assert type(object_payload(arguments)["limit"]) is (int if search else float)
-    json.dumps(events, allow_nan=False)
+    _ = json.dumps(events, allow_nan=False)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -2143,10 +2113,11 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
         custom_tools_as_functions=True, flatten_namespaces=True, client_tool_search=True
     )
     adapter = ResponsesToolAdapter(request, policy)
-    assert adapter.request.tools and len(adapter.request.tools) == 1
+    assert (
+        adapter.request.tools is not None and len(adapter.request.tools) > 0
+    ) and len(adapter.request.tools) == 1
     assert adapter.request.tools[0]["name"] == "fcc_tool_search_2"
-    call = cast(
-        dict[str, Any],
+    call = object_payload(
         adapter.restore_item(
             {
                 "type": "function_call",
@@ -2156,12 +2127,11 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
                 "name": "fcc_tool_search",
                 "arguments": '{"input":"text"}' if custom else "{}",
             }
-        ),
+        )
     )
     assert call["type"] == ("custom_tool_call" if custom else "function_call")
     assert call["name"] == "fcc_tool_search"
-    search = cast(
-        dict[str, Any],
+    search = object_payload(
         adapter.restore_item(
             {
                 "type": "function_call",
@@ -2171,14 +2141,14 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
                 "name": "fcc_tool_search_2",
                 "arguments": '{"query":"lookup"}',
             }
-        ),
+        )
     )
     assert search["type"] == "tool_search_call"
     assert search["execution"] == "client"
     continuation = request.model_copy(
         update={
             "input": [
-                *cast(list[JsonObject], request.input),
+                *object_array(request.input),
                 call,
                 {
                     "type": "custom_tool_call_output"
@@ -2193,10 +2163,7 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
     )
     replay = ResponsesToolAdapter(continuation, policy)
     assert (
-        replay.request.tools and replay.request.tools[0]["name"] == "fcc_tool_search_2"
-    )
-    assert (
-        cast(list[dict[str, Any]], replay.request.input)[-2]["name"]
-        == "fcc_tool_search"
-    )
+        replay.request.tools is not None and len(replay.request.tools) > 0
+    ) and replay.request.tools[0]["name"] == "fcc_tool_search_2"
+    assert object_array(replay.request.input)[-2]["name"] == "fcc_tool_search"
     assert request.model_dump() == original

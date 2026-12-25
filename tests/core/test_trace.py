@@ -7,7 +7,7 @@ import pytest
 from loguru import logger
 
 from free_claude_code.config.logging_config import configure_logging
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_wire_dict
 from free_claude_code.core.trace import (
     TRACE_PAYLOAD_BINDING,
     trace_event,
@@ -49,9 +49,9 @@ class _CloseTrackingIterator:
 
 
 def _json_log_rows(log_file: str) -> list[JsonObject]:
-    logger.complete()
+    _ = logger.complete()
     text = Path(log_file).read_text(encoding="utf-8").strip()
-    if not text:
+    if text == "":
         return []
     return [json.loads(line) for line in text.split("\n")]
 
@@ -102,9 +102,9 @@ def test_sanitize_masks_nested_api_key_strings() -> None:
     out = sanitize_trace_value(
         {"outer": {"api_key": "secret", "text": "visible"}},
     )
-    assert isinstance(out, dict)
+    assert is_wire_dict(out)
     nested = out["outer"]
-    assert isinstance(nested, dict)
+    assert is_wire_dict(nested)
     assert nested["api_key"] == "<redacted>"
     assert nested["text"] == "visible"
 
@@ -116,7 +116,7 @@ def test_trace_redacts_credential_lists_and_all_catalog_aliases() -> None:
     owners = {
         descriptor.credential_env
         for descriptor in PROVIDER_CATALOG.values()
-        if descriptor.credential_env
+        if descriptor.credential_env not in (None, "")
     }
     values = {
         name: ["trace-first-sentinel", "trace-inactive-sentinel"] for name in owners
@@ -138,11 +138,11 @@ def test_trace_redacts_credential_lists_and_all_catalog_aliases() -> None:
         "custom-trace-sentinel",
     ):
         assert secret not in encoded
-    assert isinstance(public, dict)
+    assert is_wire_dict(public)
     provider = public["custom_provider"]
-    assert isinstance(provider, dict)
+    assert is_wire_dict(provider)
     values = provider["values"]
-    assert isinstance(values, dict)
+    assert is_wire_dict(values)
     assert values["display_name"] == "Visible"
 
 

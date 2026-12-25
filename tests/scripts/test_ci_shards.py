@@ -18,7 +18,7 @@ RUNNERS = {
 }
 
 
-def run_matrix(counts: Sequence[int | str]):
+def run_matrix(counts: Sequence[int | str]) -> subprocess.CompletedProcess[str]:
     arguments = []
     for suite, suite_counts in zip(
         ("pytest", "playwright"), (counts[:3], counts[3:]), strict=True

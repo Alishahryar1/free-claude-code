@@ -2,7 +2,6 @@
 
 import re
 from copy import deepcopy
-from typing import Any
 
 import pytest
 
@@ -11,9 +10,6 @@ from free_claude_code.core.anthropic import set_if_not_none
 from free_claude_code.core.anthropic.models import MessagesRequest, Tool
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
-from free_claude_code.providers.nvidia_nim.request_options import (
-    _set_extra,
-)
 from free_claude_code.providers.nvidia_nim.request_options import (
     build_nim_request_body as build_request_body,
 )
@@ -34,7 +30,7 @@ from tests.wire_payload import (
     string_payload,
 )
 
-GREP_SCHEMA_FROM_SERVER_LOG: dict[str, Any] = {
+GREP_SCHEMA_FROM_SERVER_LOG: JsonObject = {
     "type": "object",
     "properties": {
         "pattern": {"type": "string", "description": "The regular expression"},
@@ -85,29 +81,32 @@ class TestSetIfNotNone:
         assert "key" not in body
 
 
-class TestSetExtra:
-    def test_key_in_extra_body_skips(self) -> None:
-        extra: JsonObject = {"top_k": 42}
-        _set_extra(extra, "top_k", 10)
-        assert extra["top_k"] == 42
-
-    def test_value_none_skips(self) -> None:
-        extra = {}
-        _set_extra(extra, "top_k", None)
-        assert "top_k" not in extra
-
-    def test_value_equals_ignore_value_skips(self) -> None:
-        extra = {}
-        _set_extra(extra, "top_k", -1, ignore_value=-1)
-        assert "top_k" not in extra
-
-    def test_value_set_when_valid(self) -> None:
-        extra = {}
-        _set_extra(extra, "top_k", 10, ignore_value=-1)
-        assert extra["top_k"] == 10
-
-
 class TestBuildRequestBody:
+    @pytest.mark.parametrize(
+        ("top_k", "extra", "expected"),
+        [
+            (None, None, None),
+            (-1, None, None),
+            (0, None, {"top_k": 0}),
+            (10, None, {"top_k": 10}),
+            (10, {"top_k": 42}, {"top_k": 42}),
+        ],
+    )
+    def test_top_k_is_a_default_for_extra_body(
+        self,
+        req: MessagesRequest,
+        top_k: int | None,
+        extra: JsonObject | None,
+        expected: JsonObject | None,
+    ) -> None:
+        req.top_k = top_k
+        req.extra_body = extra
+        body = build_request_body(req, reasoning=REASONING_OFF)
+        if expected is None:
+            assert "extra_body" not in body
+        else:
+            assert body["extra_body"] == expected
+
     def test_absent_sampling_defaults_are_not_injected(
         self, req: MessagesRequest
     ) -> None:
@@ -136,7 +135,7 @@ class TestBuildRequestBody:
     def test_reasoning_extras_are_cleaned_without_mutating_request(
         self, req: MessagesRequest, keep_custom: bool
     ) -> None:
-        template_kwargs: dict[str, Any] = {"thinking": True, "reasoning_budget": 100}
+        template_kwargs: JsonObject = {"thinking": True, "reasoning_budget": 100}
         if keep_custom:
             template_kwargs["custom"] = "value"
         req.extra_body = {
@@ -270,7 +269,7 @@ class TestBuildRequestBody:
         self, req: MessagesRequest
     ) -> None:
         tool_schema = deepcopy(GREP_SCHEMA_FROM_SERVER_LOG)
-        tool_schema["properties"]["_fcc_arg_type"] = {
+        object_payload(tool_schema["properties"])["_fcc_arg_type"] = {
             "type": "string",
             "description": "Existing safe property that collides with the alias",
         }
@@ -289,35 +288,23 @@ class TestBuildRequestBody:
         parameters = object_payload(
             object_payload(array_payload(body["tools"])[0])["function"]
         )["parameters"]
-        properties = object_payload(parameters)["properties"]
+        schema = object_payload(parameters)
+        properties = object_payload(schema["properties"])
+        original = object_payload(original_schema["properties"])
         aliases = object_payload(body[NIM_TOOL_ARGUMENT_ALIASES_KEY])["Grep"]
-        assert "additionalProperties" not in object_payload(parameters)
-        assert object_payload(properties)["-A"] == original_schema["properties"]["-A"]
-        assert object_payload(properties)["-B"] == original_schema["properties"]["-B"]
-        assert object_payload(properties)["-C"] == original_schema["properties"]["-C"]
-        assert object_payload(properties)["-i"] == original_schema["properties"]["-i"]
-        assert object_payload(properties)["-n"] == original_schema["properties"]["-n"]
-        assert "type" not in object_payload(properties)
-        assert (
-            object_payload(properties)["pattern"]
-            == original_schema["properties"]["pattern"]
-        )
-        assert object_payload(object_payload(properties)["output_mode"])["enum"] == [
+        assert "additionalProperties" not in schema
+        for name in ("-A", "-B", "-C", "-i", "-n", "pattern", "_fcc_arg_type"):
+            assert properties[name] == original[name]
+        assert "type" not in properties
+        assert object_payload(properties["output_mode"])["enum"] == [
             "content",
             "files_with_matches",
             "count",
         ]
-        assert (
-            object_payload(properties)["_fcc_arg_type"]
-            == original_schema["properties"]["_fcc_arg_type"]
-        )
         assert aliases == {"_fcc_arg_type_2": "type"}
-        assert (
-            object_payload(properties)["_fcc_arg_type_2"]
-            == original_schema["properties"]["type"]
-        )
-        assert "-A" in array_payload(object_payload(parameters)["required"])
-        assert "_fcc_arg_type" in array_payload(object_payload(parameters)["required"])
+        assert properties["_fcc_arg_type_2"] == original["type"]
+        assert "-A" in array_payload(schema["required"])
+        assert "_fcc_arg_type" in array_payload(schema["required"])
         assert tool_schema == original_schema
 
     def test_reported_long_tool_name_uses_generic_alias_after_nim_repairs(
@@ -349,7 +336,9 @@ class TestBuildRequestBody:
             object_payload(array_payload(body["tools"])[51])["function"]
         )["name"]
         assert wire_name != long_name
-        assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", string_payload(wire_name))
+        assert (
+            re.fullmatch(r"[A-Za-z0-9_-]{1,64}", string_payload(wire_name)) is not None
+        )
         assert body[NIM_TOOL_ARGUMENT_ALIASES_KEY] == {
             long_name: {"_fcc_arg_type": "type"}
         }
@@ -490,7 +479,7 @@ class TestBuildRequestBody:
         assert "chat_template_kwargs" not in object_payload(body.get("extra_body", {}))
 
     def test_clone_body_without_chat_template(self) -> None:
-        body = {
+        body: JsonObject = {
             "model": "test",
             "extra_body": {
                 "chat_template": "custom_template",
@@ -506,18 +495,17 @@ class TestBuildRequestBody:
         cloned = clone_body_without_chat_template(body)
 
         assert cloned is not None
-        assert "chat_template" not in cloned["extra_body"]
-        assert "chat_template_kwargs" not in cloned["extra_body"]
-        assert cloned["extra_body"]["ignore_eos"] is False
-        assert body["extra_body"]["chat_template"] == "custom_template"
-        assert body["extra_body"]["chat_template_kwargs"] == {
+        assert cloned["extra_body"] == {"ignore_eos": False}
+        original = object_payload(body["extra_body"])
+        assert original["chat_template"] == "custom_template"
+        assert original["chat_template_kwargs"] == {
             "thinking": True,
             "enable_thinking": True,
             "reasoning_budget": 100,
         }
 
     def test_clone_body_without_chat_template_kwargs_only(self) -> None:
-        body = {
+        body: JsonObject = {
             "model": "test",
             "extra_body": {
                 "chat_template_kwargs": {
@@ -532,12 +520,10 @@ class TestBuildRequestBody:
         cloned = clone_body_without_chat_template(body)
 
         assert cloned is not None
-        assert "chat_template" not in cloned["extra_body"]
-        assert "chat_template_kwargs" not in cloned["extra_body"]
-        assert cloned["extra_body"]["ignore_eos"] is False
+        assert cloned["extra_body"] == {"ignore_eos": False}
 
     def test_clone_body_without_chat_template_returns_none_when_unchanged(self) -> None:
-        body = {"model": "test", "extra_body": {"ignore_eos": False}}
+        body: JsonObject = {"model": "test", "extra_body": {"ignore_eos": False}}
 
         assert clone_body_without_chat_template(body) is None
 

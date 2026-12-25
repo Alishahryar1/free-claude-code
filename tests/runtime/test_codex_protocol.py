@@ -1,6 +1,7 @@
 import pytest
 
 from free_claude_code.application.code_sessions import CodeValidationError
+from free_claude_code.application.code_sessions.models import HarnessEvent
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.runtime.codex_protocol import CodexProtocol, NativePrompt
 from tests.assertions import require_present
@@ -25,13 +26,13 @@ def test_history_projection_does_not_retain_transcript_buffers() -> None:
         }
     )
     assert history.turns[0].items[0].text == "saved"
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 def test_terminal_turn_releases_only_its_thread_buffers() -> None:
     protocol = CodexProtocol("generation")
     for thread in ("parent", "child"):
-        protocol.notification(
+        _ = protocol.notification(
             "item/agentMessage/delta",
             {
                 "threadId": thread,
@@ -48,7 +49,7 @@ def test_terminal_turn_releases_only_its_thread_buffers() -> None:
             "item": {"id": "answer", "type": "agentMessage"},
         },
     )
-    protocol.notification(
+    _ = protocol.notification(
         "turn/completed", {"threadId": "parent", "turn": {"id": "turn"}}
     )
     assert event is not None and event.item is not None
@@ -64,20 +65,20 @@ def test_terminal_turn_releases_only_its_thread_buffers() -> None:
     )
     assert child is not None and child.item is not None
     assert child.item.text == "child"
-    protocol.notification(
+    _ = protocol.notification(
         "turn/completed", {"threadId": "child", "turn": {"id": "turn"}}
     )
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "interrupted"])
 def test_errors_keep_partial_output_until_terminal_event(status: str) -> None:
     protocol = CodexProtocol("g")
     identity = {"threadId": "thread", "turnId": "turn", "itemId": "command"}
-    protocol.notification(
+    _ = protocol.notification(
         "item/commandExecution/outputDelta", {**identity, "delta": "captured"}
     )
-    protocol.notification(
+    _ = protocol.notification(
         "error", {**identity, "willRetry": False, "error": {"message": "failed"}}
     )
     projected = protocol.notification(
@@ -89,18 +90,18 @@ def test_errors_keep_partial_output_until_terminal_event(status: str) -> None:
     )
     assert projected is not None and projected.item is not None
     assert "captured" in projected.item.detail
-    protocol.notification(
+    _ = protocol.notification(
         "turn/completed",
         {"threadId": "thread", "turn": {"id": "turn", "status": status}},
     )
-    assert not protocol._items
+    assert protocol._items == {}
     assert "captured" in projected.item.detail
 
 
 def test_history_uses_live_fallback_without_modifying_accumulation() -> None:
     protocol = CodexProtocol("g")
     identity = {"threadId": "thread", "turnId": "turn", "itemId": "answer"}
-    protocol.notification("item/agentMessage/delta", {**identity, "delta": "live"})
+    _ = protocol.notification("item/agentMessage/delta", {**identity, "delta": "live"})
     history = protocol.history(
         {
             "thread": {
@@ -132,7 +133,7 @@ def test_history_uses_live_fallback_without_modifying_accumulation() -> None:
         and event.item.text == "live output"
     )
     protocol.clear()
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 def test_unknown_item_notifications_do_not_allocate_buffers() -> None:
@@ -143,7 +144,7 @@ def test_unknown_item_notifications_do_not_allocate_buffers() -> None:
         )
         is None
     )
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 @pytest.mark.parametrize(
@@ -212,7 +213,9 @@ def test_native_guardian_warning_is_a_notice_without_a_turn_id() -> None:
     assert event.message == "Review is unavailable"
 
 
-def notification(protocol: CodexProtocol, method: str, **extra: JsonValue):
+def notification(
+    protocol: CodexProtocol, method: str, **extra: JsonValue
+) -> HarnessEvent | None:
     return protocol.notification(
         method, {"threadId": "thread", "turnId": "turn", "itemId": "item", **extra}
     )
@@ -265,13 +268,13 @@ def test_context_usage_accepts_an_empty_active_context() -> None:
 
 def test_reasoning_keeps_summary_and_content_indices_and_original_completion() -> None:
     protocol = CodexProtocol("generation")
-    notification(
+    _ = notification(
         protocol, "item/reasoning/summaryTextDelta", summaryIndex=1, delta="Second"
     )
-    notification(
+    _ = notification(
         protocol, "item/reasoning/summaryTextDelta", summaryIndex=0, delta="First"
     )
-    notification(
+    _ = notification(
         protocol,
         "item/reasoning/textDelta",
         contentIndex=0,
@@ -308,7 +311,7 @@ def test_reasoning_keeps_summary_and_content_indices_and_original_completion() -
 
 def test_text_final_replaces_partial_without_losing_source_metadata() -> None:
     protocol = CodexProtocol("generation")
-    notification(protocol, "item/agentMessage/delta", delta="Hel")
+    _ = notification(protocol, "item/agentMessage/delta", delta="Hel")
     event = notification(
         protocol,
         "item/completed",
@@ -339,7 +342,7 @@ def test_retryable_error_does_not_turn_into_completion() -> None:
 
 def test_command_completion_keeps_output_and_exit_code() -> None:
     protocol = CodexProtocol("generation")
-    notification(protocol, "item/commandExecution/outputDelta", delta="output\n")
+    _ = notification(protocol, "item/commandExecution/outputDelta", delta="output\n")
     event = notification(
         protocol,
         "item/completed",
@@ -373,7 +376,7 @@ def test_approval_can_only_select_exact_native_offered_decisions() -> None:
     assert prompt.answer({"choice": "1"}) == {"decision": amendment}
     assert prompt.answer({"choice": "2"}) == {"decision": "decline"}
     with pytest.raises(CodeValidationError):
-        prompt.answer({"choice": "acceptForSession"})
+        _ = prompt.answer({"choice": "acceptForSession"})
 
 
 def test_questions_preserve_ids_and_free_text_and_need_an_answer() -> None:
@@ -401,7 +404,7 @@ def test_questions_preserve_ids_and_free_text_and_need_an_answer() -> None:
         "answers": {"choice": {"answers": ["Elsewhere"]}}
     }
     with pytest.raises(CodeValidationError):
-        prompt.answer({"answers": {"unknown": ["x"]}})
+        _ = prompt.answer({"answers": {"unknown": ["x"]}})
 
 
 def test_permission_grant_is_selected_subset_and_keeps_denies() -> None:
@@ -436,7 +439,7 @@ def test_permission_grant_is_selected_subset_and_keeps_denies() -> None:
         },
     }
     with pytest.raises(CodeValidationError):
-        prompt.answer({"selected": ["unoffered"], "scope": "session"})
+        _ = prompt.answer({"selected": ["unoffered"], "scope": "session"})
 
 
 def test_mcp_form_answers_use_schema_types_and_reject_invalid_values() -> None:
@@ -463,7 +466,7 @@ def test_mcp_form_answers_use_schema_types_and_reject_invalid_values() -> None:
         "content": {"limit": 2},
     }
     with pytest.raises(CodeValidationError):
-        prompt.answer({"action": "accept", "values": {"limit": 7}})
+        _ = prompt.answer({"action": "accept", "values": {"limit": 7}})
     assert prompt.answer({"action": "decline"}) == {
         "action": "decline",
         "content": None,
@@ -486,7 +489,7 @@ def test_native_form_rejects_invalid_documented_string_format() -> None:
         },
     )
     with pytest.raises(CodeValidationError):
-        prompt.answer({"action": "accept", "values": {"email": "invalid"}})
+        _ = prompt.answer({"action": "accept", "values": {"email": "invalid"}})
     assert (
         prompt.answer({"action": "accept", "values": {"email": "user@example.com"}})[
             "action"
@@ -529,7 +532,7 @@ def test_multiselect_projection_matches_the_negotiated_string_contract(
         ] == {"selection": choices}
     else:
         with pytest.raises(CodeValidationError, match="not supported"):
-            prompt.answer({"action": "accept", "values": {"selection": choices}})
+            _ = prompt.answer({"action": "accept", "values": {"selection": choices}})
     for action in ("decline", "cancel"):
         assert prompt.answer({"action": action}) == {"action": action, "content": None}
 

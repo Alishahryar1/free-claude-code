@@ -42,7 +42,7 @@ async def close_provider_stream(
             if (
                 isinstance(active_error, asyncio.CancelledError)
                 or current_task is None
-                or current_task.cancelling()
+                or current_task.cancelling() > 0
             ):
                 raise
         active_error_type = (

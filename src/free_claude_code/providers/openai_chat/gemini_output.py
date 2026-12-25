@@ -100,7 +100,7 @@ class GeminiChatStreamOutput(ChatStreamOutput):
                 f"Upstream called an undeclared function: {call.name}"
             )
         arguments = function_arguments(call.content)
-        if call.extra_content:
+        if call.extra_content is not None and len(call.extra_content) > 0:
             assert self.replay_origin is not None
             self._gemini.capture_call(
                 CallReplay(
@@ -133,8 +133,8 @@ class GeminiChatStreamOutput(ChatStreamOutput):
             metadata["candidatesTokenCount"] = max(
                 0, reported["completion_tokens"] - reported["reasoning_tokens"]
             )
-        elif self.accumulated_reasoning or self._gemini.records:
-            metadata.pop("candidatesTokenCount", None)
+        elif self.accumulated_reasoning != "" or len(self._gemini.records) > 0:
+            _ = metadata.pop("candidatesTokenCount", None)
         reason = (
             "MAX_TOKENS"
             if usage.finish_reason == "length"

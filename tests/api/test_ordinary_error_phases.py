@@ -69,7 +69,8 @@ def test_conversion_error_returns_http_400_without_generation(mode: str) -> None
             }
         ]
         path = "/v1/messages"
-    sdk = MagicMock()
+    create = AsyncMock()
+    sdk = MagicMock(chat=MagicMock(completions=MagicMock(create=create)))
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI", return_value=sdk
     ):
@@ -89,7 +90,7 @@ def test_conversion_error_returns_http_400_without_generation(mode: str) -> None
     assert response.json()["error"]["type"] == "invalid_request_error"
     assert "replay" in response.json()["error"]["message"]
     assert "x-should-retry" not in response.headers
-    sdk.chat.completions.create.assert_not_called()
+    create.assert_not_called()
 
 
 def _assert_ordinary_protocol_error(
@@ -236,13 +237,12 @@ def test_startup_rejection_is_protocol_specific_400_without_terminal_header(
     payload: dict[str, object],
 ) -> None:
     message = "bad tool shape"
+    stream = MagicMock(side_effect=InvalidRequestError(message))
     provider = MagicMock()
-    stream = (
-        provider.stream_responses
-        if wire_api == "responses"
-        else provider.stream_messages
-    )
-    stream.side_effect = InvalidRequestError(message)
+    if wire_api == "responses":
+        provider.stream_responses = stream
+    else:
+        provider.stream_messages = stream
     app = create_test_app(_settings())
 
     with (
@@ -254,11 +254,6 @@ def test_startup_rejection_is_protocol_specific_400_without_terminal_header(
     ):
         response = client.post(path, json=payload)
 
-    stream = (
-        provider.stream_responses
-        if wire_api == "responses"
-        else provider.stream_messages
-    )
     stream.assert_called_once()
     _assert_ordinary_protocol_error(
         response,

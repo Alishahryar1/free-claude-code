@@ -1,10 +1,7 @@
 """Tests for the Experiential Labs OpenAI-chat provider profile."""
 
-from unittest.mock import AsyncMock
-
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -14,12 +11,14 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
-from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
 from tests.providers.support import (
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -62,9 +61,12 @@ def test_constructs_standard_openai_chat_provider(
     experiential_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(experiential_provider, OpenAIChatProvider)
-    assert experiential_provider._provider_name == "EXPERIENTIAL"
-    assert experiential_provider._api_key == "test-experiential-key"
-    assert experiential_provider._base_url == EXPERIENTIAL_DEFAULT_BASE
+    assert experiential_provider.profile.provider_name == "EXPERIENTIAL"
+    assert_chat_client(
+        experiential_provider,
+        api_key="test-experiential-key",
+        base_url=EXPERIENTIAL_DEFAULT_BASE,
+    )
 
 
 @pytest.mark.parametrize(
@@ -75,9 +77,7 @@ def test_default_and_off_reasoning_omit_effort_and_keep_standard_fields(
     experiential_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
 ) -> None:
-    body = experiential_provider._chat._build_request_body(
-        _request(), reasoning=reasoning
-    )
+    body = messages_chat_body(experiential_provider, _request(), reasoning=reasoning)
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
     assert body["model"] == _MODEL
@@ -110,9 +110,7 @@ def test_reasoning_maps_efforts_onto_documented_vocabulary(
     reasoning: ReasoningPolicy,
     expected: str,
 ) -> None:
-    body = experiential_provider._chat._build_request_body(
-        _request(), reasoning=reasoning
-    )
+    body = messages_chat_body(experiential_provider, _request(), reasoning=reasoning)
 
     assert body["reasoning_effort"] == expected
 
@@ -149,10 +147,7 @@ def test_replays_reasoning_content_with_tool_history(
         ]
     )
 
-    body = experiential_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(experiential_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",
@@ -178,74 +173,44 @@ def test_replays_reasoning_content_with_tool_history(
 
 @pytest.mark.asyncio
 async def test_model_catalog_returns_bare_ids(
-    monkeypatch: pytest.MonkeyPatch,
     experiential_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        experiential_provider._client,
-        "get",
-        AsyncMock(
-            return_value={"data": [{"id": "dots-3-note-preview-free"}, {"id": _MODEL}]}
-        ),
-    )
-
-    assert await experiential_provider.list_model_infos() == frozenset(
+    assert await list_standard_models(
+        experiential_provider,
+        {"data": [{"id": "dots-3-note-preview-free"}, {"id": _MODEL}]},
+    ) == frozenset(
         {ProviderModelInfo("dots-3-note-preview-free"), ProviderModelInfo(_MODEL)}
     )
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_rejects_missing_id(
-    monkeypatch: pytest.MonkeyPatch,
     experiential_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        experiential_provider._client, "get", AsyncMock(return_value={"data": [{}]})
-    )
-
     with pytest.raises(ModelListResponseError, match="include id"):
-        await experiential_provider.list_model_infos()
+        await list_standard_models(experiential_provider, {"data": [{}]})
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_rejects_empty_catalog(
-    monkeypatch: pytest.MonkeyPatch,
     experiential_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        experiential_provider._client, "get", AsyncMock(return_value={"data": []})
-    )
-
     with pytest.raises(ModelListResponseError, match="did not include any model ids"):
-        await experiential_provider.list_model_infos()
+        await list_standard_models(experiential_provider, {"data": []})
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
-    requests: list[httpx2.Request] = []
+    provider = profiled_provider(
+        "experiential",
+        make_provider_config(
+            api_key="wire-experiential-key", base_url=EXPERIENTIAL_DEFAULT_BASE
+        ),
+    )
+    response = httpx2.Response(200, json={"data": [{"id": _MODEL}]})
 
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(200, json={"data": [{"id": _MODEL}]})
-
-    async with AsyncOpenAI(
-        api_key="wire-experiential-key",
-        base_url=EXPERIENTIAL_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
-    ) as client:
-        experiential_provider = OpenAIChatProvider(
-            make_provider_config(
-                api_key="wire-experiential-key",
-                base_url=EXPERIENTIAL_DEFAULT_BASE,
-            ),
-            profile=OPENAI_CHAT_PROFILES["experiential"],
-            admission=immediate_admission(provider_name="experiential"),
-            client=client,
-        )
-        model_infos = await experiential_provider.list_model_infos()
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://api.experientiallabs.ai/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-experiential-key"
+    assert str(response.request.url) == "https://api.experientiallabs.ai/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-experiential-key"

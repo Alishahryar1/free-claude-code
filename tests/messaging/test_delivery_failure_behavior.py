@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Never
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -24,30 +25,30 @@ from telegram.error import (
 from free_claude_code.messaging.delivery_failures import PlatformRateLimited
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.platforms import telegram_io
-from tests.messaging.test_telegram_edge_cases import _telegram_runtime
+from tests.messaging.telegram_support import telegram_runtime
 
 OK = object()
 
 
 @pytest.fixture
-def sleeps(monkeypatch: pytest.MonkeyPatch):
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     sleep = AsyncMock()
-    monkeypatch.setattr(telegram_io.asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
     return sleep
 
 
 async def _run(
     outcomes: Sequence[object], *, parse_mode: str | None = None, suppress: bool = True
-):
+) -> tuple[object, list[str | None]]:
     """Call _with_retry against scripted outcomes; return the result and calls."""
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        messenger = _telegram_runtime(bot_token="t").outbound
+        messenger = telegram_runtime(bot_token="t").outbound
     calls: list[str | None] = []
     script = iter(outcomes)
 
-    async def call(parse_mode: str | None = parse_mode):
+    async def call(parse_mode: str | None = parse_mode) -> object:
         calls.append(parse_mode)
         outcome = next(script)
         if isinstance(outcome, BaseException):
@@ -193,28 +194,32 @@ async def test_unmodified_message_is_ignored_in_any_case(sleeps: AsyncMock) -> N
     assert len(calls) == 1
 
 
-async def _queue_pause(error: Exception) -> float:
-    """Fail one queued job with ``error``; return the pause it left behind."""
+async def _next_delivery_delays(error: Exception, sleeps: AsyncMock) -> list[float]:
+    """Measure the delay applied to the next delivery after a failed job."""
     limiter = MessagingRateLimiter(rate_limit=100, rate_window=1.0)
     limiter.start()
     try:
 
-        async def fail():
+        async def fail() -> Never:
             raise error
 
         with pytest.raises(type(error)):
             await limiter.enqueue(fail)
-        await asyncio.sleep(0)
-        loop = asyncio.get_running_loop()
-        return max(0.0, limiter._paused_until - loop.time())
+
+        async def succeed() -> None:
+            return None
+
+        await limiter.enqueue(succeed)
+        return _delays(sleeps)
     finally:
         await limiter.shutdown(timeout=1)
 
 
 @pytest.mark.asyncio
-async def test_platform_rate_limit_pauses_the_queue_for_its_wait() -> None:
-    pause = await _queue_pause(PlatformRateLimited(5))
-
+async def test_platform_rate_limit_pauses_the_queue_for_its_wait(
+    sleeps: AsyncMock,
+) -> None:
+    (pause,) = await _next_delivery_delays(PlatformRateLimited(5), sleeps)
     assert 4 < pause <= 5
 
 
@@ -229,8 +234,10 @@ async def test_platform_rate_limit_pauses_the_queue_for_its_wait() -> None:
     ],
     ids=["wait-wording", "flood-wording", "raw-retry-after", "unrelated"],
 )
-async def test_other_errors_do_not_pause_the_queue(error: Exception) -> None:
-    assert await _queue_pause(error) == 0
+async def test_other_errors_do_not_pause_the_queue(
+    error: Exception, sleeps: AsyncMock
+) -> None:
+    assert await _next_delivery_delays(error, sleeps) == []
 
 
 @dataclass
@@ -239,17 +246,12 @@ class _DeleteBot:
     delete_message: AsyncMock
 
 
-def _bulk_messenger(bulk_outcomes: Sequence[TelegramError]):
+def _bulk_messenger(
+    bulk_outcomes: Sequence[TelegramError],
+) -> tuple[telegram_io.TelegramMessenger, _DeleteBot]:
     """A messenger whose bot fails bulk deletes as scripted and logs single ones."""
-    bulk = iter(bulk_outcomes)
-
-    async def delete_messages(*, chat_id: object, message_ids: object):
-        outcome = next(bulk)
-        if isinstance(outcome, BaseException):
-            raise outcome
-
     bot = _DeleteBot(
-        delete_messages=AsyncMock(side_effect=delete_messages),
+        delete_messages=AsyncMock(side_effect=bulk_outcomes),
         delete_message=AsyncMock(),
     )
     messenger = telegram_io.TelegramMessenger(

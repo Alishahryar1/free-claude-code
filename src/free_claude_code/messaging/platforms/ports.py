@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from ..models import IncomingMessage, MessageScope
 from ..voice import VoiceCancellationResult
@@ -59,7 +59,7 @@ class OutboundMessenger(Protocol):
         fire_and_forget: bool = True,
     ) -> None: ...
 
-    def fire_and_forget(self, task: Awaitable[Any]) -> None: ...
+    def fire_and_forget(self, task: Awaitable[object]) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)

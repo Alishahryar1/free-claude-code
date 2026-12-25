@@ -1,11 +1,9 @@
 """Tests for the Atlas Cloud OpenAI-chat gateway profile and catalog."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -20,10 +18,13 @@ from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -66,9 +67,12 @@ def test_constructs_standard_openai_chat_provider(
     atlascloud_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(atlascloud_provider, OpenAIChatProvider)
-    assert atlascloud_provider._provider_name == "ATLASCLOUD"
-    assert atlascloud_provider._api_key == "test-atlascloud-key"
-    assert atlascloud_provider._base_url == ATLASCLOUD_DEFAULT_BASE
+    assert atlascloud_provider.profile.provider_name == "ATLASCLOUD"
+    assert_chat_client(
+        atlascloud_provider,
+        api_key="test-atlascloud-key",
+        base_url=ATLASCLOUD_DEFAULT_BASE,
+    )
 
 
 @pytest.mark.parametrize(
@@ -90,10 +94,7 @@ def test_encodes_only_efforts_every_model_accepts(
     reasoning: ReasoningPolicy,
     expected: str | None,
 ) -> None:
-    body = atlascloud_provider._chat._build_request_body(
-        _request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(atlascloud_provider, _request(), reasoning=reasoning)
 
     assert body.get("reasoning_effort") == expected
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -140,10 +141,7 @@ def test_replays_reasoning_content_with_tool_history(
         ]
     )
 
-    body = atlascloud_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(atlascloud_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",
@@ -166,7 +164,7 @@ def test_replays_reasoning_content_with_tool_history(
         "content": "print('hello')",
     }
     assert (
-        atlascloud_provider._profile.native_reasoning_delta(
+        atlascloud_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"
@@ -175,11 +173,11 @@ def test_replays_reasoning_content_with_tool_history(
 
 @pytest.mark.asyncio
 async def test_model_catalog_maps_context_output_and_input_modalities(
-    monkeypatch: pytest.MonkeyPatch,
     atlascloud_provider: OpenAIChatProvider,
 ) -> None:
-    mock_get = AsyncMock(
-        return_value={
+    model_infos = await list_standard_models(
+        atlascloud_provider,
+        {
             "data": [
                 {
                     "id": _MODEL,
@@ -196,11 +194,8 @@ async def test_model_catalog_maps_context_output_and_input_modalities(
                     "input_modalities": ["text", "image", "video"],
                 },
             ]
-        }
+        },
     )
-    monkeypatch.setattr(atlascloud_provider._client, "get", mock_get)
-
-    model_infos = await atlascloud_provider.list_model_infos()
 
     assert model_infos == frozenset(
         {
@@ -219,10 +214,6 @@ async def test_model_catalog_maps_context_output_and_input_modalities(
             ),
         }
     )
-    mock_get.assert_awaited_once_with(
-        "/models",
-        cast_to=object,
-    )
 
 
 @pytest.mark.asyncio
@@ -235,42 +226,26 @@ async def test_model_catalog_maps_context_output_and_input_modalities(
     ],
 )
 async def test_rejects_malformed_or_empty_catalog_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     atlascloud_provider: OpenAIChatProvider,
-    payload: object,
+    payload: JsonObject,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        atlascloud_provider._client, "get", AsyncMock(return_value=payload)
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await atlascloud_provider.list_model_infos()
+        await list_standard_models(atlascloud_provider, payload)
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_documented_url_and_bearer_auth(
-    atlascloud_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(200, json={"data": [{"id": _MODEL}]})
-
-    await atlascloud_provider._client.close()
-    atlascloud_provider._client = AsyncOpenAI(
-        api_key="wire-atlascloud-key",
-        base_url=ATLASCLOUD_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
+    provider = profiled_provider(
+        "atlascloud",
+        make_provider_config(
+            api_key="wire-atlascloud-key", base_url=ATLASCLOUD_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await atlascloud_provider.list_model_infos()
-    finally:
-        await atlascloud_provider.cleanup()
+    response = httpx2.Response(200, json={"data": [{"id": _MODEL}]})
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://api.atlascloud.ai/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-atlascloud-key"
+    assert str(response.request.url) == "https://api.atlascloud.ai/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-atlascloud-key"

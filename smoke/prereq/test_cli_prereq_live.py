@@ -30,10 +30,10 @@ def test_claude_cli_prompt_when_available(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
     claude_bin = shutil.which(smoke_config.claude_bin)
-    if not claude_bin:
+    if claude_bin is None:
         pytest.skip(f"Claude CLI not found: {smoke_config.claude_bin}")
     models = smoke_config.provider_models()
-    if not models:
+    if len(models) == 0:
         pytest.skip("no configured provider model available for Claude CLI smoke")
 
     with start_server(
@@ -54,7 +54,9 @@ def test_claude_cli_prompt_when_available(
             check=False,
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, (
+        result.stderr if result.stderr != "" else result.stdout
+    )
     assert "GET /v1/models" in server_log, (
         "Claude CLI did not discover models from the local gateway"
     )

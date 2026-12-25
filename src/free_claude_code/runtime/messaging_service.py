@@ -99,7 +99,7 @@ class MessagingService:
     def cancel_background_tasks(self) -> None:
         for task in self._startup_tasks:
             if not task.done():
-                task.cancel()
+                _ = task.cancel()
 
     async def wait_background_tasks(self) -> None:
         results = await asyncio.gather(
@@ -132,8 +132,8 @@ class MessagingService:
 
             def load_modules() -> None:
                 for name in ("cli.managed", "messaging.workflow"):
-                    importlib.import_module(f"free_claude_code.{name}")
-                importlib.import_module(
+                    _ = importlib.import_module(f"free_claude_code.{name}")
+                _ = importlib.import_module(
                     f"free_claude_code.messaging.platforms.{self.settings.messaging_platform}"
                 )
 
@@ -219,7 +219,7 @@ class MessagingService:
                 "Messaging storage initialization failed: {}", type(exc).__name__
             )
             return
-        if self._messaging_warning:
+        if self._messaging_warning not in (None, ""):
             logger.warning("{}", self._messaging_warning)
 
     async def _start_messaging_workflow(
@@ -233,11 +233,11 @@ class MessagingService:
         self._messaging_runtime = components.runtime
         workspace = (
             os.path.abspath(settings.allowed_dir)
-            if settings.allowed_dir
+            if settings.allowed_dir not in (None, "")
             else os.getcwd()
         )
         await run_sync_owned(partial(os.makedirs, workspace, exist_ok=True))
-        allowed_dirs = [workspace] if settings.allowed_dir else []
+        allowed_dirs = [workspace] if settings.allowed_dir not in (None, "") else []
 
         self._cli_manager = cli_managed.ManagedClaudeSessionManager(
             workspace_path=workspace,

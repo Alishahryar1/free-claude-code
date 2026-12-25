@@ -5,10 +5,10 @@ import os
 import pytest
 
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import HARNESSES, launch
+from tests.cli.launchers import LAUNCHERS, launch
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", LAUNCHERS)
 def test_native_state_and_unrelated_environment_are_preserved(
     name: str, launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:

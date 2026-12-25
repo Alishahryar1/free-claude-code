@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from telegram import Message, Voice
 
 from free_claude_code.messaging.models import IncomingMessage
 from free_claude_code.messaging.platforms.discord import (
@@ -15,13 +16,18 @@ from free_claude_code.messaging.platforms.discord_inbound import (
     get_audio_attachment,
 )
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
+from free_claude_code.messaging.platforms.voice_flow import VoiceNoteFlow
+from tests.messaging.telegram_support import (
+    dispatch,
+    start_telegram,
+    telegram_update,
+)
 
 
 @pytest.fixture
-def telegram_platform():
-    transcriber = MagicMock()
-    transcriber.transcribe = AsyncMock(return_value="Hello from voice")
-    transcriber.close = AsyncMock()
+def telegram_platform() -> tuple[TelegramRuntime, AsyncMock]:
+    transcribe = AsyncMock(return_value="Hello from voice")
+    transcriber = MagicMock(transcribe=transcribe, close=AsyncMock())
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
@@ -31,7 +37,7 @@ def telegram_platform():
             limiter=MagicMock(),
             transcriber=transcriber,
         )
-    return platform, transcriber
+    return platform, transcribe
 
 
 @pytest.mark.asyncio
@@ -46,61 +52,52 @@ async def test_telegram_voice_disabled_sends_reply() -> None:
             limiter=MagicMock(),
             transcriber=None,
         )
-    mock_update = MagicMock()
-    mock_update.message.voice = MagicMock(file_id="f1", mime_type="audio/ogg")
-    mock_update.effective_user.id = 12345
-    mock_update.effective_chat.id = 6789
-    mock_update.message.reply_text = AsyncMock()
+    update = telegram_update(
+        12345, 6789, voice=Voice("f1", "v1", 1, mime_type="audio/ogg")
+    )
+    with patch.object(Message, "reply_text", new_callable=AsyncMock) as reply_text:
+        handlers = await start_telegram(telegram_platform)
+        assert await dispatch(handlers, update, MagicMock())
 
-    await telegram_platform._on_telegram_voice(mock_update, MagicMock())
-
-    mock_update.message.reply_text.assert_called_once_with("Voice notes are disabled.")
+    reply_text.assert_awaited_once_with("Voice notes are disabled.")
 
 
 @pytest.mark.asyncio
 async def test_telegram_voice_unauthorized_ignored(
-    telegram_platform: tuple[TelegramRuntime, MagicMock],
+    telegram_platform: tuple[TelegramRuntime, AsyncMock],
 ) -> None:
     """Voice from unauthorized user is ignored (no reply)."""
-    platform, transcriber = telegram_platform
-    mock_update = MagicMock()
-    mock_update.message.voice = MagicMock(file_id="f1", mime_type="audio/ogg")
-    mock_update.effective_user.id = 99999  # Not 12345
-    mock_update.message.reply_text = AsyncMock()
+    platform, transcribe = telegram_platform
+    update = telegram_update(
+        99999, 6789, voice=Voice("f1", "v1", 1, mime_type="audio/ogg")
+    )
+    with patch.object(Message, "reply_text", new_callable=AsyncMock) as reply_text:
+        handlers = await start_telegram(platform)
+        assert await dispatch(handlers, update, MagicMock())
 
-    await platform._on_telegram_voice(mock_update, MagicMock())
-
-    mock_update.message.reply_text.assert_not_called()
-    transcriber.transcribe.assert_not_awaited()
+    reply_text.assert_not_awaited()
+    transcribe.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_telegram_voice_success_invokes_handler(
-    telegram_platform: tuple[TelegramRuntime, MagicMock],
+    telegram_platform: tuple[TelegramRuntime, AsyncMock],
 ) -> None:
     """Successful transcription invokes message handler with transcribed text."""
-    platform, transcriber = telegram_platform
+    platform, transcribe = telegram_platform
     handler = AsyncMock()
     platform.on_message(handler)
 
-    mock_update = MagicMock()
-    mock_voice = MagicMock(file_id="f1", mime_type="audio/ogg")
-    mock_update.message.voice = mock_voice
-    mock_update.message.message_id = 42
-    mock_update.message.reply_to_message = None
-    mock_update.effective_user.id = 12345
-    mock_update.effective_chat.id = 6789
-    mock_update.message.reply_text = AsyncMock()
+    update = telegram_update(
+        12345, 6789, message_id=42, voice=Voice("f1", "v1", 1, mime_type="audio/ogg")
+    )
 
-    mock_file = AsyncMock()
-    mock_context = MagicMock()
-    mock_context.bot.get_file = AsyncMock(return_value=mock_file)
+    async def fake_download(custom_path: str | None = None) -> None:
+        if custom_path not in (None, ""):
+            _ = Path(custom_path).write_bytes(b"fake ogg")
 
-    async def fake_download(custom_path: str | None = None):
-        if custom_path:
-            Path(custom_path).write_bytes(b"fake ogg")
-
-    mock_file.download_to_drive = fake_download
+    mock_file = MagicMock(download_to_drive=fake_download)
+    mock_context = MagicMock(bot=MagicMock(get_file=AsyncMock(return_value=mock_file)))
 
     mock_queue_send = AsyncMock(return_value="999")
     with patch.object(
@@ -108,7 +105,8 @@ async def test_telegram_voice_success_invokes_handler(
         "queue_send_message",
         mock_queue_send,
     ):
-        await platform._on_telegram_voice(mock_update, mock_context)
+        handlers = await start_telegram(platform)
+        assert await dispatch(handlers, update, mock_context)
 
     mock_queue_send.assert_called_once()
     call_args, call_kw = (
@@ -118,7 +116,7 @@ async def test_telegram_voice_success_invokes_handler(
     assert "Transcribing voice note" in call_args[1]
     assert call_kw["reply_to"] == "42"
     assert call_kw["fire_and_forget"] is False
-    transcriber.transcribe.assert_awaited_once()
+    transcribe.assert_awaited_once()
 
     handler.assert_called_once()
     assert handler.call_args is not None
@@ -133,11 +131,11 @@ async def test_telegram_voice_success_invokes_handler(
 @pytest.mark.asyncio
 async def test_telegram_bulk_voice_cancellation_delegates(
     monkeypatch: pytest.MonkeyPatch,
-    telegram_platform: tuple[TelegramRuntime, MagicMock],
+    telegram_platform: tuple[TelegramRuntime, AsyncMock],
 ) -> None:
     platform, _transcriber = telegram_platform
     cancel = AsyncMock(return_value=())
-    monkeypatch.setattr(platform._voice_flow, "cancel_all_pending_voices", cancel)
+    monkeypatch.setattr(VoiceNoteFlow, "cancel_all_pending_voices", cancel)
 
     assert await platform.cancel_all_pending_voices() == ()
 
@@ -184,28 +182,21 @@ class TestDiscordGetAudioAttachment:
 @pytest.mark.asyncio
 async def test_discord_voice_disabled_sends_reply() -> None:
     """When voice_note_enabled is False, reply with disabled message."""
-    platform = DiscordRuntime(
-        bot_token="token",
-        allowed_channel_ids="123",
-        limiter=MagicMock(),
-        transcriber=None,
+    reply = AsyncMock()
+    mock_message = MagicMock(
+        author=MagicMock(bot=False),
+        content=None,
+        channel=MagicMock(id=123),
+        reply=reply,
+        attachments=[MagicMock(content_type="audio/ogg", filename="voice.ogg")],
     )
-    platform._message_handler = None
 
-    mock_message = MagicMock()
-    mock_message.author.bot = False
-    mock_message.content = None
-    mock_message.channel.id = 123
-    mock_message.reply = AsyncMock()
+    from tests.messaging.discord_support import connected_discord
 
-    mock_att = MagicMock()
-    mock_att.content_type = "audio/ogg"
-    mock_att.filename = "voice.ogg"
-    mock_message.attachments = [mock_att]
+    async with connected_discord() as (_, client):
+        await client.on_message(mock_message)
 
-    await platform._on_discord_message(mock_message)
-
-    mock_message.reply.assert_called_once_with("Voice notes are disabled.")
+    reply.assert_awaited_once_with("Voice notes are disabled.")
 
 
 @pytest.mark.skipif(not DISCORD_AVAILABLE, reason="discord.py not installed")
@@ -221,7 +212,7 @@ async def test_discord_bulk_voice_cancellation_delegates(
     )
     mock_cancel_all_pending_voices = AsyncMock(return_value=())
     monkeypatch.setattr(
-        platform._voice_flow,
+        VoiceNoteFlow,
         "cancel_all_pending_voices",
         mock_cancel_all_pending_voices,
     )

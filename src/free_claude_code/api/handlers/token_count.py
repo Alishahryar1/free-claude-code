@@ -10,7 +10,6 @@ from free_claude_code.api.request_errors import (
 )
 from free_claude_code.api.request_ids import new_request_id
 from free_claude_code.application.errors import ApplicationError
-from free_claude_code.application.execution import TokenCounter
 from free_claude_code.application.routing import ModelRouter, ResolvedModelRoute
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
@@ -20,6 +19,7 @@ from free_claude_code.core.anthropic import (
     anthropic_request_snapshot,
     get_token_count,
 )
+from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.diagnostics import safe_exception_message
 from free_claude_code.core.trace import trace_event
 
@@ -35,7 +35,9 @@ class TokenCountHandler:
         token_counter: TokenCounter = get_token_count,
     ) -> None:
         self._settings = settings
-        self._model_router = model_router or ModelRouter(settings)
+        self._model_router = (
+            model_router if model_router is not None else ModelRouter(settings)
+        )
         self._token_counter = token_counter
 
     def count(
@@ -46,7 +48,8 @@ class TokenCountHandler:
         resolved: ResolvedModelRoute | None = None,
     ) -> TokenCountResponse:
         """Count tokens for a request after applying configured model routing."""
-        request_id = request_id or new_request_id()
+        if request_id in (None, ""):
+            request_id = new_request_id()
         with logger.contextualize(request_id=request_id):
             try:
                 require_non_empty_messages(request_data.messages)

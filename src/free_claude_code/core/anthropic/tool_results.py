@@ -3,11 +3,13 @@
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TypeGuard
 
 from free_claude_code.core.anthropic.content import get_block_attr, get_block_type
 from free_claude_code.core.anthropic.image_sources import (
     portable_anthropic_image_url,
 )
+from free_claude_code.core.json_types import is_wire_mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,13 +28,19 @@ class DecomposedToolResult:
     has_images: bool
 
 
+def _is_block_sequence(content: object) -> TypeGuard[Sequence[object]]:
+    return (
+        not isinstance(content, (str, Mapping))
+        and not hasattr(content, "type")
+        and isinstance(content, Sequence)
+    )
+
+
 def decompose_tool_result_content(content: object) -> DecomposedToolResult:
     """Return ordered text/image values for one Anthropic tool result."""
     if content is None:
         blocks: Sequence[object] = ()
-    elif isinstance(content, (str, Mapping)) or hasattr(content, "type"):
-        blocks = (content,)
-    elif isinstance(content, Sequence):
+    elif _is_block_sequence(content):
         blocks = content
     else:
         blocks = (content,)
@@ -51,7 +59,7 @@ def decompose_tool_result_content(content: object) -> DecomposedToolResult:
             parts.append(ToolResultImage(portable_anthropic_image_url(source)))
         elif isinstance(block, str):
             parts.append(ToolResultText(block))
-        elif isinstance(block, Mapping):
+        elif is_wire_mapping(block):
             parts.append(ToolResultText(json.dumps(dict(block), ensure_ascii=False)))
         else:
             parts.append(ToolResultText(str(block)))

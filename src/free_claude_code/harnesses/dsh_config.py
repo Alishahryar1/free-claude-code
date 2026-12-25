@@ -73,7 +73,7 @@ def build_dsh_provider(
     credential_ref: str,
 ) -> JsonObject:
     """Build the same FCC Responses route for temporary and persistent clients."""
-    if not models:
+    if len(models) == 0:
         raise ValueError("DeepSeek Harness requires at least one routable FCC model")
 
     return {

@@ -97,6 +97,13 @@ const VIEW_GROUPS = [
     containerId: "codeRoot",
   },
   {
+    id: "editor-history",
+    label: "Editor history",
+    title: "Editor history",
+    sections: [],
+    containerId: "editorHistoryRoot",
+  },
+  {
     id: "environment",
     label: "Environment",
     title: "Editor environment",
@@ -288,6 +295,7 @@ async function load({ providersOnly = false } = {}) {
   void hydrateModelOptions();
   window.EditorEnvironment?.initialize(api);
   window.CodeSessions.initialize(api);
+  window.EditorHistory.initialize(api);
   if (state.config !== config) return;
   updateDirtyState();
   showMessage("");
@@ -362,6 +370,9 @@ function setActiveView(viewId, { scroll = false } = {}) {
   }
   if (activeView.id === "code") window.CodeSessions.activate(window.location.pathname);
   else window.CodeSessions.deactivate();
+  if (activeView.id === "editor-history")
+    window.EditorHistory.activate(window.location.pathname);
+  else window.EditorHistory.deactivate();
   if (activeView.id === "integrations") {
     refreshClaudeIntegration();
     refreshClaudeOnboarding();
@@ -1978,6 +1989,7 @@ async function loadModelOptions(refresh = false) {
 }
 
 async function refreshModelOptions(button) {
+  void window.CodeSessions.refresh();
   const original = button.textContent;
   button.dataset.operationBusy = "true";
   button.disabled = true;

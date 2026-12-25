@@ -34,6 +34,25 @@ assert not set({forbidden!r}).intersection(sys.modules), sorted(set({forbidden!r
     assert result.returncode == 0, result.stderr
 
 
+def test_local_endpoint_lookup_does_not_load_openai_sdk() -> None:
+    script = """
+import sys
+from free_claude_code.config.loader import settings_from_env
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.runtime.provider_manager import local_api_base
+
+settings = settings_from_env({})
+for descriptor in PROVIDER_CATALOG.values():
+    if descriptor.local:
+        assert local_api_base(settings, descriptor)
+assert "openai" not in sys.modules
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=15
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_sdk_preparation_runs_in_worker_and_provider_construction_runs_on_owner_loop() -> (
     None
 ):

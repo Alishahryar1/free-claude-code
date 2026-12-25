@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlencode
 import uvicorn
 
 from free_claude_code.config.logging_config import InterceptHandler
+from free_claude_code.core.json_types import is_wire_list
 
 
 class QueryCredentialFilter(logging.Filter):
@@ -51,7 +52,7 @@ def uvicorn_log_config(*, console: bool) -> dict[str, object]:
     handler_config["fcc"] = {"()": InterceptHandler}
     for name in ("uvicorn", "uvicorn.access"):
         handlers = loggers[name]["handlers"]
-        if not isinstance(handlers, list):
+        if not is_wire_list(handlers):
             raise TypeError("Expected Uvicorn logging handlers")
         loggers[name]["handlers"] = [*handlers, "fcc"] if console else ["fcc"]
     return dict(config)

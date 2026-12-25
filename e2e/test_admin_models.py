@@ -1,12 +1,13 @@
 """Rendered model-fallback controls for the local Admin UI."""
 
-import json
 from typing import cast
 
 import pytest
-from playwright.sync_api import Locator, Page, Route, expect
+from playwright.sync_api import Page, Route, expect
 
-from e2e.provider_support import close_provider, open_provider
+from e2e.form_support import request_object, select_value
+from e2e.navigation import assert_page_loaded
+from e2e.provider_support import close_provider, fallbacks, open_models, open_provider
 from free_claude_code.core.json_types import load_json_value
 from tests.wire_payload import (
     array_payload,
@@ -14,13 +15,6 @@ from tests.wire_payload import (
     response_object,
     string_payload,
 )
-
-
-def _open_models(page: Page, admin_base_url: str) -> None:
-    page.emulate_media(reduced_motion="reduce")
-    page.goto(f"{admin_base_url}/admin")
-    expect(page.locator("#messageArea")).to_have_text("")
-    page.get_by_role("button", name="Model Config", exact=True).click()
 
 
 def _refresh_openrouter_models(page: Page) -> None:
@@ -33,16 +27,11 @@ def _refresh_openrouter_models(page: Page) -> None:
     page.get_by_role("button", name="Model Config", exact=True).click()
 
 
-def _fallbacks(editor: Locator) -> list[dict[str, str | int]]:
-    value = editor.locator("#field-MODEL_FALLBACKS").input_value()
-    return json.loads(value) if value else []
-
-
 def test_model_routing_pairs_five_models_with_effort_and_defaults(
     page: Page, admin_base_url: str
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 900})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     expect(page.locator("#section-reasoning")).to_have_count(0)
     routes = ("Default", "Fable", "Opus", "Sonnet", "Haiku")
     previous_bottom = 0.0
@@ -77,34 +66,33 @@ def test_model_routing_pairs_five_models_with_effort_and_defaults(
 def test_model_routing_saves_independent_model_and_effort_choices(
     page: Page, admin_base_url: str
 ) -> None:
-    _open_models(page, admin_base_url)
-    page.locator("#field-REASONING_POLICY").select_option("medium")
+    open_models(page, admin_base_url)
+    select_value(page.locator("#field-REASONING_POLICY"), "medium")
     opus = page.get_by_role("group", name="Opus model and effort", exact=True)
     expect(opus.locator("#field-MODEL_OPUS")).to_have_value("None")
-    opus.locator("#field-REASONING_OPUS").select_option("high")
+    select_value(opus.locator("#field-REASONING_OPUS"), "high")
     sonnet = page.get_by_role("group", name="Sonnet model and effort", exact=True)
     sonnet.locator("#field-MODEL_SONNET").fill("open_router/vendor/model-b")
-    sonnet.locator("#field-REASONING_SONNET").select_option("low")
+    select_value(sonnet.locator("#field-REASONING_SONNET"), "low")
     fallback = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     fallback.locator("#field-MODEL_FALLBACKS-add").fill("open_router/vendor/model-a")
-    fallback.get_by_label("Fallback reasoning effort", exact=True).select_option("off")
+    select_value(fallback.get_by_label("Fallback reasoning effort", exact=True), "off")
     fallback.get_by_role("button", name="Add fallback", exact=True).click()
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
-    payload = saved.value.request.post_data_json
-    assert isinstance(payload, dict)
-    values = payload["values"]
+    payload = request_object(saved.value.request)
+    values = object_payload(payload["values"])
     assert values["REASONING_POLICY"] == "medium"
     assert values["REASONING_OPUS"] == "high"
     assert "MODEL_OPUS" not in values
     assert values["MODEL_SONNET"] == "open_router/vendor/model-b"
     assert values["REASONING_SONNET"] == "low"
-    assert json.loads(values["MODEL_FALLBACKS"]) == [
+    assert load_json_value(string_payload(values["MODEL_FALLBACKS"])) == [
         {"model": "open_router/vendor/model-a", "reasoning": "off", "api_key_number": 1}
     ]
     expect(page.locator("#dirtyState")).to_have_text("No changes")
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.locator("#messageArea")).to_have_text("")
     expect(page.locator("#field-REASONING_POLICY")).to_have_value("medium")
     expect(opus.locator("#field-MODEL_OPUS")).to_have_value("None")
@@ -113,7 +101,7 @@ def test_model_routing_saves_independent_model_and_effort_choices(
         "open_router/vendor/model-b"
     )
     expect(sonnet.locator("#field-REASONING_SONNET")).to_have_value("low")
-    assert _fallbacks(fallback) == [
+    assert fallbacks(fallback) == [
         {"model": "open_router/vendor/model-a", "reasoning": "off", "api_key_number": 1}
     ]
     expect(page.locator("#dirtyState")).to_have_text("No changes")
@@ -133,7 +121,7 @@ def test_model_routing_saves_independent_model_and_effort_choices(
 def test_process_owned_route_controls_lock_independently(
     page: Page, admin_base_url: str
 ) -> None:
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     expect(page.locator("#field-REASONING_POLICY")).to_have_value("client")
     expect(page.locator("#field-REASONING_POLICY")).to_be_disabled()
     opus = page.get_by_role("group", name="Opus model and effort", exact=True)
@@ -149,7 +137,7 @@ def test_fallback_editor_adds_filters_reorders_and_removes_models(
     admin_base_url: str,
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 720})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     _refresh_openrouter_models(page)
 
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
@@ -165,14 +153,14 @@ def test_fallback_editor_adds_filters_reorders_and_removes_models(
     add_input.press("ArrowDown")
     add_input.press("Enter")
     expect(add_input).to_have_value("open_router/vendor/model-b")
-    add_effort.select_option("low")
+    select_value(add_effort, "low")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     expect(add_effort).to_have_value("inherit")
     expect(add_input).to_have_value("")
 
     add_input.fill("groq/custom-model")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
-    assert _fallbacks(editor) == [
+    assert fallbacks(editor) == [
         {
             "model": "open_router/vendor/model-b",
             "reasoning": "low",
@@ -194,7 +182,7 @@ def test_fallback_editor_adds_filters_reorders_and_removes_models(
     editor.get_by_role("button", name="Move groq/custom-model", exact=True).drag_to(
         rows.nth(0), target_position={"x": 10, "y": 5}
     )
-    assert _fallbacks(editor) == [
+    assert fallbacks(editor) == [
         {"model": "groq/custom-model", "reasoning": "inherit", "api_key_number": 1},
         {
             "model": "open_router/vendor/model-b",
@@ -203,7 +191,7 @@ def test_fallback_editor_adds_filters_reorders_and_removes_models(
         },
     ]
     editor.get_by_role("button", name="Remove groq/custom-model", exact=True).click()
-    assert _fallbacks(editor) == [
+    assert fallbacks(editor) == [
         {"model": "open_router/vendor/model-b", "reasoning": "low", "api_key_number": 1}
     ]
     editor.get_by_role(
@@ -220,7 +208,7 @@ def test_fallback_editor_rejects_blank_and_duplicate_rows(
     admin_base_url: str,
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 720})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
 
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     add_input = editor.locator("#field-MODEL_FALLBACKS-add")
@@ -231,7 +219,7 @@ def test_fallback_editor_rejects_blank_and_duplicate_rows(
         "Enter a full provider/model fallback."
     )
     add_input.fill("groq/custom-model")
-    editor.get_by_label("Fallback reasoning effort", exact=True).select_option("high")
+    select_value(editor.get_by_label("Fallback reasoning effort", exact=True), "high")
     add_button.click()
     add_input.fill("groq/custom-model")
     add_button.click()
@@ -251,7 +239,7 @@ def test_process_owned_fallback_list_locks_every_mutation(
     admin_base_url: str,
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 720})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
 
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     expect(editor.locator("#field-MODEL_FALLBACKS-add")).to_be_disabled()
@@ -276,7 +264,7 @@ def test_fallback_editor_pairs_match_existing_controls_and_save_effort(
     page: Page, admin_base_url: str
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 900})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     model = editor.locator("#field-MODEL_FALLBACKS-add")
     effort = editor.get_by_label("Fallback reasoning effort", exact=True)
@@ -305,7 +293,7 @@ def test_fallback_editor_pairs_match_existing_controls_and_save_effort(
 
     # A fallback can match Default today, even with a different effort.
     model.fill("open_router/e2e-default")
-    effort.select_option("off")
+    select_value(effort, "off")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     row_model = editor.get_by_role("combobox", name="Fallback model 1", exact=True)
     row_model.fill("model-b")
@@ -320,19 +308,19 @@ def test_fallback_editor_pairs_match_existing_controls_and_save_effort(
     assert abs(row_model_box["width"] - model_box["width"]) <= 1
     assert abs(row_effort_box["width"] - effort_box["width"]) <= 1
     assert row_model.evaluate(style) == model.evaluate(style)
-    row_effort.select_option("max")
+    select_value(row_effort, "max")
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
     expect(page.locator("#dirtyState")).to_have_text("No changes")
-    page.reload()
+    assert_page_loaded(page.reload())
     page.get_by_role("button", name="Model Config", exact=True).click()
     expect(
         editor.get_by_label(
             "Reasoning effort for open_router/vendor/model-b", exact=True
         )
     ).to_have_value("max")
-    assert _fallbacks(editor) == [
+    assert fallbacks(editor) == [
         {"model": "open_router/vendor/model-b", "reasoning": "max", "api_key_number": 1}
     ]
     expect(page.locator("#dirtyState")).to_have_text("No changes")
@@ -342,7 +330,7 @@ def test_fallback_drag_and_keyboard_reordering_save_model_effort_pairs(
     page: Page, admin_base_url: str
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 1100})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     entries = [
         {"model": "groq/model-a", "reasoning": "low", "api_key_number": 1},
@@ -352,8 +340,9 @@ def test_fallback_drag_and_keyboard_reordering_save_model_effort_pairs(
     ]
     for entry in entries:
         editor.locator("#field-MODEL_FALLBACKS-add").fill(cast(str, entry["model"]))
-        editor.get_by_label("Fallback reasoning effort", exact=True).select_option(
-            cast(str, entry["reasoning"])
+        select_value(
+            editor.get_by_label("Fallback reasoning effort", exact=True),
+            cast(str, entry["reasoning"]),
         )
         editor.get_by_role("button", name="Add fallback", exact=True).click()
     rows = editor.locator(".model-list-row")
@@ -362,22 +351,22 @@ def test_fallback_drag_and_keyboard_reordering_save_model_effort_pairs(
     editor.get_by_role("button", name="Move groq/model-a", exact=True).drag_to(
         rows.nth(3), target_position={"x": 10, "y": target_box["height"] - 5}
     )
-    assert _fallbacks(editor) == [entries[1], entries[2], entries[3], entries[0]]
+    assert fallbacks(editor) == [entries[1], entries[2], entries[3], entries[0]]
     handle = editor.get_by_role("button", name="Move groq/model-a", exact=True)
     handle.focus()
     handle.press("ArrowUp")
     expect(handle).to_be_focused()
-    assert _fallbacks(editor) == [entries[1], entries[2], entries[0], entries[3]]
+    assert fallbacks(editor) == [entries[1], entries[2], entries[0], entries[3]]
     handle.press("ArrowDown")
     handle.press("ArrowDown")  # The last row stays in place.
-    assert _fallbacks(editor) == [entries[1], entries[2], entries[3], entries[0]]
+    assert fallbacks(editor) == [entries[1], entries[2], entries[3], entries[0]]
     expect(page.locator("#field-MODEL_SONNET")).to_have_value("None")
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.locator("#messageArea")).to_have_text("")
-    assert _fallbacks(editor) == [entries[1], entries[2], entries[3], entries[0]]
+    assert fallbacks(editor) == [entries[1], entries[2], entries[3], entries[0]]
     expect(
         editor.get_by_role("combobox", name="Fallback model 1", exact=True)
     ).to_have_value("groq/model-b")
@@ -386,7 +375,7 @@ def test_fallback_drag_and_keyboard_reordering_save_model_effort_pairs(
 def test_fallback_plus_and_trash_have_matching_shape_and_centered_icons(
     page: Page, admin_base_url: str
 ) -> None:
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     editor.locator("#field-MODEL_FALLBACKS-add").fill("groq/model-a")
     plus = editor.get_by_role("button", name="Add fallback", exact=True)
@@ -409,13 +398,13 @@ def test_fallback_drag_indicators_only_offer_unique_positions_that_change_order(
     page: Page, admin_base_url: str
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 1100})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     for suffix in ("a", "b", "c", "d"):
         editor.locator("#field-MODEL_FALLBACKS-add").fill(f"groq/model-{suffix}")
         editor.get_by_role("button", name="Add fallback", exact=True).click()
     editor.scroll_into_view_if_needed()
-    original = _fallbacks(editor)
+    original = fallbacks(editor)
     rows = editor.locator(".model-list-row")
     handle = editor.get_by_role("button", name="Move groq/model-b", exact=True)
     handle_box = handle.bounding_box()
@@ -439,7 +428,7 @@ def test_fallback_drag_indicators_only_offer_unique_positions_that_change_order(
                 steps=5,
             )
             expect(indicators).to_have_count(0)
-            assert _fallbacks(editor) == original
+            assert fallbacks(editor) == original
         for index, position in ((3, "after"), (0, "before")):
             bounds = rows.nth(index).bounding_box()
             assert bounds is not None
@@ -483,7 +472,7 @@ def test_fallback_drag_indicators_only_offer_unique_positions_that_change_order(
         )
     finally:
         page.mouse.up()
-    assert _fallbacks(editor) == [original[0], original[2], original[1], original[3]]
+    assert fallbacks(editor) == [original[0], original[2], original[1], original[3]]
     expect(indicators).to_have_count(0)
 
 
@@ -491,7 +480,7 @@ def test_fallback_drag_indicators_only_offer_unique_positions_that_change_order(
 def test_fallback_model_edits_validate_without_losing_saved_configuration(
     page: Page, admin_base_url: str, invalid_model: str
 ) -> None:
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     for model in ("groq/model-a", "groq/model-b"):
         editor.locator("#field-MODEL_FALLBACKS-add").fill(model)
@@ -500,7 +489,7 @@ def test_fallback_model_edits_validate_without_losing_saved_configuration(
         page.locator("#applyButton").click()
     assert response_object(saved.value)["applied"] is True
     expect(page.locator("#dirtyState")).to_have_text("No changes")
-    original = _fallbacks(editor)
+    original = fallbacks(editor)
     model = editor.get_by_role("combobox", name="Fallback model 1", exact=True)
     model.fill(invalid_model)
     expect(page.locator("#dirtyState")).to_have_text("1 unsaved change")
@@ -525,23 +514,26 @@ def test_fallback_model_edits_validate_without_losing_saved_configuration(
 def test_editable_fallbacks_keep_focus_and_live_model_suggestions(
     page: Page, admin_base_url: str
 ) -> None:
-    _open_models(page, admin_base_url)
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    open_models(page, admin_base_url)
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     editor.locator("#field-MODEL_FALLBACKS-add").fill("groq/custom")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     model = editor.get_by_role("combobox", name="Fallback model 1", exact=True)
     model.fill("open_router/new-model")
     expect(model).to_be_focused()
-    assert _fallbacks(editor) == [
+    assert fallbacks(editor) == [
         {"model": "open_router/new-model", "reasoning": "inherit", "api_key_number": 1}
     ]
     for effort in ("low", "high", "client"):
-        editor.get_by_label(
-            "Reasoning effort for open_router/new-model", exact=True
-        ).select_option(effort)
+        select_value(
+            editor.get_by_label(
+                "Reasoning effort for open_router/new-model", exact=True
+            ),
+            effort,
+        )
     model.fill("new-model")
-    page.route(
+    _ = page.route(
         "**/admin/api/models",
         lambda route: route.fulfill(
             json={"models": ["open_router/new-model"], "failed_providers": []}
@@ -555,7 +547,7 @@ def test_editable_fallbacks_keep_focus_and_live_model_suggestions(
     ).to_be_visible()
     expect(model).to_have_value("new-model")
     editor.get_by_role("option", name="open_router/new-model", exact=True).click()
-    assert _fallbacks(editor) == [
+    assert fallbacks(editor) == [
         {"model": "open_router/new-model", "reasoning": "client", "api_key_number": 1}
     ]
     registered: int = page.evaluate("state.modelComboboxes.size")
@@ -571,7 +563,7 @@ def test_fallback_editor_remains_usable_at_narrow_viewport(
     admin_base_url: str,
 ) -> None:
     page.set_viewport_size({"width": 390, "height": 844})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
 
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     editor.scroll_into_view_if_needed()
@@ -596,50 +588,49 @@ def test_model_suggestions_keep_server_order_after_provider_check_and_late_respo
         "alpha/z",
         "alpha-2/model",
     ]
-    page.route(
+    with page.route(
         "**/admin/api/models",
         lambda route: route.fulfill(json={"models": models, "failed_providers": []}),
-    )
-    _open_models(page, admin_base_url)
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
-    field = page.locator('.field[data-key="MODEL_SONNET"]')
-    field.locator("input").fill("")
-    expect(field.get_by_role("option")).to_have_text(["None", *models])
-    field.locator("input").fill("open_router/custom-unsaved")
-    field.locator("input").press("Tab")
+    ):
+        open_models(page, admin_base_url)
+        page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
+        field = page.locator('.field[data-key="MODEL_SONNET"]')
+        field.locator("input").fill("")
+        expect(field.get_by_role("option")).to_have_text(["None", *models])
+        field.locator("input").fill("open_router/custom-unsaved")
+        field.locator("input").press("Tab")
 
-    models.append("open_router/new-model")
-    page.route(
-        "**/admin/api/providers/open_router/test",
-        lambda route: route.fulfill(json={"ok": True, "models": ["new-model"]}),
-    )
-    page.get_by_role("button", name="Providers", exact=True).click()
-    dialog = open_provider(page, "open_router")
-    with page.expect_request("**/admin/api/models"):
-        dialog.get_by_role("button", name="Refresh models", exact=True).click()
-    close_provider(page)
-    page.get_by_role("button", name="Model Config", exact=True).click()
-    expect(field.locator("input")).to_have_value("open_router/custom-unsaved")
-    field.locator("input").fill("")
-    expect(field.get_by_role("option")).to_have_text(["None", *models])
-    field.locator("input").press("Escape")
-    optional = page.locator('.field[data-key="MODEL_OPUS"]')
-    optional.locator("input").fill("")
-    expect(optional.get_by_role("option")).to_have_text(["None", *models])
+        models.append("open_router/new-model")
+        _ = page.route(
+            "**/admin/api/providers/open_router/test",
+            lambda route: route.fulfill(json={"ok": True, "models": ["new-model"]}),
+        )
+        page.get_by_role("button", name="Providers", exact=True).click()
+        dialog = open_provider(page, "open_router")
+        with page.expect_request("**/admin/api/models"):
+            dialog.get_by_role("button", name="Refresh models", exact=True).click()
+        close_provider(page)
+        page.get_by_role("button", name="Model Config", exact=True).click()
+        expect(field.locator("input")).to_have_value("open_router/custom-unsaved")
+        field.locator("input").fill("")
+        expect(field.get_by_role("option")).to_have_text(["None", *models])
+        field.locator("input").press("Escape")
+        optional = page.locator('.field[data-key="MODEL_OPUS"]')
+        optional.locator("input").fill("")
+        expect(optional.get_by_role("option")).to_have_text(["None", *models])
 
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
-    page.unroute("**/admin/api/models")
+        page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     pending = []
 
-    def hold_catalog(route: Route):
+    def hold_catalog(route: Route) -> None:
         pending.append(route)
         page.evaluate("count => { window.heldCatalogLoads = count; }", len(pending))
 
-    page.route("**/admin/api/models", hold_catalog)
+    _ = page.route("**/admin/api/models", hold_catalog)
     for _ in range(2):
         with page.expect_request("**/admin/api/models"):
             page.evaluate("void hydrateModelOptions()")
-    page.wait_for_function("window.heldCatalogLoads === 2")
+    page.wait_for_function("window.heldCatalogLoads === 2").dispose()
     with page.expect_response("**/admin/api/models"):
         pending[1].fulfill(json={"models": models, "failed_providers": []})
     with page.expect_response("**/admin/api/models") as stale:

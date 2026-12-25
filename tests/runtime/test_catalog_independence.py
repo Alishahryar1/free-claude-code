@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -17,21 +18,25 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ModelCatalogPort
 from free_claude_code.application.readiness import InitializationWait
 from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.gateway_model_ids import no_thinking_gateway_model_id
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.codex_app_server import CodexHarnessFactory
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import background_task, cancel_and_assert_cancelled
 from tests.runtime.catalog_support import finish_discovery, finish_publication
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import array_payload, object_payload, response_object
 
 
 @pytest_asyncio.fixture
-async def catalog_runtime():
+async def catalog_runtime() -> AsyncIterator[tuple[ApplicationRuntime, asyncio.Event]]:
     entered, release = asyncio.Event(), asyncio.Event()
     settings = settings_from_env(
         {
@@ -44,10 +49,16 @@ async def catalog_runtime():
         }
     )
 
-    async def construct(provider_id: str, *_):
+    async def construct(
+        provider_id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         provider = MagicMock(spec=BaseProvider)
 
-        async def models():
+        async def models() -> frozenset[ProviderModelInfo]:
             if provider_id == "groq":
                 entered.set()
                 await release.wait()
@@ -231,7 +242,7 @@ async def test_model_refresh_retries_failed_file_with_unchanged_metadata(
     await finish_discovery(manager)
     await finish_publication(manager)
     directory = tmp_path / "catalog"
-    directory.write_text("block directory creation", encoding="utf-8")
+    _ = directory.write_text("block directory creation", encoding="utf-8")
     path = directory / "models.json"
     publisher = CodexModelCatalogPublisher(path)
     manager._model_catalog_publisher = publisher
@@ -299,7 +310,7 @@ async def test_slow_file_publication_does_not_delay_catalog_notifications(
     notified = asyncio.Event()
 
     class Publisher:
-        def publish(self, runtime: object):
+        def publish(self, runtime: object) -> None:
             entered.set()
             assert release.wait(5)
 
@@ -327,7 +338,7 @@ async def test_file_publication_coalesces_changes_and_tracks_written_version(
     snapshots = []
 
     class Publisher:
-        def publish(self, runtime: ModelCatalogPort):
+        def publish(self, runtime: ModelCatalogPort) -> None:
             snapshots.append(runtime)
             if len(snapshots) == 1:
                 entered.set()
@@ -367,7 +378,7 @@ async def test_file_waiter_follows_publication_started_after_previous_write(
     snapshots: list[ModelCatalogPort] = []
 
     class Publisher:
-        def publish(self, runtime: ModelCatalogPort):
+        def publish(self, runtime: ModelCatalogPort) -> None:
             index = len(snapshots)
             snapshots.append(runtime)
             entered[index].set()
@@ -380,8 +391,7 @@ async def test_file_waiter_follows_publication_started_after_previous_write(
     waiting = asyncio.create_task(manager.wait_for_catalog_file(InitializationWait()))
     try:
         assert await asyncio.to_thread(entered[0].wait, 1)
-        assert manager._publication_task is not None
-        manager._publication_task.add_done_callback(
+        background_task("fcc-model-catalog").add_done_callback(
             lambda _: manager.cache_model_infos(
                 "nvidia_nim", [ProviderModelInfo("later")]
             )
@@ -420,7 +430,7 @@ async def test_file_waiter_exit_preserves_owned_publication(
     entered, release = threading.Event(), threading.Event()
 
     class Publisher:
-        def publish(self, runtime: object):
+        def publish(self, runtime: object) -> None:
             entered.set()
             assert release.wait(5)
 
@@ -432,18 +442,13 @@ async def test_file_waiter_exit_preserves_owned_publication(
     try:
         assert await asyncio.to_thread(entered.wait, 1)
         if cancel:
-            waiting.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await waiting
+            await cancel_and_assert_cancelled(waiting)
         else:
             from free_claude_code.application.errors import ApplicationUnavailableError
 
             with pytest.raises(ApplicationUnavailableError, match="still starting"):
                 await waiting
-        assert (
-            manager._publication_task is not None
-            and not manager._publication_task.done()
-        )
+        assert not background_task("fcc-model-catalog").done()
     finally:
         release.set()
         await asyncio.gather(waiting, return_exceptions=True)

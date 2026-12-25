@@ -9,6 +9,7 @@ from free_claude_code.core.diagnostics import (
     format_user_error_preview,
     safe_exception_message,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .event_parser import parse_cli_event
@@ -135,7 +136,7 @@ class MessagingNodeRunner:
 
         parent_session_id = claim.parent_session_id
         platform_nm = self.platform_name
-        if parent_session_id:
+        if parent_session_id not in (None, ""):
             trace_event(
                 stage="claude_cli",
                 event="claude_cli.fork.from_parent_session",
@@ -226,12 +227,6 @@ class MessagingNodeRunner:
                 session_id=parent_session_id,
                 fork_session=bool(parent_session_id),
             ):
-                if not isinstance(event_data, dict):
-                    logger.warning(
-                        f"HANDLER: Non-dict event received: {type(event_data)}"
-                    )
-                    continue
-
                 (
                     captured_session_id,
                     temp_session_id,
@@ -338,7 +333,7 @@ class MessagingNodeRunner:
                 node_id=node_id,
             )
             logger.warning(f"HANDLER: Task cancelled for node {node_id}")
-            reason = exc.args[0] if exc.args else None
+            reason = exc.args[0] if len(exc.args) > 0 else None
             if reason is CancellationReason.STOP:
                 await update_ui(self._format_status("⏹", "Stopped.", None), force=True)
             elif reason is not CancellationReason.CLEAR:
@@ -384,12 +379,12 @@ class MessagingNodeRunner:
                 source=platform_nm,
                 chat_id=chat_id,
                 node_id=node_id,
-                claude_session_id=captured_session_id or temp_session_id,
+                claude_session_id=text_or(captured_session_id, temp_session_id),
             )
             try:
-                if captured_session_id:
+                if captured_session_id not in (None, ""):
                     await self.cli_manager.remove_session(captured_session_id)
-                elif temp_session_id:
+                elif temp_session_id not in (None, ""):
                     await self.cli_manager.remove_session(temp_session_id)
             except Exception as e:
                 logger.debug(

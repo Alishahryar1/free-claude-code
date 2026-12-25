@@ -62,7 +62,7 @@ def resolve_messages_options(
         limit = min(limit, capabilities.max_output_tokens)
     native_mode = thinking.type if thinking is not None else None
     if thinking is not None:
-        if thinking.model_extra:
+        if thinking.model_extra is not None and len(thinking.model_extra) > 0:
             raise NativeMessagesError("Unsupported native thinking option.")
         if native_mode not in {None, "enabled", "disabled", "adaptive"}:
             raise NativeMessagesError(
@@ -116,8 +116,15 @@ def resolve_messages_options(
                 raise NativeMessagesError(
                     "Native manual thinking requires a token budget."
                 )
-            derived = max(_MIN_THINKING_BUDGET, reasoning.numeric_budget_tokens or 2048)
-            effective = exact if exact is not None else min(derived, limit - 1)
+            if exact is not None:
+                effective = exact
+            else:
+                requested = reasoning.numeric_budget_tokens
+                derived = max(
+                    _MIN_THINKING_BUDGET,
+                    requested if requested not in (None, 0) else 2048,
+                )
+                effective = min(derived, limit - 1)
             if effective < _MIN_THINKING_BUDGET or effective >= limit:
                 raise NativeMessagesError(
                     "Manual thinking budget must be at least 1024 and below max_tokens."
@@ -141,7 +148,7 @@ def resolve_messages_options(
         and reasoning.effort is not None
     ):
         effort = None  # Already represented by the resolved manual token budget.
-    if effort is not None and (not isinstance(effort, str) or not effort.strip()):
+    if effort is not None and (not isinstance(effort, str) or effort.strip() == ""):
         raise NativeMessagesError("Messages output effort must be a nonempty string.")
     if isinstance(effort, str):
         supported = capabilities.supported_efforts

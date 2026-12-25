@@ -21,7 +21,7 @@ class WebFetchEgressViolation(ValueError):
 def web_fetch_allowed_scheme_set(raw_schemes: str) -> frozenset[str]:
     """Return normalized schemes allowed for web_fetch."""
     return frozenset(
-        part.strip().lower() for part in raw_schemes.split(",") if part.strip()
+        part.strip().lower() for part in raw_schemes.split(",") if part.strip() != ""
     )
 
 

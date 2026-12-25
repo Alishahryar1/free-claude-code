@@ -6,7 +6,6 @@ returned, never applied.
 """
 
 import json
-from typing import Any
 
 import httpx
 import pytest
@@ -58,7 +57,7 @@ def _step(
     return CorrectionStep(name, propose, once=once)
 
 
-def _readable_source() -> dict[str, Any]:
+def _readable_source() -> JsonObject:
     return {
         "model": "model",
         "messages": [
@@ -77,8 +76,8 @@ def _rejection(error: Exception, body: JsonObject | None = None) -> Rejection:
 def _negotiated(
     error: Exception, source: JsonObject
 ) -> tuple[RequestHistory, Rejection]:
-    history = RequestHistory()
-    sent = history.prepare(source, ORIGIN, HistoryModeCache())
+    history = RequestHistory(HistoryModeCache())
+    sent = history.prepare(source, ORIGIN)
     return history, Rejection(
         error,
         source,
@@ -197,9 +196,7 @@ def test_history_record_repair_runs_before_any_step() -> None:
     corrected = corrector.correct(rejection)
 
     assert isinstance(corrected, Correction) and corrected.step == "history_record"
-    assert "first-sig" not in json.dumps(
-        history.prepare(corrected.body, ORIGIN, HistoryModeCache())
-    )
+    assert "first-sig" not in json.dumps(history.prepare(corrected.body, ORIGIN))
     assert calls == []
 
 
@@ -213,7 +210,7 @@ def test_history_mode_moves_on_after_an_http_400_no_step_corrects() -> None:
     assert calls == ["step"]
     corrected = history.next_mode()
     assert corrected is not None
-    rendered = json.dumps(history.prepare(corrected, ORIGIN, HistoryModeCache()))
+    rendered = json.dumps(history.prepare(corrected, ORIGIN))
     assert "Old" not in rendered and "New" in rendered
 
 

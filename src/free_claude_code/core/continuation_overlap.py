@@ -7,6 +7,7 @@ from typing import Literal
 
 import simplejson
 
+from .chat_completions.response import chat_delta
 from .failures import ExecutionFailure, FailureKind
 from .gemini.response import gemini_finished, gemini_parts
 from .json_types import (
@@ -15,6 +16,7 @@ from .json_types import (
     json_index,
     json_object,
     json_objects,
+    json_objects_or_empty,
     json_text,
 )
 from .recovery_limits import RECOVERY_RETENTION_BYTES
@@ -69,7 +71,7 @@ class ContinuationOverlap:
         if data.get("type") == "content_block_start":
             block = json_object(data.get("content_block", {}))
             field = "thinking" if self._channel == "thinking" else "text"
-            if block.get("type") == field and block.get(field):
+            if block.get("type") == field and bool(block.get(field)):
                 text, block[field] = block[field], ""
                 return [
                     *self._feed(data),
@@ -89,7 +91,7 @@ class ContinuationOverlap:
             self._frames.clear()
             self._frame_bytes = 0
             return [data]
-        if not self._expected:
+        if self._expected == "":
             return self._render(_Frame(data, self._texts(data)))
         texts = self._texts(data)
         frame = _Frame(data, texts)
@@ -120,7 +122,8 @@ class ContinuationOverlap:
         if kind in {"response.completed", "response.incomplete"}:
             supplied = {text.key for text in texts}
             if any(
-                part.text and key not in supplied for key, part in self._parts.items()
+                part.text != "" and key not in supplied
+                for key, part in self._parts.items()
             ):
                 self._inconsistent()
 
@@ -159,7 +162,7 @@ class ContinuationOverlap:
                 event for ready in [*frames, frame] for event in self._render(ready)
             ]
 
-        if self._frames or any(text.value.get(text.field) for text in texts):
+        if len(self._frames) > 0 or any(text.value.get(text.field) for text in texts):
             self._frames.append(frame)
             self._frame_bytes += self._size(data)
             self._check_size()
@@ -169,7 +172,11 @@ class ContinuationOverlap:
 
     def _identity(self, data: DecimalJsonObject, item: DecimalJsonObject) -> int | str:
         index = json_index(data.get("output_index", 0))
-        identity = item.get("id") or data.get("item_id") or self._ids.get(index, index)
+        identity = item.get("id")
+        if not bool(identity):
+            identity = data.get("item_id")
+        if not bool(identity):
+            identity = self._ids.get(index, index)
         if self._pending and isinstance(identity, str) and "output_index" in data:
             self._ids[index] = identity
         if isinstance(identity, (str, int)):
@@ -180,7 +187,7 @@ class ContinuationOverlap:
         if "choices" in data:
             texts = []
             for choice in json_objects(data["choices"]):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 fields = (
                     ("content",)
                     if self._channel == "text"
@@ -300,7 +307,7 @@ class ContinuationOverlap:
                 (identity, position * 2 + rank), (index, rank, position), part, "text"
             )
             for rank, (field, kind) in enumerate(fields)
-            for position, part in enumerate(json_objects(item.get(field) or []))
+            for position, part in enumerate(json_objects_or_empty(item.get(field)))
             if part.get("type") == kind
         ]
 
@@ -325,7 +332,7 @@ class ContinuationOverlap:
         self._pending = False
         self._parts = {}
         for key, part in candidates:
-            if not part.text or not remaining:
+            if part.text == "" or remaining == 0:
                 continue
             part.text = part.text[:remaining]
             remaining -= len(part.text)
@@ -351,12 +358,12 @@ class ContinuationOverlap:
         value = json_text(text.value.get(text.field, ""))
         part = self._parts.get(text.key)
         if part is None:
-            if value and self._precedes_prefix(text):
+            if value != "" and self._precedes_prefix(text):
                 self._inconsistent()
             return
         text.part = part
         if text.delta:
-            if value and part.fixed:
+            if value != "" and part.fixed:
                 self._inconsistent()
             text.offset = part.seen
             part.seen += len(value)
@@ -371,7 +378,7 @@ class ContinuationOverlap:
         if len(text.order) == 3:
             # Responses arrays advance independently within the same item.
             keys = [key for key in self._parts if key[0] == text.key[0]]
-            if keys:
+            if len(keys) > 0:
                 if text.key[0] != next(reversed(self._parts))[0]:
                     return True
                 return any(
@@ -382,7 +389,7 @@ class ContinuationOverlap:
 
     def _check_terminal_order(self, texts: list[_Text]) -> None:
         keys = list(self._parts)
-        observed = [text.key for text in texts if text.value.get(text.field)]
+        observed = [text.key for text in texts if bool(text.value.get(text.field))]
         items = list(dict.fromkeys(key[0] for key in keys))
         observed_items = list(dict.fromkeys(key[0] for key in observed))
         if observed_items[: len(items)] != items:
@@ -404,11 +411,12 @@ class ContinuationOverlap:
             if actual[: len(expected)] != expected:
                 self._inconsistent()
         # Terminal positions may have shifted when the tool gate removed an item.
+        frontier = self._frontier
+        if frontier is None or len(frontier) == 0:
+            return
         for text in texts:
             if text.key not in self._parts:
-                text.order = (
-                    (self._frontier[0] + 1, 0) if self._frontier else text.order
-                )
+                text.order = (frontier[0] + 1, 0)
 
     @staticmethod
     def _render(frame: _Frame) -> list[DecimalJsonObject]:
@@ -423,13 +431,13 @@ class ContinuationOverlap:
                     removed:
                 ]
         if (
-            frame.texts
+            len(frame.texts) > 0
             and all(text.delta for text in frame.texts)
             and not any(text.value.get(text.field) for text in frame.texts)
         ):
             if "choices" in frame.data:
                 for choice in json_objects(frame.data["choices"]):
-                    delta = json_object(choice.get("delta") or {})
+                    delta = chat_delta(choice)
                     if choice.get("finish_reason") is not None or any(
                         value
                         for key, value in delta.items()
@@ -450,10 +458,10 @@ class ContinuationOverlap:
                     content["parts"] = [
                         part
                         for part in json_objects(content.get("parts", []))
-                        if part.get("text")
+                        if bool(part.get("text"))
                         or any(key not in {"text", "thought"} for key in part)
                     ]
-                if gemini_finished(frame.data) or gemini_parts(frame.data):
+                if gemini_finished(frame.data) or len(gemini_parts(frame.data)) > 0:
                     return [frame.data]
             return []
         return [frame.data]

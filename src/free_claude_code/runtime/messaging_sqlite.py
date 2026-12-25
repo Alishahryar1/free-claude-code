@@ -32,7 +32,7 @@ def write_tree(connection: sqlite3.Connection, snapshot: TreeSnapshot) -> None:
     identity = (*scope, snapshot.root_id)
     connection.execute(
         "INSERT INTO messaging_trees VALUES (?,?,?) ON CONFLICT DO NOTHING", identity
-    )
+    ).close()
     previous: dict[str, dict[str, object]] = {
         required_column(row, "node_id", str): dict(row)
         for row in query_rows(
@@ -45,7 +45,7 @@ def write_tree(connection: sqlite3.Connection, snapshot: TreeSnapshot) -> None:
         connection.execute(
             "DELETE FROM messaging_nodes WHERE platform=? AND chat_id=? AND node_id=?",
             (*scope, node_id),
-        )
+        ).close()
     for node_id in normalized.nodes:
         node = normalized.nodes[node_id]
         before = previous.get(node_id)
@@ -59,7 +59,7 @@ def write_tree(connection: sqlite3.Connection, snapshot: TreeSnapshot) -> None:
             "root_id=excluded.root_id,status_message_id=excluded.status_message_id,state=excluded.state,"
             "parent_id=excluded.parent_id,parent_reference_id=excluded.parent_reference_id,session_id=excluded.session_id",
             (*identity, *(node.get(field) for field in _FIELDS)),
-        )
+        ).close()
 
 
 class SQLiteMessagingStore:
@@ -104,16 +104,16 @@ class SQLiteMessagingStore:
                 scope = (clear_scope.platform, clear_scope.chat_id)
                 connection.execute(
                     "DELETE FROM messaging_trees WHERE platform=? AND chat_id=?", scope
-                )
+                ).close()
                 connection.execute(
                     "DELETE FROM messaging_managed_messages WHERE platform=? AND chat_id=?",
                     scope,
-                )
+                ).close()
             for identity in removed:
                 connection.execute(
                     "DELETE FROM messaging_trees WHERE platform=? AND chat_id=? AND root_id=?",
                     (identity.scope.platform, identity.scope.chat_id, identity.root_id),
-                )
+                ).close()
             for snapshot in snapshots:
                 write_tree(connection, snapshot)
 
@@ -133,7 +133,7 @@ class SQLiteMessagingStore:
                 "SELECT sequence FROM messaging_managed_messages WHERE platform=? AND chat_id=? "
                 "ORDER BY sequence DESC LIMIT -1 OFFSET ?)",
                 (platform, chat_id, self._cap),
-            )
+            ).close()
 
     async def trim(self) -> None:
         def trim(connection: sqlite3.Connection) -> None:
@@ -164,7 +164,7 @@ class SQLiteMessagingStore:
                     direction,
                     kind,
                 ),
-            )
+            ).close()
             self._trim(connection, platform, chat_id)
 
         await self.database.run(record)
@@ -191,6 +191,6 @@ class SQLiteMessagingStore:
             connection.executemany(
                 "DELETE FROM messaging_managed_messages WHERE platform=? AND chat_id=? AND message_id=?",
                 [(platform, chat_id, item) for item in message_ids],
-            )
+            ).close()
 
         await self.database.run(forget)

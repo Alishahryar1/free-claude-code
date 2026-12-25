@@ -1,9 +1,8 @@
 """OpenRouter-format structured reasoning replay and stream conversion."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import TypeGuard
 
 from free_claude_code.core.history_replay import (
     ReplayRecord,
@@ -11,7 +10,11 @@ from free_claude_code.core.history_replay import (
     protected_reasoning,
     readable_reasoning,
 )
-from free_claude_code.core.json_types import JsonObject, wire_field
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+)
+from free_claude_code.core.text import text_or
 
 from .stream_output import ChatStreamOutput
 
@@ -47,16 +50,16 @@ class StructuredReasoningStream:
         if self._group is not None and self._group.after_content:
             yield from self.finish(output)
 
-    def before_content(self, output: ChatStreamOutput) -> Iterator[str]:
+    def before_content(self, output: ChatStreamOutput) -> Iterable[str]:
         if not self._structured_details:
             return self.finish(output)
         if self._group is not None and not self._group.after_content:
             self._group.after_content = True
-        return iter(())
+        return ()
 
     def events(
         self,
-        delta: object,
+        delta: Mapping[str, JsonValue],
         output: ChatStreamOutput,
         *,
         native_reasoning: str | None,
@@ -65,18 +68,18 @@ class StructuredReasoningStream:
     ) -> Iterator[str]:
         details = _reasoning_details(delta) if self._structured_details else ()
         if (
-            native_reasoning
+            native_reasoning not in (None, "")
             and self._group is not None
-            and self._group.native_primary
+            and self._group.native_primary is True
             and self._group.after_content
         ):
             yield from self.before_reasoning(output)
             yield from output.close_content_blocks()
         if self._group is None and (
-            (output_reasoning and native_reasoning)
+            (output_reasoning and native_reasoning not in (None, ""))
             or any(
-                (output_reasoning and _reasoning_detail_text(detail))
-                or _reasoning_detail_opaque(detail)
+                (output_reasoning and _reasoning_detail_text(detail) is not None)
+                or len(_reasoning_detail_opaque(detail)) > 0
                 for detail in details
             )
         ):
@@ -89,12 +92,12 @@ class StructuredReasoningStream:
             return
         if group.native_primary is None:
             if any(
-                wire_field(detail, "type") == "reasoning.text"
+                detail.get("type") == "reasoning.text"
                 and _reasoning_detail_text(detail)
                 for detail in details
             ):
                 group.native_primary = False
-            elif native_reasoning:
+            elif native_reasoning not in (None, ""):
                 group.native_primary = True
             elif any(_reasoning_detail_text(detail) for detail in details):
                 group.native_primary = False
@@ -103,7 +106,11 @@ class StructuredReasoningStream:
             # readable source that the provider is already streaming.
             group.native_parts.append(native_reasoning)
             group.native_fields.setdefault(native_field, []).append(native_reasoning)
-            if group.native_primary and output_reasoning and native_reasoning:
+            if (
+                group.native_primary is True
+                and output_reasoning
+                and native_reasoning != ""
+            ):
                 yield from output.ensure_reasoning_block()
                 yield output.emit_reasoning_delta(
                     native_reasoning, replay_owner=group.replay_owner
@@ -114,48 +121,47 @@ class StructuredReasoningStream:
                 )
         visible_parts: list[tuple[tuple[str, int], str, bool]] = []
         for detail in details:
-            if isinstance(detail, Mapping):
-                value: JsonObject = deepcopy(dict(detail))
-                identity = value.get("index", value.get("id"))
-                key = (identity, value.get("type"))
-                if isinstance(identity, str | int) and key in group.slots:
-                    slot = group.slots[key]
-                    current = group.details[slot]
-                    for name, part in value.items():
-                        if (
-                            name
-                            in {
-                                "text",
-                                "summary",
-                                "content",
-                                "reasoning",
-                                "data",
-                                "signature",
-                            }
-                            and isinstance(part, str)
-                            and isinstance(previous := current.get(name), str)
-                        ):
-                            current[name] = previous + part
-                        else:
-                            current[name] = part
-                else:
-                    slot = len(group.details)
-                    if isinstance(identity, str | int):
-                        group.slots[key] = slot
-                    group.details.append(value)
-                if (
-                    output_reasoning
-                    and not group.after_content
-                    and not group.native_primary
-                    and (text := _reasoning_detail_text(detail))
-                ):
-                    visible_parts.append(
-                        (
-                            ("detail", slot),
-                            text,
-                            wire_field(detail, "type") == "reasoning.summary",
-                        )
+            value: JsonObject = deepcopy(dict(detail))
+            identity = value.get("index", value.get("id"))
+            key = (identity, value.get("type"))
+            if isinstance(identity, str | int) and key in group.slots:
+                slot = group.slots[key]
+                current = group.details[slot]
+                for name, part in value.items():
+                    if (
+                        name
+                        in {
+                            "text",
+                            "summary",
+                            "content",
+                            "reasoning",
+                            "data",
+                            "signature",
+                        }
+                        and isinstance(part, str)
+                        and isinstance(previous := current.get(name), str)
+                    ):
+                        current[name] = previous + part
+                    else:
+                        current[name] = part
+            else:
+                slot = len(group.details)
+                if isinstance(identity, str | int):
+                    group.slots[key] = slot
+                group.details.append(value)
+            if (
+                output_reasoning
+                and not group.after_content
+                and group.native_primary is not True
+                and ((text := _reasoning_detail_text(detail)) not in (None, ""))
+            ):
+                visible_parts.append(
+                    (
+                        ("detail", slot),
+                        text,
+                        detail.get("type") == "reasoning.summary",
                     )
+                )
         for key, text, summary in visible_parts:
             source = _output_source(group, key)
             group.output_sources[key] = source
@@ -173,7 +179,7 @@ class StructuredReasoningStream:
         typed = [
             (("detail", slot), text, detail.get("type") == "reasoning.summary")
             for slot, detail in enumerate(group.details)
-            if (text := _reasoning_detail_text(detail))
+            if ((text := _reasoning_detail_text(detail)) not in (None, ""))
         ]
         aliases = _native_aliases(group)
         for key, text, summary in typed:
@@ -192,7 +198,7 @@ class StructuredReasoningStream:
             ]
             represented.update(("".join(emitted), "\n\n".join(emitted)))
         native = "".join(group.native_parts)
-        if native:
+        if native != "":
             if native not in represented:
                 yield from self._remaining_part(
                     output, group, ("native", 0), native, summary=False
@@ -209,7 +215,7 @@ class StructuredReasoningStream:
         summary: bool,
     ) -> Iterator[str]:
         remaining = text.removeprefix(group.visible_parts.get(key, ""))
-        if remaining:
+        if remaining != "":
             source = _output_source(group, key)
             group.output_sources[key] = source
             yield from output.begin_reasoning_record(source=source)
@@ -228,10 +234,10 @@ class StructuredReasoningStream:
             captured = bool(native) and output.capture_reasoning_record(
                 native, replay_owner=group.replay_owner
             )
-            captured_zero = bool(
+            captured_zero = (
                 not captured
-                and output.replay_origin
-                and _native_aliases(group)
+                and output.replay_origin is not None
+                and len(_native_aliases(group)) > 0
                 and any(
                     protected_reasoning(detail)
                     for slot, detail in enumerate(group.details)
@@ -255,7 +261,7 @@ class StructuredReasoningStream:
                     if not captured and not (captured_zero and source == 0)
                     else []
                 )
-                if opaque and output.replay_origin is not None:
+                if len(opaque) > 0 and output.replay_origin is not None:
                     # Preserve this source boundary through history conversion.
                     # An independent ordinary thought may have identical text.
                     opaque = [
@@ -268,7 +274,7 @@ class StructuredReasoningStream:
                 if (
                     group.output_reasoning
                     and detail.get("text") == ""
-                    and opaque
+                    and len(opaque) > 0
                     and key not in group.output_sources
                 ):
                     yield from output.begin_reasoning_record(source=source)
@@ -305,7 +311,7 @@ def _alias_carrier(
 
 def _native_aliases(group: _ReasoningGroup) -> set[tuple[str, int]]:
     published = group.visible_parts.get(("native", 0))
-    if not group.native_primary or not published:
+    if group.native_primary is not True or published in (None, ""):
         return set()
     aliases = {
         ("detail", slot)
@@ -316,7 +322,7 @@ def _native_aliases(group: _ReasoningGroup) -> set[tuple[str, int]]:
         parts = [
             (("detail", slot), text)
             for slot, detail in enumerate(group.details)
-            if (text := _reasoning_detail_text(detail))
+            if ((text := _reasoning_detail_text(detail)) not in (None, ""))
             and (
                 summary is None
                 or (detail.get("type") == "reasoning.summary") == summary
@@ -342,41 +348,45 @@ def _native_record(group: _ReasoningGroup) -> JsonObject:
     native: JsonObject = {
         key: "".join(parts) for key, parts in group.native_fields.items()
     }
-    if group.details:
+    if len(group.details) > 0:
         native["reasoning_details"] = deepcopy(group.details)
     return native
 
 
-def _reasoning_details(delta: object) -> Sequence[object]:
-    details = wire_field(delta, "reasoning_details")
+def _reasoning_details(
+    delta: Mapping[str, JsonValue],
+) -> Sequence[Mapping[str, JsonValue]]:
+    details = delta.get("reasoning_details")
     if details is None:
-        extra = wire_field(delta, "model_extra")
+        extra = delta.get("model_extra")
         if isinstance(extra, Mapping):
             details = extra.get("reasoning_details")
-    return details if _is_sequence(details) else ()
+    if not isinstance(details, Sequence) or isinstance(details, str):
+        return ()
+    return [detail for detail in details if isinstance(detail, Mapping)]
 
 
-def _reasoning_detail_text(detail: object) -> str | None:
-    if isinstance(detail, Mapping) and detail.get("type") == "reasoning.summary":
-        return (
+def _reasoning_detail_text(detail: Mapping[str, JsonValue]) -> str | None:
+    if detail.get("type") == "reasoning.summary":
+        return text_or(
             "".join(
                 text
                 for text, _ in readable_reasoning({"reasoning_details": [dict(detail)]})
-            )
-            or None
+            ),
+            None,
         )
-    kind = str(wire_field(detail, "type") or "").lower()
+    kind = str(detail.get("type", "")).lower()
     if "encrypted" in kind or "redacted" in kind:
         return None
     for key in ("text", "content", "reasoning"):
-        value = wire_field(detail, key)
-        if isinstance(value, str) and value:
+        value = detail.get(key)
+        if isinstance(value, str) and value != "":
             return value
     return None
 
 
-def _reasoning_detail_opaque(detail: object) -> list[str]:
-    kind = str(wire_field(detail, "type") or "").lower()
+def _reasoning_detail_opaque(detail: Mapping[str, JsonValue]) -> list[str]:
+    kind = str(detail.get("type", "")).lower()
     keys = (
         ("data", "signature")
         if "encrypted" in kind or "redacted" in kind
@@ -387,11 +397,5 @@ def _reasoning_detail_opaque(detail: object) -> list[str]:
     return [
         value
         for key in keys
-        if isinstance(value := wire_field(detail, key), str) and value
+        if isinstance(value := detail.get(key), str) and value != ""
     ]
-
-
-def _is_sequence(value: object) -> TypeGuard[Sequence[object]]:
-    return isinstance(value, Sequence) and not isinstance(
-        value, str | bytes | bytearray
-    )

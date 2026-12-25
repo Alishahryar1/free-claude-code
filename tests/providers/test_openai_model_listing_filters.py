@@ -56,7 +56,7 @@ def test_required_path_values_reject_missing_or_wrong_scalar_types(
     path: str,
 ) -> None:
     with pytest.raises(ModelListResponseError, match=path):
-        extract_openai_model_infos(
+        _ = extract_openai_model_infos(
             {"data": [{"id": "model", **metadata}]},
             provider_name="TEST",
             required_path_values=required_path_values,
@@ -65,7 +65,7 @@ def test_required_path_values_reject_missing_or_wrong_scalar_types(
 
 def test_required_path_values_reject_an_empty_included_set() -> None:
     with pytest.raises(ModelListResponseError, match="did not include any model ids"):
-        extract_openai_model_infos(
+        _ = extract_openai_model_infos(
             {"data": [{"id": "image", "type": "image"}]},
             provider_name="TEST",
             required_path_values=((("type",), ("chat",)),),
@@ -316,7 +316,7 @@ def test_optional_sequence_items_still_reject_non_array_metadata() -> None:
     with pytest.raises(
         ModelListResponseError, match="supported_endpoint_types string array"
     ):
-        extract_openai_model_infos(
+        _ = extract_openai_model_infos(
             {"data": [{"id": "model", "supported_endpoint_types": "openai"}]},
             provider_name="TEST",
             optional_sequence_items=(("supported_endpoint_types", "openai"),),

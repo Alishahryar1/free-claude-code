@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 from .errors import ResponsesConversionError
 from .tools import optional_str, required_str
@@ -45,7 +46,7 @@ def resolve_client_search_history(items: JsonValue) -> ClientSearchHistory:
         call_id, execution = item.get("call_id"), item.get("execution")
         if (
             not isinstance(call_id, str)
-            or not call_id
+            or call_id == ""
             or execution not in ("client", "server")
         ):
             continue
@@ -61,12 +62,12 @@ def resolve_client_search_history(items: JsonValue) -> ClientSearchHistory:
     for index, item in searches.items():
         execution = item.get("execution")
         call_id = item.get("call_id")
-        if execution is None and isinstance(call_id, str) and call_id:
+        if execution is None and isinstance(call_id, str) and call_id != "":
             execution = executions.get(call_id)
         if execution != "client":
             continue
         if item.get("type") == "tool_search_call":
-            if isinstance(call_id, str) and call_id:
+            if isinstance(call_id, str) and call_id != "":
                 latest_calls[call_id] = index
             if is_unfinished_search_call(item):
                 omitted_items.add(index)
@@ -98,7 +99,9 @@ def active_client_tools(
     tools: list[JsonObject] | None, history: ClientSearchHistory
 ) -> list[JsonObject]:
     """Resolve discoveries in history order, with explicit current tools last."""
-    return _merge_tool_groups([*history.output_tools.values(), tools or []])
+    return _merge_tool_groups(
+        [*history.output_tools.values(), tools if tools is not None else []]
+    )
 
 
 def _merge_tool_groups(groups: list[list[JsonObject]]) -> list[JsonObject]:
@@ -124,12 +127,14 @@ def _merge_tool_groups(groups: list[list[JsonObject]]) -> list[JsonObject]:
                 source = child.get(str(kind))
                 definition = deepcopy(source if isinstance(source, dict) else child)
                 definition["type"] = kind
-                definition.pop("defer_loading", None)
+                _ = definition.pop("defer_loading", None)
                 name = required_str(definition.get("name"), "tool.name")
-                ns = (
-                    namespace
-                    or optional_str(definition.get("namespace"))
-                    or optional_str(child.get("namespace"))
+                ns = text_or(
+                    namespace,
+                    text_or(
+                        optional_str(definition.get("namespace")),
+                        optional_str(child.get("namespace")),
+                    ),
                 )
                 if ns is not None:
                     definition["namespace"] = ns
@@ -147,7 +152,7 @@ def _merge_tool_groups(groups: list[list[JsonObject]]) -> list[JsonObject]:
             if ns not in namespaces:
                 namespaces[ns] = {"type": "namespace", "name": ns, "tools": []}
                 result.append(namespaces[ns])
-            definition.pop("namespace", None)
+            _ = definition.pop("namespace", None)
             cast(list[JsonValue], namespaces[ns]["tools"]).append(definition)
     return result
 

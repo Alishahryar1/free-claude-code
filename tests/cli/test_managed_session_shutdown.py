@@ -1,4 +1,5 @@
 import asyncio
+from typing import override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from free_claude_code.cli.managed.manager import ManagedClaudeSessionManager
 from free_claude_code.cli.managed.session import ManagedClaudeSession
 from free_claude_code.core.json_types import JsonObject
+from tests.assertions import cancel_and_assert_cancelled
 
 
 def _manager() -> ManagedClaudeSessionManager:
@@ -24,18 +26,44 @@ def _session() -> ManagedClaudeSession:
     )
 
 
-def _mock_session(*stop_results: object) -> MagicMock:
-    session = MagicMock(spec=ManagedClaudeSession)
-    session.is_busy = False
-    session.stop = AsyncMock(side_effect=list(stop_results))
-    return session
+class _StoppingSession(ManagedClaudeSession):
+    def __init__(self, *results: bool | BaseException) -> None:
+        super().__init__("/tmp", "http://127.0.0.1:8082", auth_token="freecc")
+        self._results = iter(results)
+        self.stop_calls = 0
+
+    @override
+    async def stop(self) -> bool:
+        self.stop_calls += 1
+        result = next(self._results)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+async def _open_session(
+    manager: ManagedClaudeSessionManager,
+    session: _StoppingSession,
+    temp_id: str,
+    real_id: str | None = None,
+) -> None:
+    with patch(
+        "free_claude_code.cli.managed.manager.ManagedClaudeSession",
+        return_value=session,
+    ):
+        assert await manager.get_or_create_session(temp_id) == (session, temp_id, True)
+    if real_id is not None:
+        assert await manager.register_real_session_id(temp_id, real_id)
+        assert await manager.get_or_create_session(temp_id) == (session, real_id, False)
 
 
 def _completed_process(pid: int) -> MagicMock:
     process = MagicMock()
     process.pid = pid
     process.returncode = 0
-    process.stdout.read = AsyncMock(return_value=b"")
+    stdout = asyncio.StreamReader()
+    stdout.feed_eof()
+    process.stdout = stdout
     process.stderr = None
     process.wait = AsyncMock(return_value=0)
     return process
@@ -93,7 +121,7 @@ async def test_launch_publication_wins_before_concurrent_stop() -> None:
     session = _session()
     launch_entered = asyncio.Event()
     release_launch = asyncio.Event()
-    release_stream = asyncio.Event()
+    stdout = asyncio.StreamReader()
     process = MagicMock()
     process.pid = 102
     process.returncode = None
@@ -104,15 +132,11 @@ async def test_launch_publication_wins_before_concurrent_stop() -> None:
         await release_launch.wait()
         return process
 
-    async def read_stdout(*_args: object, **_kwargs: object) -> bytes:
-        await release_stream.wait()
-        return b""
-
     async def wait_process() -> int:
         process.returncode = 0
         return 0
 
-    process.stdout.read = AsyncMock(side_effect=read_stdout)
+    process.stdout = stdout
     process.wait = AsyncMock(side_effect=wait_process)
 
     with (
@@ -134,7 +158,7 @@ async def test_launch_publication_wins_before_concurrent_stop() -> None:
 
         release_launch.set()
         assert await asyncio.wait_for(stop_task, timeout=1) is True
-        release_stream.set()
+        stdout.feed_eof()
         events = await asyncio.wait_for(stream_task, timeout=1)
 
         with pytest.raises(RuntimeError, match="closed"):
@@ -258,9 +282,7 @@ async def test_cancelled_stop_keeps_pid_registered_and_can_be_retried() -> None:
     ):
         stopping = asyncio.create_task(session.stop())
         await wait_entered.wait()
-        stopping.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await stopping
+        await cancel_and_assert_cancelled(stopping)
         unregister.assert_not_called()
 
         process.wait = AsyncMock(return_value=0)
@@ -275,7 +297,9 @@ async def test_task_failure_keeps_unconfirmed_process_pid_registered() -> None:
     process = MagicMock()
     process.pid = 404
     process.returncode = None
-    process.stdout.read = AsyncMock(side_effect=RuntimeError("read failed"))
+    stdout = asyncio.StreamReader()
+    stdout.set_exception(RuntimeError("read failed"))
+    process.stdout = stdout
     process.stderr = None
 
     with (
@@ -300,7 +324,9 @@ async def test_completed_task_wait_unregisters_confirmed_process_pid() -> None:
     process = MagicMock()
     process.pid = 405
     process.returncode = None
-    process.stdout.read = AsyncMock(return_value=b"")
+    stdout = asyncio.StreamReader()
+    stdout.feed_eof()
+    process.stdout = stdout
     process.stderr = None
     process.wait = AsyncMock(return_value=0)
 
@@ -329,17 +355,12 @@ async def test_completed_task_wait_unregisters_confirmed_process_pid() -> None:
 )
 @pytest.mark.asyncio
 async def test_remove_failure_retains_exact_aliases_and_closes_session_for_reuse(
-    first_stop: object,
+    first_stop: bool | BaseException,
     raised: type[BaseException] | None,
 ) -> None:
     manager = _manager()
-    session = _mock_session(first_stop, True)
-    manager._sessions["real_1"] = session
-    manager._temp_to_real["temp_1"] = "real_1"
-    manager._real_to_temp["real_1"] = "temp_1"
-    expected_sessions = dict(manager._sessions)
-    expected_temp_to_real = dict(manager._temp_to_real)
-    expected_real_to_temp = dict(manager._real_to_temp)
+    session = _StoppingSession(first_stop, True)
+    await _open_session(manager, session, "temp_1", "real_1")
 
     if raised is None:
         assert await manager.remove_session("real_1") is False
@@ -347,58 +368,60 @@ async def test_remove_failure_retains_exact_aliases_and_closes_session_for_reuse
         with pytest.raises(raised):
             await manager.remove_session("real_1")
 
-    assert manager._sessions == expected_sessions
-    assert manager._temp_to_real == expected_temp_to_real
-    assert manager._real_to_temp == expected_real_to_temp
+    assert manager.get_stats()["active_sessions"] == 1
     with pytest.raises(RuntimeError, match="closing"):
         await manager.get_or_create_session("real_1")
     with pytest.raises(RuntimeError, match="closing"):
         await manager.get_or_create_session("temp_1")
 
     assert await manager.remove_session("temp_1") is True
-    assert manager._sessions == {}
-    assert manager._temp_to_real == {}
-    assert manager._real_to_temp == {}
-    assert session.stop.await_count == 2
+    assert manager.get_stats()["active_sessions"] == 0
+    # Reusing the real ID must not resurrect the old alias.
+    replacement = _StoppingSession(True)
+    await _open_session(manager, replacement, "temp_2", "real_1")
+    assert not await manager.remove_session("temp_1")
+    assert await manager.remove_session("real_1")
+    assert session.stop_calls == 2
 
 
 @pytest.mark.asyncio
 async def test_register_rejects_a_pending_session_after_stop_failure() -> None:
     manager = _manager()
-    session = _mock_session(False)
-    manager._pending_sessions["temp_1"] = session
+    session = _StoppingSession(False, True)
+    await _open_session(manager, session, "temp_1")
 
     assert await manager.remove_session("temp_1") is False
     assert await manager.register_real_session_id("temp_1", "real_1") is False
-    assert manager._pending_sessions == {"temp_1": session}
-    assert manager._sessions == {}
-    assert manager._temp_to_real == {}
-    assert manager._real_to_temp == {}
+    assert manager.get_stats()["pending_sessions"] == 1
+    assert not await manager.remove_session("real_1")
+    with pytest.raises(RuntimeError, match="closing"):
+        await manager.get_or_create_session("temp_1")
+    assert await manager.remove_session("temp_1")
+    assert session.stop_calls == 2
 
 
 @pytest.mark.asyncio
 async def test_register_rejects_real_id_owned_by_a_different_session() -> None:
     manager = _manager()
-    existing = _mock_session(False)
-    pending = _mock_session(True)
-    manager._sessions["real_1"] = existing
-    manager._pending_sessions["temp_2"] = pending
-
-    assert await manager.register_real_session_id("temp_2", "real_1") is False
-
-    assert manager._sessions == {"real_1": existing}
-    assert manager._pending_sessions == {"temp_2": pending}
-    assert manager._temp_to_real == {}
-    assert manager._real_to_temp == {}
+    existing = _StoppingSession(True)
+    pending = _StoppingSession(True)
+    await _open_session(manager, existing, "temp_1", "real_1")
+    await _open_session(manager, pending, "temp_2")
+    assert not await manager.register_real_session_id("temp_2", "real_1")
+    assert await manager.get_or_create_session("real_1") == (existing, "real_1", False)
+    assert await manager.get_or_create_session("temp_2") == (pending, "temp_2", False)
+    assert await manager.register_real_session_id("temp_2", "real_2")
+    await manager.stop_all()
+    assert existing.stop_calls == pending.stop_calls == 1
 
 
 @pytest.mark.asyncio
 async def test_stop_all_never_loses_a_closing_owner_outside_identity_maps() -> None:
     manager = _manager()
-    orphaned_owner = _mock_session(False)
-    mapped_owner = _mock_session(True)
+    orphaned_owner = _StoppingSession(False, True)
+    mapped_owner = _StoppingSession(True)
     manager._closing_sessions.add(orphaned_owner)
-    manager._sessions["real_1"] = mapped_owner
+    await _open_session(manager, mapped_owner, "temp_1", "real_1")
 
     with pytest.raises(
         RuntimeError,
@@ -406,76 +429,47 @@ async def test_stop_all_never_loses_a_closing_owner_outside_identity_maps() -> N
     ):
         await manager.stop_all()
 
-    orphaned_owner.stop.assert_awaited_once()
-    mapped_owner.stop.assert_awaited_once()
-    assert manager._sessions == {}
-    assert manager._closing_sessions == {orphaned_owner}
-
-    orphaned_owner.stop = AsyncMock(return_value=True)
+    assert orphaned_owner.stop_calls == 1
+    assert mapped_owner.stop_calls == 1
+    assert manager.get_stats()["active_sessions"] == 0
     await manager.stop_all()
-
-    orphaned_owner.stop.assert_awaited_once()
-    assert manager._closing_sessions == set()
+    await manager.stop_all()
+    assert orphaned_owner.stop_calls == 2
+    assert mapped_owner.stop_calls == 1
 
 
 @pytest.mark.asyncio
 async def test_stop_all_attempts_every_session_and_retains_only_failures() -> None:
     manager = _manager()
-    returned_false = _mock_session(False)
-    raised_error = _mock_session(RuntimeError("secret failure detail"))
-    stopped = _mock_session(True)
-    manager._sessions.update(
-        {
-            "real_error": raised_error,
-            "real_false": returned_false,
-            "real_stopped": stopped,
-        }
-    )
-    manager._temp_to_real.update(
-        {
-            "temp_error": "real_error",
-            "temp_false": "real_false",
-            "temp_stopped": "real_stopped",
-        }
-    )
-    manager._real_to_temp.update(
-        {
-            "real_error": "temp_error",
-            "real_false": "temp_false",
-            "real_stopped": "temp_stopped",
-        }
-    )
+    returned_false = _StoppingSession(False, True)
+    raised_error = _StoppingSession(RuntimeError("secret failure detail"), True)
+    stopped = _StoppingSession(True)
+    await _open_session(manager, raised_error, "temp_error", "real_error")
+    await _open_session(manager, returned_false, "temp_false", "real_false")
+    await _open_session(manager, stopped, "temp_stopped", "real_stopped")
 
     with pytest.raises(RuntimeError) as exc_info:
         await manager.stop_all()
 
     assert str(exc_info.value) == "Managed Claude session shutdown failures: 2."
-    returned_false.stop.assert_awaited_once()
-    raised_error.stop.assert_awaited_once()
-    stopped.stop.assert_awaited_once()
-    assert manager._sessions == {
-        "real_error": raised_error,
-        "real_false": returned_false,
+    assert returned_false.stop_calls == 1
+    assert raised_error.stop_calls == 1
+    assert stopped.stop_calls == 1
+    assert manager.get_stats() == {
+        "active_sessions": 2,
+        "pending_sessions": 0,
+        "busy_count": 0,
     }
-    assert manager._pending_sessions == {}
-    assert manager._temp_to_real == {
-        "temp_error": "real_error",
-        "temp_false": "real_false",
-    }
-    assert manager._real_to_temp == {
-        "real_error": "temp_error",
-        "real_false": "temp_false",
-    }
-    with pytest.raises(RuntimeError, match="closing"):
-        await manager.get_or_create_session("temp_false")
-    with pytest.raises(RuntimeError, match="closing"):
-        await manager.get_or_create_session("temp_error")
-
-    returned_false.stop = AsyncMock(return_value=True)
-    raised_error.stop = AsyncMock(return_value=True)
+    for alias in ("real_error", "temp_error", "real_false", "temp_false"):
+        with pytest.raises(RuntimeError, match="closing"):
+            await manager.get_or_create_session(alias)
+    assert not await manager.remove_session("temp_stopped")
+    assert not await manager.remove_session("real_stopped")
     await manager.stop_all()
-
-    assert manager._sessions == {}
-    assert manager._pending_sessions == {}
-    assert manager._temp_to_real == {}
-    assert manager._real_to_temp == {}
+    assert returned_false.stop_calls == raised_error.stop_calls == 2
+    assert stopped.stop_calls == 1
+    assert manager.get_stats() == {
+        "active_sessions": 0,
+        "pending_sessions": 0,
+        "busy_count": 0,
+    }

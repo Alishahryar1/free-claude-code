@@ -3,8 +3,8 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import nullcontext
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, override
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack, override
 
 import httpx
 import pytest
@@ -28,7 +28,7 @@ from free_claude_code.core.stream_recovery import (
     SourceRecoverySnapshot,
     StreamFailureContext,
 )
-from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderExecution,
@@ -44,6 +44,10 @@ from free_claude_code.providers.attempt_loop import (
 )
 from free_claude_code.providers.attempt_loop import loop as loop_module
 from free_claude_code.providers.continuation import PublicRecovery
+from free_claude_code.providers.history_negotiation import (
+    HistoryModeCache,
+    RequestHistory,
+)
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.request_correction import (
     CorrectionStep,
@@ -51,6 +55,7 @@ from free_claude_code.providers.request_correction import (
     Rejection,
     RequestCorrector,
 )
+from tests.wire_payload import string_payload
 
 BODY: JsonObject = {"model": "m", "n": 0, "messages": []}
 
@@ -58,24 +63,43 @@ BODY: JsonObject = {"model": "m", "n": 0, "messages": []}
 class _RecordingAdmission(ProviderAdmissionController):
     """Immediate admission that keeps the executions the loop starts."""
 
-    def __init__(self, *, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT) -> None:
+    def __init__(
+        self,
+        *,
+        max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT,
+        max_concurrency: int = 1_000,
+        session_fair_queue_enabled: bool = False,
+    ) -> None:
         super().__init__(
             provider_name="TEST",
             rate_limit=1_000_000,
             rate_window=1.0,
-            max_concurrency=1_000,
+            max_concurrency=max_concurrency,
             max_attempts=max_attempts,
             base_delay=0.0,
             max_delay=0.0,
             jitter=0.0,
+            session_fair_queue_enabled=session_fair_queue_enabled,
         )
         self.executions: list[ProviderExecution] = []
 
     @override
     def start_execution(
-        self, *, request_id: str | None = None, model: str | None = None
+        self,
+        *,
+        request_id: str | None = None,
+        model: str | None = None,
+        session_id: str | None = None,
+        fallback_available: bool = False,
+        api_key_number: int = 1,
     ) -> ProviderExecution:
-        execution = super().start_execution(request_id=request_id, model=model)
+        execution = super().start_execution(
+            request_id=request_id,
+            model=model,
+            session_id=session_id,
+            fallback_available=fallback_available,
+            api_key_number=api_key_number,
+        )
         self.executions.append(execution)
         return execution
 
@@ -127,26 +151,28 @@ class Step:
 
 @dataclass
 class Record:
+    traces: list[TraceFields]
     bodies: list[JsonObject] = field(default_factory=list)
     kinds: list[ProviderOperationKind] = field(default_factory=list)
+    histories: list[RequestHistory] = field(default_factory=list)
     attempts_at_prepare: list[int] = field(default_factory=list)
-    traces: list[dict[str, Any]] = field(default_factory=list)
     timings: list[dict[str, Any]] = field(default_factory=list)
     failures: list[dict[str, Any]] = field(default_factory=list)
 
-    def events(self, name: str) -> list[dict[str, Any]]:
+    def events(self, name: str) -> list[TraceFields]:
         return [payload for payload in self.traces if payload["event"] == name]
 
     @property
     def outcomes(self) -> list[str]:
         return [
-            payload["outcome"] for payload in self.events("provider.attempt.resolved")
+            string_payload(payload["outcome"])
+            for payload in self.events("provider.attempt.resolved")
         ]
 
 
 @pytest.fixture
-def record() -> Iterator[Record]:
-    result = Record()
+def record(traces: list[TraceFields]) -> Iterator[Record]:
+    result = Record(traces=traces)
 
     def sink(message: Message) -> None:
         extra_value: object = message.record["extra"]
@@ -155,9 +181,6 @@ def record() -> Iterator[Record]:
         extra: dict[str, object] = {
             str(key): value for key, value in extra_value.items()
         }
-        payload: object = extra.get(TRACE_PAYLOAD_BINDING)
-        if isinstance(payload, dict):
-            result.traces.append(payload)
         event = extra.get("event")
         if isinstance(event, str) and event.startswith("provider.timing."):
             result.timings.append(dict(extra))
@@ -171,15 +194,31 @@ def record() -> Iterator[Record]:
         logger.remove(handle)
 
 
+_REPORTING = FailureReporting(raise_unfinalized=(_Unfinalized,))
+
+
+class _FailureReportingOverrides(TypedDict, total=False):
+    first_frame_timeout_s: float | None
+    fallback_client_errors: bool
+    fallback_zero_frame_timeouts: bool
+    upstream_evidence: bool
+    trace_error_message: bool
+    report_terminal_error: Callable[[Exception], None] | None
+
+
 async def _run(
     record: Record,
     *steps: Step,
     correction: CorrectionStep | None = None,
     max_attempts: int = 3,
     delivery: StreamDeliveryState | None = None,
-    **reporting: Any,
+    admission: _RecordingAdmission | None = None,
+    session_id: str | None = None,
+    fallback_available: bool = False,
+    reporting: FailureReporting = _REPORTING,
+    **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> tuple[list[str], BaseException | None]:
-    admission = _RecordingAdmission(max_attempts=max_attempts)
+    admission = admission or _RecordingAdmission(max_attempts=max_attempts)
     script = iter(steps)
 
     class Scripted(TransportAttempt):
@@ -190,6 +229,7 @@ async def _run(
             self.step = next(script)
             record.bodies.append(context.body)
             record.kinds.append(context.operation_kind)
+            record.histories.append(context.history)
 
         @override
         async def prepare(self) -> None:
@@ -235,7 +275,15 @@ async def _run(
     frames: list[str] = []
     raised: BaseException | None = None
     try:
-        plan = _plan(admission, Scripted, correction, **reporting)
+        plan = _plan(
+            admission,
+            Scripted,
+            correction,
+            reporting=reporting,
+            session_id=session_id,
+            fallback_available=fallback_available,
+            **reporting_fields,
+        )
         with bind_stream_delivery(delivery) if delivery else nullcontext():
             async for output in run_attempts(plan):
                 frames.extend(output.frames)
@@ -248,7 +296,10 @@ def _plan(
     admission: ProviderAdmissionController,
     start: Callable[[AttemptContext], TransportAttempt],
     correction: CorrectionStep | None = None,
-    **reporting: Any,
+    reporting: FailureReporting = _REPORTING,
+    session_id: str | None = None,
+    fallback_available: bool = False,
+    **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> AttemptPlan:
     return AttemptPlan(
         body=BODY,
@@ -258,12 +309,14 @@ def _plan(
             "messages", steps=(correction,) if correction is not None else ()
         ),
         start=start,
-        reporting=FailureReporting(
-            read_timeout_s=30, raise_unfinalized=(_Unfinalized,), **reporting
-        ),
+        reporting=replace(reporting, **reporting_fields),
+        history_cache=HistoryModeCache(),
+        read_timeout_s=30,
         provider_name="TEST",
         transport="messages",
         gateway_model="public",
+        session_id=session_id,
+        fallback_available=fallback_available,
     )
 
 
@@ -302,6 +355,21 @@ async def test_success_prepares_before_admission_and_traces_its_lifecycle(
     assert record.timings[2]["first_frame_ms"] >= 0
     assert record.timings[2]["connection_state"] == "unknown"
     assert record.timings[2]["exception_type"] is None
+
+
+@pytest.mark.asyncio
+async def test_attempt_plan_forwards_fallback_availability(record: Record) -> None:
+    admission = _RecordingAdmission()
+    frames, raised = await _run(
+        record,
+        Step(frames=("frame",)),
+        admission=admission,
+        fallback_available=True,
+    )
+
+    assert (frames, raised) == (["frame"], None)
+    [execution] = admission.executions
+    assert execution.fallback_available
 
 
 @pytest.mark.asyncio
@@ -347,6 +415,37 @@ async def test_first_frame_timeout_retries_zero_frame_attempt(
     assert failed["output_frame_count"] == 0
     assert succeeded["exception_type"] is None
     assert succeeded["output_frame_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_provider_queue_wait_does_not_consume_first_frame_timeout(
+    record: Record,
+) -> None:
+    admission = _RecordingAdmission(
+        max_attempts=1, max_concurrency=1, session_fair_queue_enabled=True
+    )
+    blocker = admission.start_execution(
+        request_id="blocker", model="m", session_id="blocker-session"
+    )
+    blocker_attempt = await blocker.open_attempt(ProviderOperationKind.MODEL_DISCOVERY)
+    response = asyncio.create_task(
+        _run(
+            record,
+            Step(frames=("ok",)),
+            admission=admission,
+            session_id="client-session",
+            first_frame_timeout_s=0.1,
+        )
+    )
+    await asyncio.sleep(0.2)
+    assert not response.done()
+
+    await blocker_attempt.aclose()
+    blocker.succeed()
+    frames, raised = await asyncio.wait_for(response, 1)
+
+    assert (frames, raised) == (["ok"], None)
+    admission.close()
 
 
 @pytest.mark.asyncio
@@ -449,7 +548,9 @@ def test_safe_provider_error_preview_redacts_prompt_and_credentials() -> None:
     assert "nvapi-1234567890abcdef" not in preview
 
 
-def test_safe_provider_error_preview_does_not_redact_short_metadata_substrings() -> None:
+def test_safe_provider_error_preview_does_not_redact_short_metadata_substrings() -> (
+    None
+):
     preview = loop_module._safe_provider_error_message(
         Exception("Provider produced no output frame before the deadline"),
         {"model": "m", "messages": [{"role": "user", "content": "m"}]},
@@ -501,6 +602,7 @@ async def test_retryable_failure_before_acceptance_retries_the_same_body(
     assert (frames, raised) == (["abandoned", "ok"], None)
     assert record.bodies == [BODY] * 2
     assert record.attempts_at_prepare == [0, 1]
+    assert record.histories[0] is record.histories[1]
     assert record.outcomes == ["retryable_failure", "accepted"]
     assert len(record.events("provider.recovery.early_retry")) == 1
 
@@ -641,6 +743,7 @@ async def test_preparation_failure_after_delivered_content_is_terminal(
 
     assert isinstance(raised, ExecutionFailure) and raised.status_code == 503
     assert frames == ["a", "abandoned"]
+    assert record.histories[0] is not record.histories[1]
     assert record.kinds == [
         ProviderOperationKind.GENERATION,
         ProviderOperationKind.CONTINUATION,
@@ -662,7 +765,7 @@ async def test_early_close_finishes_transport_cleanup_before_releasing_admission
         async def stream(
             self, scope: ProviderAttemptScope
         ) -> AsyncIterator[StreamOutput]:
-            scope.retain(Resource())
+            _ = scope.retain(Resource())
             await scope.attempt.accept()
             try:
                 yield StreamOutput(("a",))
@@ -772,7 +875,7 @@ async def test_delivered_content_recovers_publicly(
     frames: list[str],
     kinds: list[ProviderOperationKind],
 ) -> None:
-    def replace_public_recovery(*_: object, **__: object):
+    def replace_public_recovery(*_: object, **__: object) -> PublicRecovery:
         return recovered
 
     monkeypatch.setattr(loop_module, "public_recovery", replace_public_recovery)
@@ -794,14 +897,15 @@ async def test_terminal_report_and_message_trace_are_opt_in(record: Record) -> N
     _, raised = await _run(
         record,
         Step(error=rejected),
-        report_terminal_error=reported.append,
-        trace_error_message=True,
+        reporting=replace(
+            _REPORTING, report_terminal_error=reported.append, trace_error_message=True
+        ),
     )
 
     assert isinstance(raised, ExecutionFailure)
     assert reported == [rejected]
     [error] = record.events("provider.response.error")
-    assert error["error_message"]
+    assert string_payload(error["error_message"]) != ""
 
 
 @pytest.mark.asyncio
@@ -812,7 +916,9 @@ async def test_upstream_evidence_is_reported_only_when_requested(
     rejected = _failure(400)
     attach_upstream_error_body(rejected, '{"type":"error","detail":"evidence"}')
     _, raised = await _run(
-        record, Step(error=rejected), upstream_evidence=upstream_evidence
+        record,
+        Step(error=rejected),
+        reporting=replace(_REPORTING, upstream_evidence=upstream_evidence),
     )
 
     assert isinstance(raised, ExecutionFailure)

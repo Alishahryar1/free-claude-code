@@ -31,14 +31,14 @@ def create_messaging_components(
     options: MessagingPlatformOptions | None = None,
 ) -> MessagingPlatformComponents | None:
     """Create runtime/outbound components for the configured messaging platform."""
-    opts = options or MessagingPlatformOptions()
+    opts = options if options is not None else MessagingPlatformOptions()
     if platform_type == "none":
         logger.info("Messaging platform disabled by configuration")
         return None
 
     if platform_type == "telegram":
         bot_token = opts.telegram_bot_token
-        if not bot_token:
+        if bot_token in (None, ""):
             logger.info("No Telegram bot token configured, skipping platform setup")
             return None
 
@@ -63,7 +63,7 @@ def create_messaging_components(
                 chat_id=opts.allowed_telegram_user_id,
                 transport_label="Bot API",
             )
-            if opts.allowed_telegram_user_id
+            if opts.allowed_telegram_user_id not in (None, "")
             else None
         )
         return MessagingPlatformComponents(
@@ -76,7 +76,7 @@ def create_messaging_components(
 
     if platform_type == "discord":
         bot_token = opts.discord_bot_token
-        if not bot_token:
+        if bot_token in (None, ""):
             logger.info("No Discord bot token configured, skipping platform setup")
             return None
 

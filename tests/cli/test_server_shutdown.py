@@ -40,7 +40,9 @@ async def test_supervisor_drains_admin_event_feed_without_forced_cancellation(
     )
     apps: list[RuntimeASGIApp] = []
 
-    def create_app(settings: Settings, *, restart_callback: RestartCallback):
+    def create_app(
+        settings: Settings, *, restart_callback: RestartCallback
+    ) -> RuntimeASGIApp:
         app = build_asgi_app(settings, restart_callback=restart_callback)
         # Only provider discovery is external; retain the real Code, HTTP,
         # runtime cleanup, and supervisor lifecycle under investigation.
@@ -52,7 +54,7 @@ async def test_supervisor_drains_admin_event_feed_without_forced_cancellation(
 
     monkeypatch.setattr(commands, "load_server_settings", lambda: settings)
 
-    def callback(*args: object, **kwargs: object):
+    def callback(*args: object, **kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(

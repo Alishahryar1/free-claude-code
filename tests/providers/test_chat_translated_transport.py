@@ -2,14 +2,13 @@
 
 import json
 from collections.abc import AsyncIterator
-from typing import Any
 
 import pytest
 
-from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
@@ -20,17 +19,28 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import Endpoint, _events
-from tests.providers.test_history_transports import _events_for, _harness, _native
+from tests.providers.history_support import (
+    events_for,
+    history_harness,
+    native_reasoning,
+)
+from tests.providers.messages_support import Endpoint, messages_events
+from tests.providers.responses_support import completed_response
 from tests.providers.test_native_tool_arguments import tool_events
-from tests.wire_payload import array_payload, object_array, object_payload
+from tests.stream_contracts import event_tool_names
+from tests.wire_payload import (
+    array_payload,
+    chat_message,
+    object_array,
+    object_payload,
+)
 
 
-async def collect(stream: AsyncIterator[StreamOutput]):
+async def collect(stream: AsyncIterator[StreamOutput]) -> DecimalJsonObject:
     accumulator = ChatResponseAccumulator()
     chunks = [frame async for chunk in stream for frame in chunk.frames]
     for event in parse_sse_text("".join(chunks)):
-        if event.data:
+        if len(event.data) > 0:
             accumulator.feed(event.data)
     assert chunks[-1] == "data: [DONE]\n\n"
     accumulator.finish()
@@ -43,7 +53,7 @@ def _stream_chat(
     | OpenAIResponsesTransport,
     request: ChatRequest,
     reasoning: ReasoningPolicy,
-):
+) -> AsyncIterator[StreamOutput]:
     if isinstance(transport, AnthropicMessagesTransport):
         return transport.stream_chat(
             request,
@@ -69,7 +79,7 @@ def _stream_chat(
 async def test_messages_to_chat_completes_with_provider_usage(
     include_usage: bool, input_count: JsonValue, output_count: float
 ) -> None:
-    events = _events("Hello")
+    events = messages_events("Hello")
     object_payload(events[0]["message"])["usage"] = {
         "input_tokens": input_count,
         "cache_read_input_tokens": 5.0,
@@ -85,7 +95,11 @@ async def test_messages_to_chat_completes_with_provider_usage(
             "stream_options": {"include_usage": include_usage},
         }
     )
-    async with _harness("messages", lambda _: (200, events)) as (_, _, transport):
+    async with history_harness("messages", lambda _: (200, events)) as (
+        _,
+        _,
+        transport,
+    ):
         result = await collect(_stream_chat(transport, request, ReasoningPolicy()))
 
     message = object_payload(object_array(result["choices"])[0]["message"])
@@ -110,7 +124,7 @@ async def test_messages_to_chat_completes_with_provider_usage(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["messages", "responses"])
 async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) -> None:
-    async with _harness(protocol) as (_, bodies, transport):
+    async with history_harness(protocol) as (_, bodies, transport):
         request = ChatRequest.model_validate(
             {
                 "model": "test",
@@ -121,7 +135,7 @@ async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) ->
         )
         first = await collect(_stream_chat(transport, request, ReasoningPolicy()))
         assert first["model"] == "public"
-        message = first["choices"][0]["message"]
+        message = chat_message(first)
         assert "Find 17." in json.dumps(message)
         second = request.model_copy(
             update={
@@ -139,11 +153,11 @@ async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) ->
         else bodies[-1]["input"]
     )
     history = object_array(history)
-    assert history.count(_native(protocol)) == 1
+    assert history.count(native_reasoning(protocol)) == 1
     reasoning = [
         item for item in history if item.get("type") in {"thinking", "reasoning"}
     ]
-    assert reasoning == [_native(protocol)]
+    assert reasoning == [native_reasoning(protocol)]
 
 
 @pytest.mark.asyncio
@@ -151,16 +165,16 @@ async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) ->
 async def test_chat_explicit_off_keeps_protected_state_without_readable_echo(
     protocol: str,
 ) -> None:
-    async with _harness(protocol) as (_, _, transport):
+    async with history_harness(protocol) as (_, _, transport):
         request = ChatRequest(
             model="test", messages=[{"role": "user", "content": "hello"}]
         )
         result = await collect(_stream_chat(transport, request, ReasoningPolicy.off()))
-    message = result["choices"][0]["message"]
+    message = chat_message(result)
     assert "Find 17." not in json.dumps(message)
     assert any(
         detail["type"] == "reasoning.encrypted"
-        for detail in message["reasoning_details"]
+        for detail in object_array(message["reasoning_details"])
     )
 
 
@@ -170,7 +184,7 @@ async def test_chat_explicit_off_keeps_protected_state_without_readable_echo(
 async def test_completed_chat_tool_arguments_remain_opaque(
     protocol: str, arguments: str
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments))
     ) as (_, _, transport):
         request = ChatRequest.model_validate(
@@ -193,29 +207,26 @@ async def test_completed_chat_tool_arguments_remain_opaque(
         )
         result = await collect(_stream_chat(transport, request, ReasoningPolicy()))
     # A Messages zero-argument call streams one empty delta after input {}.
-    expected = "{}" if protocol == "messages" and not arguments else arguments
-    assert (
-        result["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
-        == expected
-    )
+    expected = "{}" if protocol == "messages" and arguments == "" else arguments
+    call = object_array(chat_message(result)["tool_calls"])[0]
+    assert object_payload(call["function"])["arguments"] == expected
 
 
 @pytest.mark.asyncio
 async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
-    from tests.providers.test_history_transports import _events_for
 
-    native = _native("responses")
+    native = native_reasoning("responses")
     array_payload(native["summary"]).append(
         {"type": "summary_text", "text": "Then verify 19."}
     )
 
-    def reply(_):
-        events = _events_for("responses")
+    def reply(_: list[JsonObject]) -> tuple[int, list[JsonObject]]:
+        events = events_for("responses")
         events[-2]["item"] = native
         object_payload(events[-1]["response"])["output"] = [native]
         return 200, events
 
-    async with _harness("responses", reply) as (_, bodies, transport):
+    async with history_harness("responses", reply) as (_, bodies, transport):
         request = ChatRequest(
             model="test", messages=[{"role": "user", "content": "hello"}]
         )
@@ -225,7 +236,7 @@ async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
             update={
                 "messages": [
                     *request.messages,
-                    first["choices"][0]["message"],
+                    chat_message(first),
                     {"role": "user", "content": "next"},
                 ]
             }
@@ -236,7 +247,6 @@ async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
 
 @pytest.mark.asyncio
 async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> None:
-    from tests.providers.test_openai_responses_transport import _completed_response
 
     item = {
         "type": "message",
@@ -245,9 +255,9 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
         "status": "completed",
         "content": [{"type": "refusal", "refusal": "I cannot help with that."}],
     }
-    completed = _completed_response(model="m")
+    completed = completed_response(model="m")
     completed["output"] = [item]
-    events: list[dict[str, Any]] = [
+    events: list[JsonObject] = [
         {
             "type": "response.created",
             "sequence_number": 0,
@@ -261,14 +271,18 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
         },
         {"type": "response.completed", "sequence_number": 2, "response": completed},
     ]
-    async with _harness("responses", lambda _: (200, events)) as (_, bodies, transport):
+    async with history_harness("responses", lambda _: (200, events)) as (
+        _,
+        bodies,
+        transport,
+    ):
         request = ChatRequest(
             model="m", messages=[{"role": "user", "content": "hello"}]
         )
         call = provider_call("public", reasoning=ReasoningPolicy())
         first = await collect(transport.stream_chat(request, call))
-        message = first["choices"][0]["message"]
-        assert message["refusal"] == item["content"][0]["refusal"]
+        message = chat_message(first)
+        assert message["refusal"] == object_array(item["content"])[0]["refusal"]
         await collect(
             transport.stream_chat(
                 request.model_copy(
@@ -307,7 +321,7 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
         {"type": kind, "index": 0, "id": "readable", field: "the file."},
         *opaque,
     ]
-    events: list[dict[str, Any]] = [
+    events: list[JsonObject] = [
         {
             "id": "completion",
             "object": "chat.completion.chunk",
@@ -334,14 +348,18 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
             ],
         }
     )
-    async with _harness("chat", lambda _: (200, events)) as (_, bodies, transport):
+    async with history_harness("chat", lambda _: (200, events)) as (
+        _,
+        bodies,
+        transport,
+    ):
         request = ChatRequest(
             model="m", messages=[{"role": "user", "content": "hello"}], stream=False
         )
         first = await collect(
             transport.stream_chat(request, provider_call(request.model))
         )
-        message = first["choices"][0]["message"]
+        message = chat_message(first)
         expected = [
             {"type": kind, "index": 0, "id": "readable", field: "Check the file."},
             *opaque,
@@ -364,26 +382,10 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
     assert object_array(bodies[-1]["messages"])[1]["reasoning_details"] == expected
 
 
-def _tool_names(event: SSEEvent):
-    data = event.data
-    block = data.get("content_block")
-    if isinstance(block, dict) and block.get("type") == "tool_use":
-        return [block["name"]]
-    items = [data.get("item")]
-    response = data.get("response")
-    if isinstance(response, dict):
-        items += array_payload(response.get("output") or [])
-    return [
-        item["name"]
-        for item in items
-        if isinstance(item, dict) and item.get("type") == "function_call"
-    ]
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None:
-    template = _events_for("chat")[0]
+    template = events_for("chat")[0]
     deltas = [
         {
             "tool_calls": [
@@ -411,7 +413,7 @@ async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None
         }
     ]
     schema = {"type": "object", "properties": {"path": {"type": "string"}}}
-    async with _harness("chat", lambda _: (200, events)) as (send, _, _):
+    async with history_harness("chat", lambda _: (200, events)) as (send, _, _):
         stream = send(
             wire,
             [{"role": "user", "content": "read"}],
@@ -422,5 +424,5 @@ async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None
         output = parse_sse_text(
             "".join([frame async for chunk in stream for frame in chunk.frames])
         )
-    names = [name for event in output for name in _tool_names(event)]
-    assert names and set(names) == {"Read"}
+    names = [name for event in output for name in event_tool_names(event)]
+    assert len(names) > 0 and set(names) == {"Read"}

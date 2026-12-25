@@ -1,7 +1,5 @@
 """Tests for the Z.ai OpenAI-chat provider surfaces."""
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -14,10 +12,12 @@ from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.fixture_parameters import fixture_parameter
 from tests.providers.support import (
+    assert_chat_client,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -28,7 +28,7 @@ _ZAI_BASES = {
 
 
 @pytest.fixture(params=tuple(_ZAI_BASES))
-def zai_provider(request: pytest.FixtureRequest):
+def zai_provider(request: pytest.FixtureRequest) -> OpenAIChatProvider:
     provider_id: str = fixture_parameter(request, str)
     return profiled_provider(
         provider_id,
@@ -44,12 +44,11 @@ def test_init_uses_surface_specific_openai_chat_endpoint(
     zai_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(zai_provider, OpenAIChatProvider)
-    assert zai_provider._api_key == "test_zai_key"
     expected_base = {
         "ZAI": ZAI_CODING_DEFAULT_BASE,
         "ZAI_API": ZAI_API_DEFAULT_BASE,
-    }[zai_provider._provider_name]
-    assert zai_provider._base_url == expected_base
+    }[zai_provider.profile.provider_name]
+    assert_chat_client(zai_provider, api_key="test_zai_key", base_url=expected_base)
 
 
 def test_build_request_body_openai_chat(zai_provider: OpenAIChatProvider) -> None:
@@ -62,9 +61,7 @@ def test_build_request_body_openai_chat(zai_provider: OpenAIChatProvider) -> Non
         }
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert body["model"] == "glm-5.2"
     assert body["max_tokens"] == 100
@@ -83,9 +80,7 @@ def test_build_request_body_default_max_tokens(
         messages=[Message(role="user", content="x")],
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 
@@ -102,9 +97,7 @@ def test_build_request_body_rejects_caller_extra_body(
     )
 
     with pytest.raises(InvalidRequestError, match=r"Z\.ai Chat Completions"):
-        zai_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        _ = messages_chat_body(zai_provider, request)
 
 
 def test_build_request_body_disables_zai_thinking(
@@ -118,9 +111,7 @@ def test_build_request_body_disables_zai_thinking(
         }
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "disabled"}
 
@@ -141,9 +132,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         }
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert (
         object_payload(array_payload(body["messages"])[0])["reasoning_content"]
@@ -154,9 +143,4 @@ def test_build_request_body_replays_prior_reasoning_content(
 
 @pytest.mark.asyncio
 async def test_cleanup_closes_openai_client(zai_provider: OpenAIChatProvider) -> None:
-    zai_provider._client = MagicMock()
-    zai_provider._client.close = AsyncMock()
-
-    await zai_provider.cleanup()
-
-    zai_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(zai_provider)

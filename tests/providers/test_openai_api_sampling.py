@@ -1,8 +1,9 @@
 """Sampling compatibility follows actual upstream rejections, not model IDs."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from copy import deepcopy
-from typing import Any, Literal, overload
+from typing import Literal, overload
 
 import httpx2
 import pytest
@@ -13,26 +14,25 @@ from free_claude_code.application.response_collection import (
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.openai_api.provider import OpenAIAPIProvider
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
+from tests.providers.responses_support import (
+    collect_native,
+    collect_stream,
+    complete_stream,
+    openai_api_provider,
+    response_events,
+    responses_client,
+    responses_transport,
+)
 from tests.providers.support import without_empty_reasoning
-from tests.providers.test_openai_api_provider import (
-    _collect,
-    _complete_stream,
-    _provider,
-    _sse,
-)
-from tests.providers.test_openai_responses_transport import (
-    _client,
-    _collect_native,
-    _transport,
-)
 from tests.stream_contracts import text_content
-from tests.wire_payload import array_payload, decode_object
+from tests.wire_payload import array_payload, decode_object, object_payload
 
 
 @overload
@@ -64,7 +64,7 @@ def _stream(
     provider: OpenAIAPIProvider,
     request: MessagesRequest | OpenAIResponsesRequest,
     reasoning: ReasoningPolicy = ReasoningPolicy.provider_default(),
-):
+) -> AsyncIterator[StreamOutput]:
     if isinstance(request, MessagesRequest):
         return provider.stream_messages(
             request, provider_call(request.model, reasoning=reasoning)
@@ -89,12 +89,15 @@ def _rejection(param: str, *, default_only: bool = False) -> dict[str, str]:
     }
 
 
-def _failure(error: Any, surface: str = "http", status: int = 400):
+def _failure(
+    error: JsonValue, surface: str = "http", status: int = 400
+) -> httpx2.Response:
     if surface == "http":
         return httpx2.Response(status, json={"error": error})
     event_type = "response.failed" if surface == "failed" else "error"
+    payload: JsonObject
     if surface == "flat":
-        payload = {**error, "type": event_type, "sequence_number": 0}
+        payload = {**object_payload(error), "type": event_type, "sequence_number": 0}
     elif surface == "failed":
         payload = {
             "type": event_type,
@@ -104,15 +107,15 @@ def _failure(error: Any, surface: str = "http", status: int = 400):
         payload = {"type": event_type, "error": error}
     return httpx2.Response(
         200,
-        text=_sse((event_type, payload)),
+        text=response_events((event_type, payload)),
         headers={"content-type": "text/event-stream"},
     )
 
 
-def _success():
+def _success() -> httpx2.Response:
     return httpx2.Response(
         200,
-        text=_complete_stream("hello"),
+        text=complete_stream("hello"),
         headers={"content-type": "text/event-stream"},
     )
 
@@ -128,13 +131,13 @@ async def test_supported_sampling_is_never_removed_proactively(
 ) -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         return _success()
 
-    provider = _provider(httpx2.MockTransport(handler))
+    provider = openai_api_provider(httpx2.MockTransport(handler))
     try:
-        await _collect(_stream(provider, _request(ingress, model), reasoning))
+        await collect_stream(_stream(provider, _request(ingress, model), reasoning))
     finally:
         await provider.cleanup()
     assert len(bodies) == 1
@@ -155,7 +158,7 @@ async def test_only_explicitly_rejected_sampling_is_removed(
 ) -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if param in body:
@@ -164,9 +167,9 @@ async def test_only_explicitly_rejected_sampling_is_removed(
 
     request = _request(ingress)
     original = request.model_dump()
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=2)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=2)
     try:
-        output = await _collect(_stream(provider, request))
+        output = await collect_stream(_stream(provider, request))
     finally:
         await provider.cleanup()
     assert len(bodies) == 2
@@ -187,7 +190,7 @@ async def test_two_rejections_are_request_local(
     bodies = []
     both_started = asyncio.Event()
 
-    async def handler(request: httpx2.Request):
+    async def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if concurrent and all(param in body for param in order):
@@ -199,16 +202,16 @@ async def test_two_rejections_are_request_local(
                 return _failure(_rejection(param))
         return _success()
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=3)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=3)
     request = _request(ingress)
     try:
         if concurrent:
             await asyncio.gather(
-                *(_collect(_stream(provider, request)) for _ in range(2))
+                *(collect_stream(_stream(provider, request)) for _ in range(2))
             )
         else:
             for _ in range(2):
-                await _collect(_stream(provider, request))
+                await collect_stream(_stream(provider, request))
     finally:
         await provider.cleanup()
     assert len(bodies) == 6
@@ -247,14 +250,14 @@ async def test_ambiguous_or_unrelated_validation_is_not_corrected(
 ) -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         return _failure(error)
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=3)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=3)
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect(_stream(provider, _request("responses")))
+            await collect_stream(_stream(provider, _request("responses")))
     finally:
         await provider.cleanup()
     assert len(bodies) == 1
@@ -270,14 +273,14 @@ async def test_other_http_failures_do_not_remove_sampling(
 ) -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         return _failure(_rejection("temperature"), status=status)
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=2)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=2)
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect(_stream(provider, _request("responses")))
+            await collect_stream(_stream(provider, _request("responses")))
     finally:
         await provider.cleanup()
     assert len(bodies) == attempts
@@ -301,15 +304,15 @@ async def test_reasoning_and_sampling_corrections_compose(
     errors.append(_rejection("top_p"))
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) <= len(errors):
             return _failure(errors[len(bodies) - 1])
         return _success()
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=5)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=5)
     try:
-        output = await _collect(
+        output = await collect_stream(
             _stream(provider, _request("messages"), ReasoningPolicy.prefer_off())
         )
     finally:
@@ -329,7 +332,7 @@ async def test_reasoning_and_sampling_corrections_compose(
 async def test_sampling_corrections_share_the_attempt_budget(budget: int) -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if len(bodies) == 1:
@@ -337,10 +340,10 @@ async def test_sampling_corrections_share_the_attempt_budget(budget: int) -> Non
         param = "temperature" if "temperature" in body else "top_p"
         return _failure(_rejection(param))
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=budget)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=budget)
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect(_stream(provider, _request("responses")))
+            await collect_stream(_stream(provider, _request("responses")))
     finally:
         await provider.cleanup()
     assert len(bodies) == budget
@@ -354,14 +357,14 @@ async def test_sampling_corrections_share_the_attempt_budget(budget: int) -> Non
 async def test_rejection_of_an_already_removed_field_stops_correction() -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         return _failure(_rejection("temperature"))
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=5)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=5)
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect(_stream(provider, _request("responses")))
+            await collect_stream(_stream(provider, _request("responses")))
     finally:
         await provider.cleanup()
     assert len(bodies) == 2
@@ -383,7 +386,7 @@ async def test_history_and_sampling_corrections_preserve_each_other(
         errors.reverse()
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) <= 2:
             return _failure(errors[len(bodies) - 1])
@@ -404,9 +407,9 @@ async def test_history_and_sampling_corrections_preserve_each_other(
         ],
     )
     original = request.model_dump()
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=3)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=3)
     try:
-        await _collect(_stream(provider, request))
+        await collect_stream(_stream(provider, request))
     finally:
         await provider.cleanup()
     assert len(bodies) == 3
@@ -418,7 +421,7 @@ async def test_history_and_sampling_corrections_preserve_each_other(
                 "content": "Saved reasoning",
             }
         else:
-            expected.pop("temperature")
+            del expected["temperature"]
         assert without_empty_reasoning(bodies[index + 1]) == without_empty_reasoning(
             expected
         )
@@ -434,13 +437,13 @@ async def test_sampling_correction_respects_stream_commitment(
     bodies = []
     partial = "x" * 70_000 if committed else "discarded"
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) > 1:
             return _success()
         return httpx2.Response(
             200,
-            text=_sse(
+            text=response_events(
                 (
                     "response.created",
                     {"type": "response.created", "response": {"id": "resp_old"}},
@@ -461,7 +464,7 @@ async def test_sampling_correction_respects_stream_commitment(
             headers={"content-type": "text/event-stream"},
         )
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=3)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=3)
     try:
         source = _stream(provider, _request(ingress))
         if committed:
@@ -489,15 +492,15 @@ async def test_sampling_correction_respects_stream_commitment(
 async def test_stream_failure_without_a_parameter_is_not_guessed() -> None:
     calls = 0
 
-    def handler(_request):
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
         return _failure({**_rejection("temperature"), "param": None}, "failed")
 
-    provider = _provider(httpx2.MockTransport(handler), max_attempts=3)
+    provider = openai_api_provider(httpx2.MockTransport(handler), max_attempts=3)
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect(_stream(provider, _request("responses")))
+            await collect_stream(_stream(provider, _request("responses")))
     finally:
         await provider.cleanup()
     assert calls == 1
@@ -507,15 +510,15 @@ async def test_stream_failure_without_a_parameter_is_not_guessed() -> None:
 async def test_shared_transport_does_not_apply_openai_api_sampling_correction() -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         return _failure(_rejection("temperature"))
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect_native(
-                _transport(client, max_attempts=3), _request("responses")
+            await collect_native(
+                responses_transport(client, max_attempts=3), _request("responses")
             )
     finally:
         await client.close()

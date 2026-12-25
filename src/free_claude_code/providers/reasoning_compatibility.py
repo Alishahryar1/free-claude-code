@@ -4,12 +4,18 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.diagnostics import extract_upstream_error_detail
-from free_claude_code.core.json_types import JsonObject, json_object, load_json_value
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_list,
+    is_wire_mapping,
+    json_object,
+    load_json_value,
+)
 from free_claude_code.core.reasoning import (
     ReasoningCapability,
     ReasoningControl,
@@ -29,7 +35,9 @@ def prepare_messages_reasoning(
     if reasoning.control is not ReasoningControl.PREFER_OFF:
         return request, reasoning
     capability = (
-        model_info.reasoning_capability if model_info else ReasoningCapability.UNKNOWN
+        model_info.reasoning_capability
+        if model_info is not None
+        else ReasoningCapability.UNKNOWN
     )
     disable = can_disable and capability not in {
         ReasoningCapability.NONE,
@@ -39,19 +47,21 @@ def prepare_messages_reasoning(
         ReasoningCapability.NONE,
         ReasoningCapability.OPTIONAL,
     } or (capability is ReasoningCapability.OPTIONAL and not can_disable)
-    output_config = dict(request.output_config or {})
-    output_config.pop("effort", None)
+    output_config = (
+        dict(request.output_config) if request.output_config is not None else {}
+    )
+    _ = output_config.pop("effort", None)
     limit = request.max_tokens
     if normal_allowance:
         limit = (
-            max(limit or 0, normal_max_tokens)
+            max(limit if limit is not None else 0, normal_max_tokens)
             if normal_max_tokens is not None
             else None
         )
     return request.model_copy(
         update={
             "thinking": None,
-            "output_config": output_config or None,
+            "output_config": output_config if len(output_config) > 0 else None,
             "max_tokens": limit,
         }
     ), ReasoningPolicy.off() if disable else ReasoningPolicy.provider_default()
@@ -70,20 +80,20 @@ class ReasoningCorrection:
     def retry_body(
         self,
         error: Exception,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
-        sent_body: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
+        sent_body: Mapping[str, object] | None = None,
+    ) -> JsonObject | None:
         """Remove the sent control only after an explicit validation rejection."""
-        present = []
+        present: list[tuple[str, ...]] = []
         for path in self.off_fields:
-            target: object = body
+            target: JsonValue = body
             sent: object = body if sent_body is None else sent_body
             for key in path:
                 if (
                     not isinstance(target, Mapping)
                     or key not in target
-                    or not isinstance(sent, Mapping)
+                    or not is_wire_mapping(sent)
                     or key not in sent
                 ):
                     break
@@ -92,12 +102,12 @@ class ReasoningCorrection:
             else:
                 if target == sent:
                     present.append(path)
-        if not present or not (
+        if len(present) == 0 or not (
             any(_disable_rejected(error, path) for path in present)
             or (self.provider_rejection is not None and self.provider_rejection(error))
         ):
             return None
-        result: JsonObject = deepcopy(body)
+        result = deepcopy(body)
         for path in present:
             parents = []
             current = result
@@ -106,7 +116,7 @@ class ReasoningCorrection:
                 current = json_object(current[key])
             del current[path[-1]]
             for parent, key in reversed(parents):
-                if not parent[key]:
+                if not bool(parent[key]):
                     del parent[key]
         limit_path = (
             (self.limit_field,)
@@ -118,7 +128,7 @@ class ReasoningCorrection:
             limit_body = json_object(limit_body.setdefault(key, {}))
         limit_field = limit_path[-1]
         if self.normal_max_tokens is None:
-            limit_body.pop(limit_field, None)
+            _ = limit_body.pop(limit_field, None)
         else:
             existing = limit_body.get(limit_field)
             limit = max(
@@ -134,7 +144,7 @@ def _disable_rejected(error: Exception, field: tuple[str, ...]) -> bool:
     detail = extract_upstream_error_detail(error)
     if not detail.is_invalid_request(code=getattr(error, "code", None)):
         return False
-    text = detail.body_text or detail.exception_text or ""
+    text = detail.rejection_text
     try:
         payload = load_json_value(text)
     except ValueError:
@@ -149,8 +159,8 @@ def reasoning_control_rejected(payload: object, field: tuple[str, ...]) -> bool:
     )
 
 
-def _error_records(payload: object) -> Iterator[Mapping[str, object]]:
-    if isinstance(payload, Mapping):
+def _error_records(payload: object) -> Iterator[Mapping[object, object]]:
+    if is_wire_mapping(payload):
         if any(
             isinstance(payload.get(key), str) for key in ("message", "msg", "detail")
         ):
@@ -158,13 +168,13 @@ def _error_records(payload: object) -> Iterator[Mapping[str, object]]:
         for key in ("error", "errors", "detail"):
             if key in payload:
                 yield from _error_records(payload[key])
-    elif isinstance(payload, list):
+    elif is_wire_list(payload):
         for item in payload:
             yield from _error_records(item)
 
 
 def _record_rejects_control(
-    record: Mapping[str, object], field: tuple[str, ...]
+    record: Mapping[object, object], field: tuple[str, ...]
 ) -> bool:
     message = next(
         (
@@ -181,13 +191,13 @@ def _record_rejects_control(
         parts = [
             match[0] for match in re.finditer(r"[a-z_][a-z_0-9]*", str(param).lower())
         ]
-        while parts and parts[0] in ("body", "request", "extra_body"):
-            parts.pop(0)
+        while len(parts) > 0 and parts[0] in ("body", "request", "extra_body"):
+            del parts[0]
         expected = [part.lower() for part in field if part != "extra_body"]
         matches = parts[: len(expected)] == expected or parts == [field[-1].lower()]
         if not matches:
             return False
-        return bool(re.search(rejected, text) or _mandatory_reasoning(text))
+        return re.search(rejected, text) is not None or _mandatory_reasoning(text)
     if _mandatory_reasoning(text):
         return True
     name = re.escape(field[-1].lower()) + r"(?:\.[a-z_][a-z_0-9]*)*"

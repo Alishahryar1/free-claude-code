@@ -29,7 +29,7 @@ def test_every_catalog_env_key_has_an_admin_field_for_its_provider() -> None:
             if entry is None or provider_id not in entry.provider_ids:
                 missing.append(f"{provider_id}: {key}")
 
-    assert not missing, "\n".join(missing)
+    assert missing == [], "\n".join(missing)
 
 
 def test_openai_proxy_override_applies_to_catalog_proxy_field() -> None:

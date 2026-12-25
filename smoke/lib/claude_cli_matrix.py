@@ -8,8 +8,8 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses.claude import build_claude_proxy_env
 from smoke.lib.child_process import run_captured_text
 from smoke.lib.config import ProviderModel, SmokeConfig, redacted
@@ -59,7 +59,7 @@ class CliMatrixOutcome:
     classification: str
     duration_s: float
     cli_returncode: int | None
-    token_evidence: dict[str, Any]
+    token_evidence: JsonObject
     request_count: int
     log_path: str
     stdout_excerpt: str
@@ -154,9 +154,9 @@ def _build_claude_cli_command(
     cmd: list[str] = [claude_bin]
     if bare:
         cmd.append("--bare")
-    if resume_session_id:
+    if resume_session_id not in (None, ""):
         cmd.extend(["--resume", resume_session_id])
-    if session_id:
+    if session_id not in (None, ""):
         cmd.extend(["--session-id", session_id])
     cmd.extend(
         [
@@ -181,7 +181,7 @@ def _build_claude_cli_command(
     cmd.extend(pre_tool_args)
     if tools is not None:
         cmd.extend(["--tools", tools])
-        if tools and not auto_mode:
+        if tools != "" and not auto_mode:
             cmd.extend(["--allowedTools", tools])
     cmd.extend(extra_args)
     cmd.extend(["-p", prompt])
@@ -240,13 +240,13 @@ def token_evidence(
     marker: str,
     run: ClaudeCliRun,
     log_delta: str,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Collect compact evidence for a CLI feature probe."""
     combined = f"{run.combined_output}\n{log_delta}"
     lower = combined.lower()
     return {
         "feature": feature,
-        "marker_present": bool(marker and marker in combined),
+        "marker_present": marker != "" and marker in combined,
         "thinking_delta_count": combined.count("thinking_delta"),
         "tool_use_count": combined.count('"tool_use"'),
         "tool_result_count": combined.count('"tool_result"'),
@@ -286,7 +286,7 @@ def classify_probe(
         return "skipped", "missing_env"
     if run.timed_out:
         return "failed", "probe_timeout"
-    marker_ok = not marker or marker in combined
+    marker_ok = marker == "" or marker in combined
     tool_ok = not requires_tool_result or '"tool_result"' in combined
     agent_ok = not requires_agent or (
         _agent_tool_count(combined) > 0 and _agent_result_count(combined) > 0
@@ -382,7 +382,7 @@ def write_matrix_report(
         "models": sorted({outcome.full_model for outcome in outcomes}),
         "outcomes": [asdict(outcome) for outcome in outcomes],
     }
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    _ = path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return path
 
 
@@ -454,7 +454,7 @@ def _tool_use_roundtrip(
     marker = _marker(marker_prefix, "TOOL")
     workspace = model_dir / "tool_use_roundtrip"
     (workspace / "smoke-read.txt").parent.mkdir(parents=True, exist_ok=True)
-    (workspace / "smoke-read.txt").write_text(marker, encoding="utf-8")
+    _ = (workspace / "smoke-read.txt").write_text(marker, encoding="utf-8")
     return _run_probe(
         claude_bin=claude_bin,
         server=server,
@@ -483,7 +483,7 @@ def _interleaved_thinking_tool(
     marker = _marker(marker_prefix, "INTERLEAVED")
     workspace = model_dir / "interleaved_thinking_tool"
     (workspace / "smoke-interleaved.txt").parent.mkdir(parents=True, exist_ok=True)
-    (workspace / "smoke-interleaved.txt").write_text(marker, encoding="utf-8")
+    _ = (workspace / "smoke-interleaved.txt").write_text(marker, encoding="utf-8")
     return _run_probe(
         claude_bin=claude_bin,
         server=server,
@@ -513,7 +513,7 @@ def _subagent_task(
     marker = _marker(marker_prefix, "TASK")
     workspace = model_dir / "subagent_task"
     (workspace / "smoke-subagent.txt").parent.mkdir(parents=True, exist_ok=True)
-    (workspace / "smoke-subagent.txt").write_text(marker, encoding="utf-8")
+    _ = (workspace / "smoke-subagent.txt").write_text(marker, encoding="utf-8")
     agents = json.dumps(
         {
             "smoke_reader": {
@@ -711,7 +711,7 @@ def _first_tool_catalog(log_delta: str) -> str:
             for marker in ("'tool_choice'", '"tool_choice"', "'thinking'", '"thinking"')
             if (index := line.find(marker, start)) != -1
         ]
-        end = min(end_candidates) if end_candidates else len(line)
+        end = min(end_candidates) if len(end_candidates) > 0 else len(line)
         return line[start:end]
     return ""
 

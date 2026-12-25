@@ -37,8 +37,8 @@ class StrictSlidingWindowLimiter:
                 now = time.monotonic()
                 cutoff = now - self._rate_window
 
-                while self._times and self._times[0] <= cutoff:
-                    self._times.popleft()
+                while len(self._times) > 0 and self._times[0] <= cutoff:
+                    _ = self._times.popleft()
 
                 if len(self._times) < self._rate_limit:
                     self._times.append(time.monotonic())

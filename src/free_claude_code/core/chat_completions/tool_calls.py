@@ -11,7 +11,9 @@ from free_claude_code.core.json_types import (
     JsonValue,
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     load_json_value,
 )
 
@@ -19,7 +21,7 @@ from ..failures import ExecutionFailure, FailureKind
 from ..openai_tool_names import OpenAIToolNameCodec
 from ..stream_recovery import SourceRecoverySnapshot, StreamFailureContext
 from ..tool_call_buffer import OrderedToolCallBuffer, RetentionBudget
-from .response import chat_failure
+from .response import chat_delta, chat_failure
 
 
 class AmbiguousToolCallIdentityError(ExecutionFailure):
@@ -40,7 +42,8 @@ class AmbiguousToolCallIdentityError(ExecutionFailure):
             message,
             retryable,
             stream_context
-            or StreamFailureContext(
+            if stream_context is not None
+            else StreamFailureContext(
                 SourceRecoverySnapshot(unsafe_reason="ambiguous_tool_identity")
             ),
         )
@@ -65,7 +68,7 @@ class ToolCallIdentityResolver:
             and raw_index >= 0
             else None
         )
-        tool_id = raw_id if isinstance(raw_id, str) and raw_id.strip() else None
+        tool_id = raw_id if isinstance(raw_id, str) and raw_id.strip() != "" else None
         if index is None and tool_id is None:
             raise AmbiguousToolCallIdentityError(
                 "Tool fragment has neither a usable index nor an ID."
@@ -86,7 +89,7 @@ class ToolCallIdentityResolver:
             raise AmbiguousToolCallIdentityError(
                 "Tool fragment has ambiguous identity."
             )
-        if matches:
+        if len(matches) > 0:
             slot = matches[0]
         else:
             slot = len(self._calls)
@@ -127,8 +130,8 @@ class _PendingCall:
     def add(self, fragment: Mapping[str, JsonValue], *, tool_id: str | None) -> None:
         if isinstance(fragment.get("custom"), Mapping):
             self.kind = "custom"
-        function = json_object(fragment.get(self.kind) or {})
-        if name := function.get("name"):
+        function = json_object_or_empty(fragment.get(self.kind))
+        if bool(name := function.get("name")):
             if not isinstance(name, str):
                 raise chat_failure("Tool name fragment must be a string")
             self.names.append(name)
@@ -152,14 +155,14 @@ class _PendingCall:
             for key, value in function.items()
             if key not in {"name", "arguments", "input"} and value is not None
         }
-        if function_extra:
+        if len(function_extra) > 0:
             extra[self.kind] = function_extra
-        if extra:
+        if len(extra) > 0:
             self.extensions.append(extra)
 
     def seal(self) -> None:
         name = "".join(self.names)
-        if not name.strip():
+        if name.strip() == "":
             raise chat_failure("Completed tool call has no name")
         text_key = "input" if self.kind == "custom" else "arguments"
         function: JsonObject = {"name": name, text_key: "".join(self.arguments)}
@@ -211,7 +214,7 @@ class ChatToolCallBuffer:
     def feed(
         self, payload: Mapping[str, JsonValue]
     ) -> list[ChatSourceOutput | CompletedChatBatch]:
-        choices = list(json_objects(payload.get("choices") or []))
+        choices = list(json_objects_or_empty(payload.get("choices")))
         active = []
         seen = set()
         for choice in choices:
@@ -242,21 +245,21 @@ class ChatToolCallBuffer:
             key: deepcopy(value) for key, value in payload.items() if key != "choices"
         }
         choices = active
-        if not choices:
+        if len(choices) == 0:
             self._append(dict(payload))
         for position, choice in enumerate(choices):
             choice_index = json_index(choice.get("index", 0))
             if choice_index in self._finished:
                 raise chat_failure("Chat choice changed after completion")
-            delta = dict(json_object(choice.get("delta") or {}))
-            calls: JsonValue = delta.pop("tool_calls", None) or []
-            if delta.get("refusal"):
+            delta = dict(chat_delta(choice))
+            calls: JsonValue = delta.pop("tool_calls", None)
+            if bool(delta.get("refusal")):
                 self._refused_choices.add(choice_index)
-            if choice_index in self._refused_choices:
+            if choice_index in self._refused_choices or not bool(calls):
                 calls = []
             finish = choice.get("finish_reason")
             ordinary = {**choice, "delta": delta, "finish_reason": None}
-            if delta or any(
+            if len(delta) > 0 or any(
                 key not in {"index", "delta", "finish_reason"} and value is not None
                 for key, value in choice.items()
             ):
@@ -320,7 +323,7 @@ class ChatToolCallBuffer:
     ) -> list[ChatSourceOutput | CompletedChatBatch]:
         data = deepcopy(dict(payload))
         has_calls = any(
-            json_object(choice.get("delta") or {}).get("tool_calls")
+            chat_delta(choice).get("tool_calls")
             for choice in json_objects(data.get("choices", []))
         )
         if self._native_group is None and not has_calls:
@@ -337,9 +340,7 @@ class ChatToolCallBuffer:
             choice_index = json_index(choice.get("index", 0))
             if choice_index in self._finished:
                 raise chat_failure("Chat choice changed after completion")
-            for fragment in json_objects(
-                json_object(choice.get("delta") or {}).get("tool_calls") or []
-            ):
+            for fragment in json_objects_or_empty(chat_delta(choice).get("tool_calls")):
                 resolver = self._identities.setdefault(
                     choice_index, ToolCallIdentityResolver(self._buffer.budget)
                 )
@@ -372,7 +373,7 @@ class ChatToolCallBuffer:
             if call.completed is None:
                 continue
             identity = call.completed.body.get("id")
-            if not isinstance(identity, str) or not identity.strip():
+            if not isinstance(identity, str) or identity.strip() == "":
                 raise AmbiguousToolCallIdentityError(
                     "Completed native Chat call requires an ID"
                 )
@@ -385,7 +386,7 @@ class ChatToolCallBuffer:
         seen: set[tuple[int, int]] = set()
         for data in group.frames:
             for choice in json_objects(data.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 raw_fragments = delta.get("tool_calls")
                 if raw_fragments is None:
                     continue
@@ -445,18 +446,18 @@ class ChatToolCallBuffer:
                         function["name"] = json_object(call.completed.body[call.kind])[
                             "name"
                         ]
-                        if call.completed.body.get("id"):
+                        if bool(call.completed.body.get("id")):
                             fragment["id"] = call.completed.body["id"]
                         seen.add(key)
                     elif isinstance(function, dict):
-                        function.pop("name", None)
+                        _ = function.pop("name", None)
                     if fragment.get("id") != call.completed.body["id"]:
-                        fragment.pop("id", None)
+                        _ = fragment.pop("id", None)
                     retained.append(fragment)
-                if retained:
+                if len(retained) > 0:
                     delta["tool_calls"] = retained
                 else:
-                    delta.pop("tool_calls", None)
+                    _ = delta.pop("tool_calls", None)
         self._buffer.complete("native")
         self._native_group = None
         self._calls.clear()
@@ -516,8 +517,13 @@ def _accounting_choice(
         choice.get("finish_reason") != finished[0]
         or choice.get("native_finish_reason") not in (None, finished[1])
         or choice.get("logprobs") is not None
-        or choice.keys()
-        - {"index", "delta", "finish_reason", "native_finish_reason", "logprobs"}
+        or not {
+            "index",
+            "delta",
+            "finish_reason",
+            "native_finish_reason",
+            "logprobs",
+        }.issuperset(choice)
     ):
         return False
     delta = choice.get("delta")
@@ -542,10 +548,8 @@ def _accounting_choice(
 def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
     """Separate standard content from calls without guessing opaque associations."""
     data = dict(payload)
-    choices = list(json_objects(data.get("choices") or []))
-    if not any(
-        json_object(choice.get("delta") or {}).get("tool_calls") for choice in choices
-    ):
+    choices = list(json_objects_or_empty(data.get("choices")))
+    if not any(chat_delta(choice).get("tool_calls") for choice in choices):
         return [data]
     if any(
         key
@@ -575,7 +579,7 @@ def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
                 "refusal",
                 "tool_calls",
             }
-            for key in json_object(choice.get("delta") or {})
+            for key in chat_delta(choice)
         )
         for choice in choices
     ):
@@ -588,17 +592,23 @@ def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
     }
     result: list[JsonObject] = []
     for choice in choices:
-        delta = dict(json_object(choice.get("delta") or {}))
+        delta = dict(chat_delta(choice))
         calls = delta.pop("tool_calls", None)
-        if not calls:
-            result.append({**(base if result else envelope), "choices": [choice]})
+        if not bool(calls):
+            result.append(
+                {**(base if len(result) > 0 else envelope), "choices": [choice]}
+            )
             continue
-        if delta or choice.get("logprobs") is not None:
+        if len(delta) > 0 or choice.get("logprobs") is not None:
             ordinary = {**choice, "delta": delta, "finish_reason": None}
-            result.append({**(base if result else envelope), "choices": [ordinary]})
+            result.append(
+                {**(base if len(result) > 0 else envelope), "choices": [ordinary]}
+            )
         tool_choice = {key: value for key, value in choice.items() if key != "logprobs"}
         tool_choice["delta"] = {"tool_calls": calls}
-        result.append({**(base if result else envelope), "choices": [tool_choice]})
+        result.append(
+            {**(base if len(result) > 0 else envelope), "choices": [tool_choice]}
+        )
     return result
 
 
@@ -612,7 +622,7 @@ def finalize_chat_call(
     metadata = [
         extra["extra_content"] for extra in call.extensions if "extra_content" in extra
     ]
-    if metadata and any(value != metadata[0] for value in metadata[1:]):
+    if len(metadata) > 0 and any(value != metadata[0] for value in metadata[1:]):
         raise AmbiguousToolCallIdentityError(
             "This destination cannot preserve multiple distinct call metadata fragments"
         )
@@ -624,7 +634,11 @@ def finalize_chat_call(
         raise chat_failure("Completed tool call has an invalid name")
     name = codec.decode(encoded_name)
     function["name"] = name
-    if kind == "function" and (mapping := aliases.get(name)):
+    if (
+        kind == "function"
+        and (mapping := aliases.get(name)) is not None
+        and len(mapping) > 0
+    ):
         arguments = function["arguments"]
         if not isinstance(arguments, str):
             raise chat_failure("Completed tool call has invalid arguments")
@@ -632,7 +646,7 @@ def finalize_chat_call(
         if restored is not None:
             function["arguments"] = restored
     tool_id = body.get("id")
-    if not isinstance(tool_id, str) or not tool_id.strip() or tool_id in reserved_ids:
+    if not isinstance(tool_id, str) or tool_id.strip() == "" or tool_id in reserved_ids:
         tool_id = f"tool_{uuid.uuid4()}"
         while tool_id in reserved_ids:
             tool_id = f"tool_{uuid.uuid4()}"

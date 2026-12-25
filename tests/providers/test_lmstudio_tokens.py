@@ -1,6 +1,6 @@
 """Estimate final model input without omitting large tails or counting carriers."""
 
-from typing import override
+from typing import Never, override
 
 import pytest
 
@@ -8,7 +8,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.lmstudio import tokens
 
 
-def estimate(body: JsonObject):
+def estimate(body: JsonObject) -> int:
     return tokens.estimate_prepared_input_tokens(body, budget=10**9)
 
 
@@ -39,7 +39,7 @@ def test_large_tails_are_counted_with_bounded_tokenizer_and_json_work(
 ) -> None:
     visited = []
 
-    def count(text: str):
+    def count(text: str) -> int:
         assert len(text) <= 16384
         visited.append(text)
         return len(text)
@@ -47,7 +47,7 @@ def test_large_tails_are_counted_with_bounded_tokenizer_and_json_work(
     monkeypatch.setattr(tokens, "estimate_text_tokens", count)
     dumps = tokens.json.dumps
 
-    def bounded_dumps(value: JsonValue, *, ensure_ascii: bool = True):
+    def bounded_dumps(value: JsonValue, *, ensure_ascii: bool = True) -> str:
         assert not isinstance(value, (dict, list))
         if isinstance(value, str):
             assert len(value) <= 16384
@@ -90,7 +90,7 @@ def test_counting_stops_once_budget_is_exceeded(
 
     class UnexpectedTools(list[JsonValue]):
         @override
-        def __iter__(self):
+        def __iter__(self) -> Never:
             raise AssertionError(
                 "Tool schemas must not be counted after exceeding the budget"
             )
@@ -138,7 +138,7 @@ def test_carriers_metadata_and_generation_controls_are_not_model_text() -> None:
 def test_image_cost_uses_size_without_tokenizing_pixels(
     monkeypatch: pytest.MonkeyPatch, url: str, cost: int
 ) -> None:
-    def no_pixels(text: str):
+    def no_pixels(text: str) -> int:
         assert "AAAA" not in text
         return 0
 

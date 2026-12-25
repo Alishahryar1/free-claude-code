@@ -77,13 +77,16 @@ def build_deepseek_request_body(
 
 def finalize_deepseek_chat_body(body: JsonObject, reasoning: ReasoningPolicy) -> None:
     """Apply source-independent DeepSeek policy to one Chat body."""
-    if body.get("tools") and reasoning.control is not ReasoningControl.OFF:
+    if bool(body.get("tools")) and reasoning.control is not ReasoningControl.OFF:
         for message in json_objects(body.get("messages", [])):
             if (
                 message.get("role") == "assistant"
                 and message.get("reasoning_content") is None
             ):
-                message["reasoning_content"] = message.get("reasoning") or ""
+                reasoning_text = message.get("reasoning")
+                message["reasoning_content"] = (
+                    reasoning_text if bool(reasoning_text) else ""
+                )
 
     _downgrade_chat_forced_tool_choice(body)
     _apply_deepseek_chat_extras(body, reasoning)
@@ -145,7 +148,7 @@ def _strip_document_blocks(messages: JsonValue) -> JsonValue:
                                 )
                                 continue
                             filtered_inner.append(sub)
-                        if not filtered_inner:
+                        if len(filtered_inner) == 0:
                             filtered_inner = [_OMITTED_DOCUMENT_BLOCK]
                             placeholder_replacements += 1
                         new_block = dict(block)
@@ -153,14 +156,14 @@ def _strip_document_blocks(messages: JsonValue) -> JsonValue:
                         new_content.append(new_block)
                         continue
             new_content.append(block)
-        if not new_content and message_dropped_document:
+        if len(new_content) == 0 and message_dropped_document:
             new_content = [_OMITTED_DOCUMENT_BLOCK]
             placeholder_replacements += 1
         new_msg = dict(message)
         new_msg["content"] = new_content
         stripped.append(new_msg)
 
-    if top_level_dropped or nested_dropped:
+    if len(top_level_dropped) > 0 or len(nested_dropped) > 0:
         logger.warning(
             "DEEPSEEK_REQUEST: stripped unsupported document blocks "
             "(top_level={} nested_in_tool_result={} placeholder_tool_results={}). "
@@ -202,7 +205,7 @@ def _walk_block_list_for_unsupported(blocks: JsonValue, *, where: str) -> None:
 
 def _validate_deepseek_request_dict(data: JsonObject) -> None:
     mcp = data.get("mcp_servers")
-    if mcp:
+    if bool(mcp):
         raise InvalidRequestError("DeepSeek does not support mcp_servers on requests.")
 
     tools = data.get("tools")

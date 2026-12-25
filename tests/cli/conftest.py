@@ -12,8 +12,8 @@ import pytest
 
 from free_claude_code.cli import local_http
 from free_claude_code.config.loader import ManagedConfigStore
-from free_claude_code.core.json_types import JsonObject
-from tests.wire_payload import decode_object, object_payload
+from free_claude_code.core.json_types import JsonObject, is_wire_mapping
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 
 class JsonResponse(io.BytesIO):
@@ -61,12 +61,12 @@ class LaunchCapture:
     def open(self, request: Request, *, timeout: float) -> JsonResponse:
         self.requests.append(request)
         if request.full_url.endswith("/health"):
-            if self.health_error:
+            if self.health_error is not None:
                 raise self.health_error
             return JsonResponse(b"{}")
         assert "/v1/models?view=" in request.full_url
         assert request.get_header("Authorization") == "Bearer launcher-test-token"
-        if self.catalog_error:
+        if self.catalog_error is not None:
             raise self.catalog_error
         return JsonResponse(json.dumps(self.catalog).encode())
 
@@ -76,9 +76,11 @@ class LaunchCapture:
         self.probes.append(command)
         if command[1:] == ["config", "get", "model.provider", "--json"]:
             env = kwargs["env"]
-            assert isinstance(env, Mapping)
+            assert is_wire_mapping(env)
             config = decode_object(
-                (Path(env["HERMES_MANAGED_DIR"]) / "config.yaml").read_text()
+                (
+                    Path(string_payload(env["HERMES_MANAGED_DIR"])) / "config.yaml"
+                ).read_text()
             )
             return subprocess.CompletedProcess(
                 command, 0, json.dumps(object_payload(config["model"])["provider"]), ""
@@ -88,7 +90,7 @@ class LaunchCapture:
     def start(self, command: list[str], *, env: Mapping[str, str]) -> object:
         self.commands.append(command)
         self.environments.append(dict(env))
-        if self.on_start:
+        if self.on_start is not None:
             self.on_start(command, env)
         capture = self
 
@@ -123,7 +125,7 @@ def launch_capture(monkeypatch: pytest.MonkeyPatch) -> LaunchCapture:
     ):
         monkeypatch.delenv(key, raising=False)
 
-    def replace_which(name: str):
+    def replace_which(name: str) -> str:
         return name
 
     monkeypatch.setattr(common.shutil, "which", replace_which)

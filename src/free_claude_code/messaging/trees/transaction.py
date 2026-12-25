@@ -39,7 +39,7 @@ class TreeTransaction:
                 snapshot = await current.snapshot()
                 if previous is None or snapshot != previous[1].graph.snapshot():
                     changed.append(snapshot)
-        if changed or removed or self.clear_scope is not None:
+        if len(changed) > 0 or len(removed) > 0 or self.clear_scope is not None:
             await self.store.commit_trees(
                 tuple(changed), removed=tuple(removed), clear_scope=self.clear_scope
             )

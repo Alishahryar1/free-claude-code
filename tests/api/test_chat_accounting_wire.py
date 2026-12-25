@@ -1,7 +1,8 @@
 """OpenRouter accounting traverses the SDK and public/private destination paths."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from copy import deepcopy
+from typing import Never
 
 import pytest
 
@@ -26,7 +27,7 @@ from tests.api.test_native_tool_wire_contract import public_frames
 from tests.core.test_chat_accounting_trailers import accounting, terminal
 from tests.core.test_chat_tool_buffer import call, event
 from tests.provider_calls import provider_call
-from tests.providers.test_history_transports import _harness, _Send
+from tests.providers.history_support import HistorySend, history_harness
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -63,7 +64,9 @@ def source_events(tools: bool) -> list[JsonObject]:
     ]
 
 
-def destination_stream(wire: WireProtocol, send: _Send, provider: OpenRouterProvider):
+def destination_stream(
+    wire: WireProtocol, send: HistorySend, provider: OpenRouterProvider
+) -> AsyncIterator[StreamOutput]:
     schema = {"type": "object", "properties": {"path": {"type": "string"}}}
     if wire == "chat":
         return provider.stream_chat(
@@ -107,13 +110,15 @@ def destination_stream(wire: WireProtocol, send: _Send, provider: OpenRouterProv
     return send(wire, [{"role": "user", "content": "hello"}], tools=tools)
 
 
-async def consume(body: AsyncIterator[StreamOutput], wire: WireProtocol, public: bool):
+async def consume(
+    body: AsyncIterator[StreamOutput], wire: WireProtocol, public: bool
+) -> Sequence[str]:
     if not public:
         return await collect_response(body, protocol=wire)
     if wire != "gemini":
         return await public_frames(body, wire)
 
-    def fail(error: BaseException):
+    def fail(error: BaseException) -> Never:
         raise error
 
     response = await gemini_sse_streaming_response(
@@ -137,14 +142,14 @@ async def test_accounting_retains_usage_and_exactly_once_completion(
     # Repeated accounting must not reseal calls or add usage totals.
     events.append(deepcopy(events[-1]))
     completed = []
-    async with _harness("chat", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=2) as (
         send,
         bodies,
         provider,
     ):
         stream = destination_stream(wire, send, provider)
 
-        async def observe():
+        async def observe() -> AsyncIterator[StreamOutput]:
             try:
                 async for packet in stream:
                     completed.extend(packet.completed_calls)
@@ -175,7 +180,9 @@ async def test_accounting_retains_usage_and_exactly_once_completion(
             == 1
         )
         assert "".join(frames).count("data: [DONE]") == 1
-        assert all(value["choices"] == [] for value in output if value.get("usage"))
+        assert all(
+            value["choices"] == [] for value in output if bool(value.get("usage"))
+        )
         assert (
             [c["id"] for c in object_array(object_payload(message)["tool_calls"])]
             == ["a", "b"]
@@ -285,7 +292,7 @@ async def test_late_semantic_output_is_not_accounting_or_another_generation(
         )
     else:
         events[-1]["error"] = {"message": "upstream failed", "code": 503}
-    async with _harness("chat", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=2) as (
         send,
         bodies,
         provider,
@@ -296,7 +303,8 @@ async def test_late_semantic_output_is_not_accounting_or_another_generation(
             assert "MUST_NOT_LEAK" not in "".join(frames)
             output = [e.data for e in parse_sse_text("".join(frames))]
             assert (
-                output[-1].get("error") or output[-1].get("type") == "response.failed"
+                bool(output[-1].get("error"))
+                or output[-1].get("type") == "response.failed"
             )
         else:
             with pytest.raises(ExecutionFailure):

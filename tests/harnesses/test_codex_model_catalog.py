@@ -1,50 +1,24 @@
-from collections.abc import Mapping
-from typing import Any, cast
-
 from free_claude_code.cli.launchers.catalog_http import catalog_models_from_response
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses.codex_model_catalog import (
     build_codex_model_catalog,
 )
+from tests.runtime.catalog_support import models_payload
+from tests.wire_payload import object_array, string_payload
 
 
-def _models_payload(*model_ids: str) -> dict[str, Any]:
-    return {
-        "data": [
-            {
-                "id": model_id,
-                "provider_model_ref": (
-                    model_id.removeprefix("claude-3-freecc-no-thinking/")
-                ),
-                "display_name": model_id,
-            }
-            for model_id in model_ids
-        ]
-    }
+def _catalog_models(catalog: JsonObject) -> list[JsonObject]:
+    return object_array(catalog["models"])
 
 
-def _catalog_models(catalog: Mapping[str, object]) -> list[Mapping[str, object]]:
-    models = catalog["models"]
-    assert isinstance(models, list)
-    catalog_models: list[Mapping[str, object]] = []
-    for model in models:
-        assert isinstance(model, Mapping)
-        catalog_models.append(cast(Mapping[str, object], model))
-    return catalog_models
-
-
-def _slugs(catalog: Mapping[str, object]) -> list[str]:
-    slugs: list[str] = []
-    for model in _catalog_models(catalog):
-        slug = model["slug"]
-        assert isinstance(slug, str)
-        slugs.append(slug)
-    return slugs
+def _slugs(catalog: JsonObject) -> list[str]:
+    return [string_payload(model["slug"]) for model in _catalog_models(catalog)]
 
 
 def test_codex_catalog_uses_direct_configured_and_cached_model_slugs() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "nvidia_nim/nvidia/nemotron-3-super",
                 "open_router/meta-llama/llama-3.3-70b",
             )
@@ -93,7 +67,7 @@ def test_codex_catalog_ignores_rows_without_direct_provider_identity() -> None:
 def test_codex_catalog_deduplicates_direct_wire_ids() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "nvidia_nim/provider-model",
                 "nvidia_nim/provider-model",
             )
@@ -106,7 +80,7 @@ def test_codex_catalog_deduplicates_direct_wire_ids() -> None:
 def test_codex_catalog_preserves_no_thinking_only_entries_for_routing() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload("claude-3-freecc-no-thinking/open_router/plain-model")
+            models_payload("claude-3-freecc-no-thinking/open_router/plain-model")
         )
     )
 
@@ -116,7 +90,7 @@ def test_codex_catalog_preserves_no_thinking_only_entries_for_routing() -> None:
 def test_codex_catalog_ordering_and_priorities_are_deterministic() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "anthropic/gemini/models/gemini-test",
                 "nvidia_nim/nvidia/test",
                 "anthropic/gemini/models/gemini-test",
@@ -139,7 +113,7 @@ def test_codex_catalog_accepts_direct_provider_slugs_without_a_provider_registry
 ):
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "nvidia_nim/provider-model",
                 "future_provider/provider-model",
             )
@@ -186,7 +160,7 @@ def test_codex_catalog_projects_known_capabilities_and_preserves_unknown_default
     vision, text_only, unknown = _catalog_models(catalog)
     assert vision["input_modalities"] == ["text", "image"]
     assert vision["default_reasoning_level"] == "medium"
-    assert vision["supported_reasoning_levels"]
+    assert len(object_array(vision["supported_reasoning_levels"])) > 0
     assert vision["supports_reasoning_summaries"] is True
     assert vision["default_reasoning_summary"] == "none"
     assert vision["context_window"] == 131072
@@ -202,7 +176,7 @@ def test_codex_catalog_projects_known_capabilities_and_preserves_unknown_default
 
     assert unknown["input_modalities"] == ["text"]
     assert unknown["default_reasoning_level"] == "medium"
-    assert unknown["supported_reasoning_levels"]
+    assert len(object_array(unknown["supported_reasoning_levels"])) > 0
     assert unknown["supports_reasoning_summaries"] is True
     assert unknown["default_reasoning_summary"] == "none"
     assert unknown["context_window"] == 200000

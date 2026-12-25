@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
@@ -129,7 +130,9 @@ def sent_parts(request: httpx2.Request) -> list[JsonObject]:
     ]
 
 
-def nim_app(reply: Callable[[httpx2.Request], httpx2.Response]):
+def nim_app(
+    reply: Callable[[httpx2.Request], httpx2.Response],
+) -> tuple[NvidiaNimProvider, FastAPI]:
     client = AsyncOpenAI(
         api_key="upstream-key",
         base_url=NVIDIA_NIM_DEFAULT_BASE,
@@ -164,7 +167,9 @@ def note_sent(request: httpx2.Request) -> bool:
     return {"type": "text", "text": NOTE} in sent_parts(request)
 
 
-def text_only_upstream(requests: list[httpx2.Request], *, in_stream: bool):
+def text_only_upstream(
+    requests: list[httpx2.Request], *, in_stream: bool
+) -> Callable[[httpx2.Request], httpx2.Response]:
     def reply(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if image_sent(request):
@@ -189,13 +194,16 @@ def test_rejected_image_is_replaced_by_a_note_and_remembered(
     finally:
         asyncio.run(provider.cleanup())
 
-    for response in (first, second):
-        assert response.status_code == 200, response.text
-        assert "I cannot see the image." in response.text
-    # The rejected request is retried with the note; the next request for the
-    # same model is sent with the note from the start.
-    assert [image_sent(request) for request in requests] == [True, False, False]
-    assert [note_sent(request) for request in requests] == [False, True, True]
+    if in_stream:
+        for response in (first, second):
+            assert response.status_code == 200, response.text
+            assert "I cannot see the image." in response.text
+        assert [image_sent(request) for request in requests] == [True, False, False]
+        assert [note_sent(request) for request in requests] == [False, True, True]
+    else:
+        assert first.status_code == second.status_code == 400
+        assert [image_sent(request) for request in requests] == [True, True]
+        assert not any(note_sent(request) for request in requests)
 
 
 def test_a_model_that_accepts_images_still_receives_them() -> None:

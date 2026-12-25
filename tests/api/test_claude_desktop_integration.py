@@ -1,5 +1,7 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Never
 from unittest.mock import patch
 
 import pytest
@@ -31,10 +33,10 @@ def test_pending_disconnect_survives_runtime_restart(
     profile = root / "configLibrary" / f"{desktop.FCC_ID}.json"
     unlink = Path.unlink
 
-    def fail(path: Path, missing_ok: bool = False):
+    def fail(path: Path, missing_ok: bool = False) -> None:
         if path == profile:
             raise PermissionError("test")
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     with TestClient(
         create_test_app(settings),
@@ -67,7 +69,7 @@ def test_pending_disconnect_survives_runtime_restart(
 
 
 @pytest.fixture
-def client():
+def client() -> Iterator[TestClient]:
     app = create_test_app(
         Settings(host="0.0.0.0", port=4321, proxy_auth_token="desktop-secret")
     )
@@ -97,7 +99,7 @@ def test_desktop_routes_connect_disconnect_and_hide_credentials(
     config = decode_object(profile.read_text())
     models = [desktop_model_id("nvidia_nim/one")]
     config["inferenceModels"] = models
-    profile.write_text(json.dumps(config))
+    _ = profile.write_text(json.dumps(config))
     before = {path: path.stat().st_mtime_ns for path in root.rglob("*.json")}
     response = client.get(ROOT)
     assert response_object(response)["connected"] is True
@@ -113,7 +115,7 @@ def test_desktop_admin_routes_reject_other_origins(
     client: TestClient, action: str
 ) -> None:
     response = client.request(
-        "POST" if action else "GET",
+        "POST" if action != "" else "GET",
         ROOT + action,
         headers={"Origin": "https://evil.test"},
     )
@@ -124,7 +126,7 @@ def test_desktop_admin_routes_reject_other_origins(
 def test_managed_desktop_error_is_safe(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def managed():
+    def managed() -> Never:
         raise desktop.ManagedDesktopError("private-policy-secret")
 
     monkeypatch.setattr(desktop, "check_unmanaged", managed)
@@ -190,7 +192,7 @@ def test_desktop_model_view_preserves_labels_and_query_precedence() -> None:
 )
 def test_invalid_desktop_model_never_routes_to_default(model: str) -> None:
     with pytest.raises(InvalidRequestError):
-        ModelRouter(Settings()).resolve(model)
+        _ = ModelRouter(Settings()).resolve(model)
 
 
 @pytest.mark.parametrize("no_thinking", [False, True])
@@ -227,7 +229,7 @@ def test_pending_windows_migration_reports_recovery_without_writes(
     assert legacy is not None
     legacy.mkdir()
     history = legacy / "history.json"
-    history.write_text('{"chat":"keep"}')
+    _ = history.write_text('{"chat":"keep"}')
     response = client.post(ROOT + "/connect")
     assert response.status_code == 400
     detail = response_object(response)["detail"]

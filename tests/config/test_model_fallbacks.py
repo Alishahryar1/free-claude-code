@@ -16,20 +16,24 @@ from free_claude_code.config.loader import (
 from free_claude_code.config.model_refs import configured_chat_model_refs
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.assertions import assert_frozen_field
 
 
 def _snapshot(
     managed: dict[str, str] | None = None, process: dict[str, str] | None = None
-):
-    managed, process = managed or {}, process or {}
+) -> ManagedConfigSnapshot:
+    managed, process = (
+        managed if managed is not None else {},
+        process if process is not None else {},
+    )
     result = compose_settings_snapshot(managed, process)
     return ManagedConfigSnapshot(
         result.settings, result.sources, managed, process, Path("unused.env")
     )
 
 
-def _fallback_field(state: ManagedConfigSnapshot):
+def _fallback_field(state: ManagedConfigSnapshot) -> JsonObject:
     fields = load_config_response(state, revision_key=b"test-revision-key")["fields"]
     assert isinstance(fields, list)
     for field in fields:
@@ -58,8 +62,9 @@ def test_fallback_records_preserve_model_and_effort(effort: str, as_json: bool) 
         ("groq/vendor/Model-A", effort),
         ("open_router/vendor/model-b", "inherit"),
     ]
-    with pytest.raises(ValidationError):
-        settings.model_fallbacks[0].__setattr__("reasoning", ReasoningPreference.OFF)
+    assert_frozen_field(
+        settings.model_fallbacks[0], "reasoning", ReasoningPreference.OFF
+    )
 
 
 @pytest.mark.parametrize(
@@ -97,7 +102,7 @@ def test_legacy_fallbacks_are_inherit_records(
 )
 def test_invalid_fallback_records_are_rejected(value: JsonValue) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({"MODEL_FALLBACKS": value})
+        _ = Settings.model_validate({"MODEL_FALLBACKS": value})
 
 
 def test_fallback_records_retain_primary_overlap_and_discovery_identity() -> None:

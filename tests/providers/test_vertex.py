@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import override
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -17,7 +17,7 @@ from free_claude_code.application.errors import (
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import VERTEX_AI_API_ROOT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.vertex import VertexProvider
@@ -31,8 +31,9 @@ from free_claude_code.providers.vertex.models import extract_vertex_model_page
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     immediate_admission,
+    list_http_models,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
 )
 from tests.wire_payload import object_payload
 
@@ -80,7 +81,11 @@ class FakeCredentials(Credentials):
 def _token_provider(
     credentials: FakeCredentials | None = None,
 ) -> GoogleAccessTokenProvider:
-    value = credentials or FakeCredentials(token="access-token", expired=False)
+    value = (
+        credentials
+        if credentials is not None
+        else FakeCredentials(token="access-token", expired=False)
+    )
 
     def loader() -> Credentials:
         return value
@@ -98,7 +103,9 @@ def _provider(
         project_id=_PROJECT_ID,
         location=location,
         admission=immediate_admission(),
-        access_token_provider=token_provider or _token_provider(),
+        access_token_provider=token_provider
+        if token_provider is not None
+        else _token_provider(),
     )
 
 
@@ -144,13 +151,13 @@ def test_vertex_endpoints_use_global_or_regional_hosts(
 @pytest.mark.parametrize("project_id", ["", "   "])
 def test_vertex_endpoint_requires_project_id(project_id: str) -> None:
     with pytest.raises(ApplicationUnavailableError, match="VERTEX_PROJECT_ID"):
-        vertex_openai_base_url(project_id, "global")
+        _ = vertex_openai_base_url(project_id, "global")
 
 
 @pytest.mark.parametrize("location", ["", "US central1", "us/central1"])
 def test_vertex_endpoint_rejects_unsafe_locations(location: str) -> None:
     with pytest.raises(ApplicationUnavailableError, match="VERTEX_LOCATION"):
-        vertex_service_endpoint(location)
+        _ = vertex_service_endpoint(location)
 
 
 @pytest.mark.asyncio
@@ -171,6 +178,14 @@ async def test_access_token_provider_coalesces_concurrent_refreshes() -> None:
     tokens = await asyncio.gather(*(token_provider() for _ in range(10)))
 
     assert tokens == ["refreshed-token"] * 10
+    assert credentials.refresh_count == 1
+
+
+@pytest.mark.asyncio
+async def test_unexpired_empty_token_is_refreshed() -> None:
+    credentials = FakeCredentials(token="", expired=False)
+    provider = _token_provider(credentials)
+    assert await provider() == "refreshed-token"
     assert credentials.refresh_count == 1
 
 
@@ -236,8 +251,8 @@ def test_vertex_provider_supplies_renewable_token_callback_to_openai() -> None:
     ):
         provider = _provider(token_provider=token_provider)
 
-    assert provider._provider_name == "VERTEX"
-    assert provider._base_url == _GLOBAL_OPENAI_BASE
+    assert provider.profile.provider_name == "VERTEX"
+    assert openai_client.call_args.kwargs["base_url"] == _GLOBAL_OPENAI_BASE
     assert openai_client.call_args.kwargs["api_key"] is token_provider
     assert openai_client.call_args.kwargs["default_headers"] == {
         "x-goog-user-project": _PROJECT_ID
@@ -251,7 +266,7 @@ def test_vertex_request_uses_google_thinking_budget_without_named_effort() -> No
         thinking={"type": "enabled", "budget_tokens": 2048},
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assert body["model"] == "google/gemini-3.5-flash"
     assert "reasoning_effort" not in body
@@ -270,7 +285,7 @@ def test_vertex_request_maps_reasoning_off_to_zero_budget() -> None:
         thinking={"type": "disabled"},
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assert object_payload(
         object_payload(object_payload(body["extra_body"])["extra_body"])["google"]
@@ -309,7 +324,8 @@ def test_vertex_reasoning_has_one_google_wire_owner(
 ) -> None:
     provider = _provider()
 
-    body = provider._chat._build_request_body(
+    body = messages_chat_body(
+        provider,
         make_messages_request("google/gemini", thinking=None),
         reasoning=reasoning,
     )
@@ -336,9 +352,8 @@ def test_vertex_preserves_caller_thinking_config_only_for_provider_default() -> 
         },
     )
 
-    body = provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        provider, request, reasoning=ReasoningPolicy.provider_default()
     )
     wire = _simulate_openai_sdk_wire_json(body)
 
@@ -359,9 +374,8 @@ def test_vertex_rejects_caller_thinking_config_with_fcc_reasoning_control() -> N
     )
 
     with pytest.raises(InvalidRequestError, match="thinking_config"):
-        provider._chat._build_request_body(
-            request,
-            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+        _ = messages_chat_body(
+            provider, request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
         )
 
 
@@ -392,9 +406,9 @@ def test_vertex_model_page_translates_google_resource_names_generically() -> Non
         {"publisherModels": [], "nextPageToken": 123},
     ],
 )
-def test_vertex_model_page_rejects_malformed_responses(payload: object) -> None:
+def test_vertex_model_page_rejects_malformed_responses(payload: JsonValue) -> None:
     with pytest.raises(ModelListResponseError, match="VERTEX model-list response"):
-        extract_vertex_model_page(payload)
+        _ = extract_vertex_model_page(payload)
 
 
 @pytest.mark.asyncio
@@ -419,13 +433,7 @@ async def test_vertex_model_discovery_follows_native_pagination() -> None:
             request=httpx.Request("GET", _GLOBAL_MODELS_URL),
         ),
     ]
-    with patch.object(
-        provider._model_list_client,
-        "get",
-        new_callable=AsyncMock,
-        side_effect=responses,
-    ) as get:
-        model_infos = await provider.list_model_infos()
+    model_infos, requests = await list_http_models(provider, *responses)
 
     assert model_infos == frozenset(
         {
@@ -433,20 +441,13 @@ async def test_vertex_model_discovery_follows_native_pagination() -> None:
             ProviderModelInfo("google/gemini-3.1-pro"),
         }
     )
-    assert get.await_args_list[0].kwargs == {
-        "params": None,
-        "headers": {
-            "Authorization": "Bearer access-token",
-            "x-goog-user-project": _PROJECT_ID,
-        },
-    }
-    assert get.await_args_list[1].kwargs == {
-        "params": {"pageToken": "page-2"},
-        "headers": {
-            "Authorization": "Bearer access-token",
-            "x-goog-user-project": _PROJECT_ID,
-        },
-    }
+    assert [str(request.url) for request in requests] == [
+        _GLOBAL_MODELS_URL,
+        f"{_GLOBAL_MODELS_URL}?pageToken=page-2",
+    ]
+    for request in requests:
+        assert request.headers.get_list("Authorization") == ["Bearer access-token"]
+        assert request.headers["x-goog-user-project"] == _PROJECT_ID
     assert all(response.is_closed for response in responses)
 
 
@@ -470,16 +471,8 @@ async def test_vertex_model_discovery_rejects_unusable_success_response(
     response: httpx.Response,
 ) -> None:
     provider = _provider()
-    with (
-        patch.object(
-            provider._model_list_client,
-            "get",
-            new_callable=AsyncMock,
-            return_value=response,
-        ),
-        pytest.raises(ModelListResponseError, match="VERTEX model-list response"),
-    ):
-        await provider.list_model_infos()
+    with pytest.raises(ModelListResponseError, match="VERTEX model-list response"):
+        _ = await list_http_models(provider, response)
 
     assert response.is_closed
 
@@ -499,13 +492,5 @@ async def test_vertex_model_discovery_rejects_repeated_page_token() -> None:
             request=httpx.Request("GET", _GLOBAL_MODELS_URL),
         ),
     ]
-    with (
-        patch.object(
-            provider._model_list_client,
-            "get",
-            new_callable=AsyncMock,
-            side_effect=responses,
-        ),
-        pytest.raises(ModelListResponseError, match="repeated nextPageToken"),
-    ):
-        await provider.list_model_infos()
+    with pytest.raises(ModelListResponseError, match="repeated nextPageToken"):
+        _ = await list_http_models(provider, *responses)

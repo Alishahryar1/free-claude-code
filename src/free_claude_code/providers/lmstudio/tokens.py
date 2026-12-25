@@ -3,7 +3,12 @@
 import json
 from collections.abc import Iterator, Mapping
 
-from free_claude_code.core.json_types import JsonValue, json_object, json_objects
+from free_claude_code.core.json_types import (
+    JsonValue,
+    json_object,
+    json_objects,
+    json_objects_or_empty,
+)
 from free_claude_code.core.token_estimation import (
     estimate_image_tokens,
     estimate_text_tokens,
@@ -69,7 +74,7 @@ def _input_costs(body: Mapping[str, JsonValue]) -> Iterator[int]:
         for field in ("reasoning_content", "reasoning"):
             if isinstance(text := message.get(field), str):
                 yield from _text_costs(text)
-        for detail in json_objects(message.get("reasoning_details") or []):
+        for detail in json_objects_or_empty(message.get("reasoning_details")):
             if detail.get("type") in ("reasoning.text", "reasoning.summary"):
                 text = detail.get("summary", detail.get("text"))
                 if isinstance(text, str):
@@ -77,7 +82,7 @@ def _input_costs(body: Mapping[str, JsonValue]) -> Iterator[int]:
         for field in ("name", "tool_call_id", "refusal"):
             if isinstance(text := message.get(field), str):
                 yield from _text_costs(text)
-        for call in json_objects(message.get("tool_calls") or []):
+        for call in json_objects_or_empty(message.get("tool_calls")):
             yield 4
             for text in (
                 call.get("id"),

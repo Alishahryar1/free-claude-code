@@ -61,9 +61,9 @@ def test_message_lifecycle() -> None:
 def test_text_and_thinking_blocks_accumulate_content() -> None:
     ledger = ScriptedLedger("msg_1", "model")
 
-    ledger.thinking("step")
-    ledger.text("answer")
-    ledger.close()
+    _ = ledger.thinking("step")
+    _ = ledger.text("answer")
+    _ = ledger.close()
 
     assert ledger.accumulated_reasoning == "step"
     assert ledger.accumulated_text == "answer"
@@ -71,11 +71,11 @@ def test_text_and_thinking_blocks_accumulate_content() -> None:
 
 def test_output_token_estimate_combines_shared_estimates_and_block_overhead() -> None:
     ledger = ScriptedLedger("msg_1", "model")
-    ledger.thinking("why")
-    ledger.text("abcd")
-    ledger.close()
-    ledger.start_tool_block(0, "toolu_1", "Read")
-    ledger.emit_tool_delta(0, "{}")
+    _ = ledger.thinking("why")
+    _ = ledger.text("abcd")
+    _ = ledger.close()
+    _ = ledger.start_tool_block(0, "toolu_1", "Read")
+    _ = ledger.emit_tool_delta(0, "{}")
 
     with patch(
         "free_claude_code.core.anthropic.streaming.ledger.estimate_text_tokens",

@@ -15,7 +15,6 @@ from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.core.anthropic import MessagesRequest, ReasoningReplayMode
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
-from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     responses_reasoning_policy,
@@ -26,8 +25,9 @@ from free_claude_code.core.reasoning import (
     ReasoningPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.anthropic_messages.discovery import (
@@ -93,7 +93,7 @@ def _reasoning_encoder(name: str) -> ReasoningEncoder:
 
 
 async def _omit_cookies(request: httpx.Request) -> None:
-    request.headers.pop("cookie", None)
+    _ = request.headers.pop("cookie", None)
 
 
 class CustomProvider(BaseProvider):
@@ -102,7 +102,7 @@ class CustomProvider(BaseProvider):
         config: ProviderConfig,
         *,
         definition: CustomProviderDefinition,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         openai_transport: httpx2.AsyncBaseTransport | None = None,
         messages_transport: httpx.AsyncBaseTransport | None = None,
@@ -158,7 +158,7 @@ class CustomProvider(BaseProvider):
         else:
 
             async def credential() -> str:
-                return config.api_key or ""
+                return text_or(config.api_key, "")
 
             self._sdk = create_chat_client(
                 config,
@@ -229,7 +229,9 @@ class CustomProvider(BaseProvider):
             self._definition.reasoning_format == "provider_default"
             and self._messages is None
         ):
-            output_config: JsonObject = request.output_config or {}
+            output_config = (
+                request.output_config if request.output_config is not None else {}
+            )
             request = request.model_copy(
                 update={
                     "thinking": None,
@@ -318,7 +320,9 @@ class CustomProvider(BaseProvider):
                 update={
                     "reasoning": {
                         key: value
-                        for key, value in (request.reasoning or {}).items()
+                        for key, value in (
+                            request.reasoning if request.reasoning is not None else {}
+                        ).items()
                         if key != "effort"
                     }
                 }
@@ -338,7 +342,7 @@ class CustomProvider(BaseProvider):
         )
 
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
-        if self._definition.model_ids:
+        if len(self._definition.model_ids) > 0:
             return model_infos_from_ids(self._definition.model_ids)
         if self._sdk is not None:
             binding = OpenAIRequestClient(self._openai_transport)
@@ -355,7 +359,7 @@ class CustomProvider(BaseProvider):
                 await binding.aclose()
         assert self._http is not None
         headers = {"anthropic-version": "2023-06-01"}
-        if self._config.api_key:
+        if self._config.api_key not in (None, ""):
             headers["x-api-key"] = self._config.api_key
         records = await list_messages_models(
             self._http, self._admission, base_url=self._config.base_url, headers=headers

@@ -7,19 +7,19 @@ import pytest
 
 from free_claude_code.harnesses import antigravity
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 from tests.wire_payload import decode_object, object_payload, string_payload
 
 
 def test_fresh_launch_uses_temporary_settings(launch_capture: LaunchCapture) -> None:
     path = antigravity.config_path()
     path.parent.mkdir(parents=True)
-    path.write_text('{"modelProvider":"", "model":"personal"}')
+    _ = path.write_text('{"modelProvider":"", "model":"personal"}')
     before = path.read_bytes()
     launch_capture.versions["agy"] = "1.5.9"
     files = []
 
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         path = Path(command[command.index("--settings") + 1])
         files.append(path)
         settings = decode_object(path.read_text())
@@ -36,7 +36,7 @@ def test_fresh_launch_uses_temporary_settings(launch_capture: LaunchCapture) -> 
 
     launch_capture.on_start = inspect
     launch("agy", ["--print", "hello"])
-    assert files and all(not path.exists() for path in files)
+    assert len(files) > 0 and all(not path.exists() for path in files)
 
 
 @pytest.mark.parametrize(

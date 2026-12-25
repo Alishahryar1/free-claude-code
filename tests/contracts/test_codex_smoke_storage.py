@@ -3,6 +3,7 @@
 import sqlite3
 from contextlib import closing, nullcontext
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -22,22 +23,26 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
     database_path = home / FCC_DATABASE_FILENAME
     if database_exists:
         with closing(sqlite3.connect(database_path)) as connection, connection:
-            connection.execute("CREATE TABLE code_sessions(id, native_thread_id)")
-            connection.execute("INSERT INTO code_sessions VALUES ('session','parent')")
-            connection.execute("CREATE TABLE code_items(session_id,kind,raw)")
+            connection.execute(
+                "CREATE TABLE code_sessions(id, native_thread_id)"
+            ).close()
+            connection.execute(
+                "INSERT INTO code_sessions VALUES ('session','parent')"
+            ).close()
+            connection.execute("CREATE TABLE code_items(session_id,kind,raw)").close()
             connection.execute(
                 "INSERT INTO code_items VALUES ('session','subagent_auto_review',?)",
                 ('{"threadId":"child"}',),
-            )
+            ).close()
     (tmp_path / "codex-home").mkdir()
-    (tmp_path / "child-marker.txt").write_text("smoke")
+    _ = (tmp_path / "child-marker.txt").write_text("smoke")
 
     def replace_environment(*_: object) -> tuple[dict[str, str], set[str]]:
         return ({}, set())
 
     monkeypatch.setattr(smoke, "_environment", replace_environment)
 
-    def replace_canned_provider(*_: object):
+    def replace_canned_provider(*_: object) -> nullcontext[tuple[str, dict[str, int]]]:
         return nullcontext(("http://provider.invalid", {"reviews": 1}))
 
     monkeypatch.setattr(
@@ -46,7 +51,7 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
         replace_canned_provider,
     )
 
-    def replace_SmokeServerDriver(*args: object, **kwargs: object):
+    def replace_SmokeServerDriver(*args: object, **kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(
             run=lambda: nullcontext(SimpleNamespace(base_url="http://server.invalid"))
         )
@@ -57,7 +62,13 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
         replace_SmokeServerDriver,
     )
 
-    async def completed_review(*_):
+    async def completed_review(
+        _base_url: str,
+        _workspace: Path,
+        _release: Event,
+        _finished: Event,
+        _timeout_s: float,
+    ) -> str:
         return "session"
 
     monkeypatch.setattr(smoke, "_exercise_child_review", completed_review)

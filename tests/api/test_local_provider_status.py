@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from free_claude_code.core.json_types import JsonObject
 from tests.api.support import create_test_app
 
 
@@ -12,7 +13,7 @@ async def test_local_provider_results_complete_independently() -> None:
     app = create_test_app()
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def check(provider_id: str, url: object, path: object):
+    async def check(provider_id: str, url: object) -> JsonObject:
         if provider_id == "ollama":
             entered.set()
             await release.wait()

@@ -1,13 +1,17 @@
 """Custom endpoint configuration through the real Admin Apply flow."""
 
+from collections.abc import Iterator
+
 import pytest
 from playwright.sync_api import Page, expect
 
+from e2e.form_support import select_value
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input
 
 
 @pytest.fixture(autouse=True)
-def no_page_errors(page: Page):
+def no_page_errors(page: Page) -> Iterator[None]:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     yield
@@ -35,8 +39,8 @@ def add_provider(page: Page, name: str) -> str:
 
 def test_custom_provider_save_rename_and_remove_preserve_unrelated_draft(
     page: Page, admin_base_url: str
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.locator("#field-HTTP_READ_TIMEOUT").fill("181")
     provider_id = add_provider(page, "Work gateway")
@@ -61,9 +65,9 @@ def test_custom_provider_save_rename_and_remove_preserve_unrelated_draft(
 
 def test_custom_provider_sorting_selection_and_blocked_removal(
     page: Page, admin_base_url: str
-):
-    page.goto(admin_base_url + "/admin")
-    add_provider(page, "Zulu gateway")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
+    _ = add_provider(page, "Zulu gateway")
     selected = add_provider(page, "Alpha gateway")
     expect(page.locator("#providers-custom .provider-title")).to_have_text(
         ["Alpha gateway", "Zulu gateway"]
@@ -84,15 +88,17 @@ def test_custom_provider_sorting_selection_and_blocked_removal(
     expect(page.locator("#providerDialog")).to_be_visible()
 
 
-def test_custom_dialog_cancel_and_format_changes(page: Page, admin_base_url: str):
-    page.goto(admin_base_url + "/admin")
+def test_custom_dialog_cancel_and_format_changes(
+    page: Page, admin_base_url: str
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     page.get_by_role("button", name="Add provider", exact=True).click()
     dialog = page.locator("#providerDialog")
-    dialog.get_by_label("Reasoning format", exact=True).select_option("thinking")
-    dialog.get_by_label("Reasoning history format", exact=True).select_option(
-        "reasoning_content"
+    select_value(dialog.get_by_label("Reasoning format", exact=True), "thinking")
+    select_value(
+        dialog.get_by_label("Reasoning history format", exact=True), "reasoning_content"
     )
-    dialog.get_by_label("API format", exact=True).select_option("anthropic_messages")
+    select_value(dialog.get_by_label("API format", exact=True), "anthropic_messages")
     expect(dialog.get_by_label("Reasoning format", exact=True)).to_have_value(
         "provider_default"
     )
@@ -107,9 +113,9 @@ def test_custom_dialog_cancel_and_format_changes(page: Page, admin_base_url: str
 
 def test_duplicate_custom_provider_keeps_failed_save_draft(
     page: Page, admin_base_url: str
-):
-    page.goto(admin_base_url + "/admin")
-    add_provider(page, "Gateway")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
+    _ = add_provider(page, "Gateway")
     page.get_by_role("button", name="Add provider", exact=True).click()
     dialog = page.locator("#providerDialog")
     dialog.get_by_label("Name", exact=True).fill("Gateway")
@@ -126,22 +132,22 @@ def test_duplicate_custom_provider_keeps_failed_save_draft(
 
 def test_saved_nonchat_format_opens_clean_and_can_switch_to_native_chat_fields(
     page: Page, admin_base_url: str
-):
-    page.goto(admin_base_url + "/admin")
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
     provider_id = add_provider(page, "Protocol gateway")
     card = page.locator(f'[data-provider="{provider_id}"]')
     card.get_by_role("button", name="Edit", exact=True).click()
     dialog = page.locator("#providerDialog")
     history = dialog.get_by_label("Reasoning history format", exact=True)
     expect(history.locator("option")).to_have_count(2)
-    dialog.get_by_label("API format", exact=True).select_option("anthropic_messages")
+    select_value(dialog.get_by_label("API format", exact=True), "anthropic_messages")
     page.locator("#saveProvider").click()
     expect(dialog).not_to_be_visible()
     card.get_by_role("button", name="Edit", exact=True).click()
     expect(page.locator("#saveProvider")).to_be_disabled()
-    dialog.get_by_label("API format", exact=True).select_option("openai_chat")
+    select_value(dialog.get_by_label("API format", exact=True), "openai_chat")
     expect(history).to_have_value("reasoning_content")
-    history.select_option("reasoning")
+    select_value(history, "reasoning")
     page.locator("#saveProvider").click()
     expect(dialog).not_to_be_visible()
     card.get_by_role("button", name="Edit", exact=True).click()

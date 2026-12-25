@@ -5,6 +5,8 @@ import time
 import pytest
 from playwright.sync_api import Dialog, Page, Route, expect
 
+from e2e.form_support import request_object
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, open_provider
 from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
@@ -12,7 +14,7 @@ from free_claude_code.application.connected_accounts import (
     ConnectedAccountStatus,
 )
 from free_claude_code.core.json_types import JsonObject
-from tests.wire_payload import object_payload, response_object
+from tests.wire_payload import object_payload, response_object, string_payload
 
 
 def _status(provider_id: str, *, connected: bool = False) -> JsonObject:
@@ -60,7 +62,7 @@ class _Accounts:
 
     def take_pending_status(self, page: Page) -> Route:
         deadline = time.monotonic() + 5
-        while not self.pending_status:
+        while len(self.pending_status) == 0:
             if time.monotonic() >= deadline:
                 pytest.fail("Account status request did not reach the route handler")
             # Pump Playwright events so the route handler can enqueue the request.
@@ -69,7 +71,7 @@ class _Accounts:
 
     def take_pending_login(self, page: Page) -> Route:
         deadline = time.monotonic() + 5
-        while not self.pending_login:
+        while len(self.pending_login) == 0:
             if time.monotonic() >= deadline:
                 pytest.fail("Account login request did not reach the route handler")
             page.wait_for_timeout(10)
@@ -111,7 +113,7 @@ class _Accounts:
     def startup(self, route: Route) -> None:
         data = response_object(route.fetch())
         for provider_id, status in self.statuses.items():
-            if status["connected"]:
+            if status["connected"] is True:
                 model_count = status["model_count"]
                 assert isinstance(model_count, int)
                 object_payload(object_payload(data["startup"])["providers"])[
@@ -130,10 +132,8 @@ class _Accounts:
                 self.pending_status.append(route)
                 return
         elif request.url.endswith("/login"):
-            payload = request.post_data_json
-            assert isinstance(payload, dict)
-            mode = payload["mode"]
-            assert isinstance(mode, str)
+            payload = request_object(request)
+            mode = string_payload(payload["mode"])
             self.login_requests.append((provider_id, mode))
             status = _status(
                 provider_id, connected=bool(self.statuses[provider_id]["connected"])
@@ -162,14 +162,14 @@ class _Accounts:
 @pytest.fixture
 def accounts(page: Page, admin_base_url: str) -> _Accounts:
     result = _Accounts(admin_base_url)
-    page.route("**/admin/api/config", result.config)
-    page.route("**/admin/api/status", result.startup)
-    page.route("**/admin/api/providers/*/auth**", result.auth)
-    page.context.route(
+    _ = page.route("**/admin/api/config", result.config)
+    _ = page.route("**/admin/api/status", result.startup)
+    _ = page.route("**/admin/api/providers/*/auth**", result.auth)
+    _ = page.context.route(
         "**/account-test-sign-in",
         lambda route: route.fulfill(content_type="text/html", body="Test sign-in"),
     )
-    page.add_init_script(
+    _ = page.add_init_script(
         """Object.defineProperty(navigator, 'clipboard', {
           value: { writeText: async (text) => { window.copiedDeviceCode = text; } }
         });"""
@@ -178,7 +178,7 @@ def accounts(page: Page, admin_base_url: str) -> _Accounts:
 
 
 def _open(page: Page, admin_base_url: str) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
 
 
@@ -186,7 +186,7 @@ def test_account_modes_wait_for_status_and_recover_after_load_failure(
     page: Page, admin_base_url: str, accounts: _Accounts
 ) -> None:
     accounts.hold_status.add("github_copilot")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     copilot = page.locator('[data-provider="github_copilot"]')
     openai = page.locator('[data-provider="openai"]')
     expect(copilot.get_by_role("button", name="Loading…", exact=True)).to_be_disabled()
@@ -260,7 +260,7 @@ def test_openai_connect_uses_browser_login(
         assert popup.evaluate("window.opener === null") is True
         login = accounts.take_pending_login(page)
         assert accounts.login_requests == [("openai", "browser")]
-        assert not accounts.pending_login
+        assert accounts.pending_login == []
         login.fulfill(json=accounts.statuses["openai"])
         popup.wait_for_url(f"{admin_base_url}/account-test-sign-in")
     finally:
@@ -284,7 +284,7 @@ def test_connected_counts_and_modes_survive_apply_and_disconnect_independently(
         provider_id: _status(provider_id, connected=True)
         for provider_id in accounts.statuses
     }
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -300,7 +300,7 @@ def test_connected_counts_and_modes_survive_apply_and_disconnect_independently(
         ),
     )
     _open(page, admin_base_url)
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("unused-test-key")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("#providerDialog")).not_to_be_visible()
@@ -373,7 +373,7 @@ def test_oauth_card_follows_model_discovery_without_replacing_settings(
         )[provider_id]
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/status", status)
     _open(page, admin_base_url)
     card = page.locator(f'[data-provider="{provider_id}"]')
     other = page.locator('[data-provider-check-result="open_router"]')
@@ -417,9 +417,11 @@ def test_late_account_response_cannot_replace_discovered_model_count(
         object_payload(data["cached_models"])["openai"] = ["model-a", "model-b"]
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
-    page.goto(f"{admin_base_url}/admin")
-    page.wait_for_function("state.startup?.startup?.providers?.openai === 'ready'")
+    _ = page.route("**/admin/api/status", status)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
+    page.wait_for_function(
+        "state.startup?.startup?.providers?.openai === 'ready'"
+    ).dispose()
     pending = accounts.take_pending_status(page)
     accounts.hold_status.clear()
     pending.fulfill(json=account)
@@ -432,7 +434,7 @@ def test_auth_status_refresh_preserves_proxy_edit_and_selection(
     page: Page, admin_base_url: str, accounts: _Accounts
 ) -> None:
     accounts.hold_status.add("openai")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     dialog = open_provider(page, "openai")
     proxy = dialog.locator("#field-OPENAI_PROXY")
     proxy.fill("http://pending-proxy:8080")
@@ -458,7 +460,7 @@ def test_slow_initial_account_check_does_not_erase_a_later_save_warning(
     page: Page, admin_base_url: str, accounts: _Accounts
 ) -> None:
     accounts.hold_status.add("github_copilot")
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -474,10 +476,10 @@ def test_slow_initial_account_check_does_not_erase_a_later_save_warning(
             }
         ),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     dialog = open_provider(page, "nvidia_nim")
     pending = accounts.take_pending_status(page)
-    assert not accounts.pending_status
+    assert accounts.pending_status == []
     accounts.hold_status.clear()
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     dialog.get_by_role("button", name="Save", exact=True).click()

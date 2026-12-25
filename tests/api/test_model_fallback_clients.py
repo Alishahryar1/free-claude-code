@@ -18,11 +18,11 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_midstream_model_fallback import delivered_candidates
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.support import without_empty_reasoning
-from tests.providers.test_anthropic_messages_transport import Wire, _sse
+from tests.api.tool_streams import read_tools
+from tests.providers.history_support import history_harness
+from tests.providers.messages_support import Wire, messages_sse
+from tests.providers.support import immediate_admission, without_empty_reasoning
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -39,14 +39,14 @@ def test_native_fallback_closes_source_preserves_options_and_filters_candidates(
     bodies = []
     wires: list[Wire] = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if len(bodies) > 1:
             assert wires[-1].closed
         wire = Wire(
             [
-                _sse(
+                messages_sse(
                     *text_events(
                         "messages",
                         "Hello " if len(bodies) == 1 else "world.",
@@ -68,7 +68,9 @@ def test_native_fallback_closes_source_preserves_options_and_filters_candidates(
                 ModelFallback(model="anthropic/backup"),
             ],
         ),
-        providers={"anthropic": provider(reply, max_attempts=1)},
+        providers={
+            "anthropic": provider(reply, admission=immediate_admission(max_attempts=1))
+        },
     )
     request = native_body(True)
     with TestClient(app) as client:
@@ -90,7 +92,7 @@ def test_native_fallback_closes_source_preserves_options_and_filters_candidates(
     assert_completed(events, "messages")
     assert public_text(events, "messages") == "Hello world."
     assert object_payload(events[0].data["message"])["model"] == request["model"]
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 @pytest.mark.asyncio
@@ -99,12 +101,12 @@ async def test_responses_sdk_consumes_fallback_and_replays_only_real_tool_histor
     target: str,
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "Before. ", complete=False)),
             max_attempts=1,
         ) as (first, _, _),
-        _harness(
+        history_harness(
             target,
             lambda bodies: (
                 200,
@@ -115,7 +117,7 @@ async def test_responses_sdk_consumes_fallback_and_replays_only_real_tool_histor
         ) as (second, second_bodies, _),
     ):
         raw = await delivered_candidates(
-            [first, second], "responses", tools=_tools("responses")
+            [first, second], "responses", tools=read_tools("responses")
         )
         http = httpx2.AsyncClient(
             transport=httpx2.MockTransport(
@@ -157,7 +159,7 @@ async def test_responses_sdk_consumes_fallback_and_replays_only_real_tool_histor
             },
         ]
         following = await delivered(
-            second("responses", history, tools=_tools("responses")), "responses"
+            second("responses", history, tools=read_tools("responses")), "responses"
         )
         assert_completed(parse_sse_text(following), "responses")
         assert "file-data" in str(second_bodies[-1])

@@ -24,10 +24,10 @@ class NativeMessagesRequest:
 
     def __post_init__(self) -> None:
         validate_messages_json(self.body)
-        if not isinstance(self.body.get("model"), str) or not self.model.strip():
+        if not isinstance(self.body.get("model"), str) or self.model.strip() == "":
             raise NativeMessagesError("Messages model must not be empty.")
         messages = self.body.get("messages")
-        if not isinstance(messages, list) or not messages:
+        if not isinstance(messages, list) or len(messages) == 0:
             raise NativeMessagesError("Messages input must be a nonempty array.")
         if "stream" in self.body and not isinstance(self.body["stream"], bool):
             raise NativeMessagesError("Messages stream must be a boolean.")
@@ -67,7 +67,7 @@ def restore_native_history(body: JsonObject, origin: ReplayOrigin) -> JsonObject
             field = {"thinking": "signature", "redacted_thinking": "data"}.get(
                 str(block.get("type"))
             )
-            value = block.get(field) if field else None
+            value = block.get(field) if field not in (None, "") else None
             if not isinstance(value, str) or not is_replay(value):
                 continue
             record = decode_replay(value)

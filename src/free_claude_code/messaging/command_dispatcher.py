@@ -1,5 +1,7 @@
 """Command parsing and dispatch for messaging handlers."""
 
+from free_claude_code.core.text import text_or
+
 from .command_context import MessagingCommandContext
 from .commands import handle_clear_command, handle_stats_command, handle_stop_command
 from .models import IncomingMessage
@@ -13,9 +15,9 @@ _COMMAND_HANDLERS = {
 
 def parse_command_base(text: str | None) -> str:
     """Return the slash command without bot mention suffix."""
-    parts = (text or "").strip().split()
-    cmd = parts[0] if parts else ""
-    return cmd.split("@", 1)[0] if cmd else ""
+    parts = text_or(text, "").strip().split()
+    cmd = parts[0] if len(parts) > 0 else ""
+    return cmd.split("@", 1)[0] if cmd != "" else ""
 
 
 async def dispatch_command(

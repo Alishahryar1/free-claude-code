@@ -48,25 +48,22 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotEndpoint,
     CopilotModel,
 )
-from free_claude_code.providers.openai_chat import OpenAIChatTransport
+from free_claude_code.providers.openai_chat import (
+    OpenAIChatBehavior,
+    OpenAIChatTransport,
+)
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
+from tests.assertions import cancel_pending
 from tests.provider_calls import provider_call
 from tests.providers.copilot_support import FakeRuntime, FakeSession
+from tests.providers.messages_support import messages_events, messages_sse
+from tests.providers.responses_support import completed_event, responses_sse, text_delta
 from tests.providers.support import (
     continuation_seed,
     immediate_admission,
     make_provider_config,
-)
-from tests.providers.test_anthropic_messages_transport import _events as messages_events
-from tests.providers.test_anthropic_messages_transport import _sse as messages_sse
-from tests.providers.test_openai_responses_transport import (
-    _completed_event,
-    _text_delta,
-)
-from tests.providers.test_openai_responses_transport import (
-    _sse as responses_sse,
 )
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
@@ -88,8 +85,8 @@ async def test_conversion_runs_once_under_current_account_lease(
     cls, name = {
         (CopilotEgress.CHAT, False): (OpenAIChatTransport, "_build_request_body"),
         (CopilotEgress.CHAT, True): (
-            OpenAIChatTransport,
-            "_build_responses_request_body",
+            OpenAIChatBehavior,
+            "build_responses_body",
         ),
         (CopilotEgress.RESPONSES, False): (
             OpenAIResponsesTransport,
@@ -107,10 +104,11 @@ async def test_conversion_runs_once_under_current_account_lease(
     def build(
         transport: AnthropicMessagesTransport
         | OpenAIChatTransport
+        | OpenAIChatBehavior
         | OpenAIResponsesTransport,
         *args: object,
         **kwargs: object,
-    ):
+    ) -> object:
         assert harness.runtime.session_calls == 1
         assert not harness.runtime.sessions[0].closed
         assert harness.provider._active == 1
@@ -178,10 +176,9 @@ class Runtime(FakeRuntime):
                     max_output_tokens=4096,
                     adaptive_thinking="optional",
                     supports_output_effort=True,
-                    supported_efforts=("low", "high"),
+                    supported_efforts=("none", "low", "high"),
                 ),
-                ("none", "low", "high"),
-                "low",
+                default_effort="low",
             ),
         )
 
@@ -203,7 +200,7 @@ class Harness:
     def __init__(self, tmp_path: Path, egress: CopilotEgress) -> None:
         self.runtime = Runtime(egress)
         state = tmp_path / "copilot.json"
-        state.write_text(
+        _ = state.write_text(
             json.dumps(
                 {
                     "schema_version": 1,
@@ -225,7 +222,7 @@ class Harness:
         self.block_read = False
         self.messages_content = messages_sse(*messages_events("ok"))
         self.responses_content = responses_sse(
-            _text_delta("ok"), _completed_event()
+            text_delta("ok"), completed_event()
         ).encode()
         self.chat_content = (
             "data: "
@@ -272,7 +269,7 @@ class Harness:
 
     def messages(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
-        status = self.statuses.pop(0) if self.statuses else 200
+        status = self.statuses.pop(0) if len(self.statuses) > 0 else 200
         if status != 200:
             return httpx.Response(
                 status,
@@ -290,7 +287,7 @@ class Harness:
 
     def openai(self, request: httpx2.Request) -> httpx2.Response:
         self.seen.append(request)
-        status = self.statuses.pop(0) if self.statuses else 200
+        status = self.statuses.pop(0) if len(self.statuses) > 0 else 200
         if status != 200:
             return httpx2.Response(
                 status,
@@ -352,7 +349,7 @@ async def test_classifier_uses_current_lease_controls_and_clears_raw_hints(
     harness.runtime.available = (
         replace(
             current,
-            supported_efforts=efforts,
+            messages=replace(current.messages, supported_efforts=efforts),
             info=replace(
                 current.info,
                 reasoning_capability=ReasoningCapability.OPTIONAL
@@ -630,17 +627,18 @@ async def test_unrepresentable_controls_reject_before_inference(
     tmp_path: Path, egress: CopilotEgress, policy: ReasoningPolicy
 ) -> None:
     harness = Harness(tmp_path, egress)
+    current = harness.runtime.available[0]
     harness.runtime.available = (
         replace(
-            harness.runtime.available[0],
-            supported_efforts=("low",),
+            current,
+            messages=replace(current.messages, supported_efforts=("low",)),
             default_effort=None,
         ),
     )
     try:
         with pytest.raises(InvalidRequestError):
             await collect(harness.stream(True, reasoning=policy))
-        assert not harness.seen
+        assert harness.seen == []
     finally:
         await harness.close()
 
@@ -735,11 +733,11 @@ async def test_cancelled_inference_keeps_sdk_lease_until_http_response_closes(
     harness.block_read = harness.block_close = True
     operation = asyncio.create_task(collect(harness.stream(True)))
     try:
-        while not harness.wires:
+        while len(harness.wires) == 0:
             await asyncio.sleep(0)
         wire = harness.wires[0]
         await wire.read_entered.wait()
-        operation.cancel()
+        cancel_pending(operation)
         await wire.close_entered.wait()
         disconnect = asyncio.create_task(harness.auth.disconnect())
         cleanup = asyncio.create_task(harness.provider.cleanup())
@@ -804,10 +802,10 @@ async def test_auto_is_never_resolved_by_an_inference_turn(tmp_path: Path) -> No
     harness = Harness(tmp_path, CopilotEgress.CHAT)
     try:
         with pytest.raises(InvalidRequestError, match="concrete"):
-            harness.provider.stream_responses(
+            _ = harness.provider.stream_responses(
                 OpenAIResponsesRequest(model="auto", input="hi"), provider_call("auto")
             )
-        assert not harness.seen and harness.runtime.session_calls == 0
+        assert harness.seen == [] and harness.runtime.session_calls == 0
     finally:
         await harness.close()
 
@@ -822,13 +820,13 @@ async def test_repeated_cancellation_drains_physical_response_before_account_rel
     operation = asyncio.create_task(collect(harness.stream(True)))
     disconnect: asyncio.Task[object] | None = None
     try:
-        while not harness.wires:
+        while len(harness.wires) == 0:
             await asyncio.sleep(0)
         wire = harness.wires[0]
         await wire.read_entered.wait()
-        operation.cancel()
+        cancel_pending(operation)
         await wire.close_entered.wait()
-        operation.cancel()
+        cancel_pending(operation)
         disconnect = asyncio.create_task(harness.auth.disconnect())
         for _ in range(8):
             await asyncio.sleep(0)

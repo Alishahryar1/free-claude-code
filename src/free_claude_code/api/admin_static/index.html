@@ -8,6 +8,7 @@
     <script src="/admin/assets/__FCC_VERSION__/appearance.js"></script>
     <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/admin.css" />
     <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/code_sessions.css" />
+    <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/session_layout.css" />
     <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/environment.css" />
     <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/appearance.css" />
   </head>
@@ -381,6 +382,10 @@
             <div id="codeRoot" class="code-session-root" aria-live="off"></div>
           </section>
 
+          <section id="view-editor-history" class="admin-view" data-view="editor-history" hidden>
+            <div id="editorHistoryRoot" class="code-session-root" aria-live="off"></div>
+          </section>
+
           <section id="view-environment" class="admin-view" data-view="environment" hidden>
             <div class="environment-page">
               <div class="environment-heading">
@@ -481,8 +486,10 @@
     <script src="/admin/assets/__FCC_VERSION__/form_controls.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/model_combobox.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/api_key_editor.js"></script>
+    <script src="/admin/assets/__FCC_VERSION__/session_ui.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/environment.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/code_sessions.js"></script>
+    <script src="/admin/assets/__FCC_VERSION__/editor_history.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/admin.js"></script>
   </body>
 </html>

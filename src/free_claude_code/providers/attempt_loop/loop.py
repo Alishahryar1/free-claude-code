@@ -16,7 +16,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, TypeGuard
+from typing import TypeGuard
 
 from loguru import logger
 
@@ -34,15 +34,17 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import close_stream_input, trace_event
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderAttempt,
     ProviderCorrectionAction,
     ProviderExecution,
     ProviderFailureDecision,
     ProviderOperationKind,
 )
+from free_claude_code.providers.admission_capacity import hash_session_id
 from free_claude_code.providers.canonical_failures import ProviderFailureOverride
 from free_claude_code.providers.connection_telemetry import (
     AttemptConnectionTelemetry,
@@ -56,7 +58,10 @@ from free_claude_code.providers.continuation import (
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.failure_reporting import finalize_provider_failure
-from free_claude_code.providers.history_negotiation import RequestHistory
+from free_claude_code.providers.history_negotiation import (
+    HistoryModeCache,
+    RequestHistory,
+)
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import underlying_provider_error
 from free_claude_code.providers.request_correction import (
@@ -81,7 +86,7 @@ from .attempt import AttemptContext, TransportAttempt
 class FailureReporting:
     """How one transport reports the failures it cannot recover."""
 
-    read_timeout_s: float
+    read_timeout_s: float | None = None
     first_frame_timeout_s: float | None = None
     fallback_client_errors: bool = False
     fallback_zero_frame_timeouts: bool = False
@@ -99,21 +104,25 @@ class AttemptPlan:
     """Everything one provider request's attempts need."""
 
     body: JsonObject
-    admission: ProviderAdmissionController
+    admission: ProviderAdmission
     request_id: str | None
     corrector: Callable[[], RequestCorrector]
     start: Callable[[AttemptContext], TransportAttempt]
     reporting: FailureReporting
+    history_cache: HistoryModeCache
+    read_timeout_s: float
     provider_name: str
     transport: UpstreamProtocol
     gateway_model: str
+    session_id: str | None = None
+    fallback_available: bool = False
     # Delivered output a previous execution left for this one to continue.
     continuation: ContinuationSeed | None = None
     # The credential owner a rejected attempt may refresh, once per request.
     refreshable: RequestEndpoint | None = None
     # Trace fields and payload, read from the body before any attempt prepares it.
-    sent_fields: Callable[[JsonObject], Mapping[str, Any]] | None = None
-    sent_payload: Callable[[JsonObject], Mapping[str, Any]] | None = None
+    sent_fields: Callable[[JsonObject], Mapping[str, object]] | None = None
+    sent_payload: Callable[[JsonObject], Mapping[str, object]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,9 +347,19 @@ async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
     if plan.continuation is not None:
         body = request.build(body, plan.continuation)
         operation_kind = ProviderOperationKind.CONTINUATION
-    execution = plan.admission.start_execution(
-        request_id=plan.request_id, model=str(plan.body["model"])
-    )
+    if plan.session_id is None:
+        execution = plan.admission.start_execution(
+            request_id=plan.request_id,
+            model=str(plan.body["model"]),
+            fallback_available=plan.fallback_available,
+        )
+    else:
+        execution = plan.admission.start_execution(
+            request_id=plan.request_id,
+            model=str(plan.body["model"]),
+            session_id=plan.session_id,
+            fallback_available=plan.fallback_available,
+        )
     try:
         async with aclosing(
             _attempts(plan, execution, request, body, operation_kind)
@@ -364,8 +383,11 @@ async def _attempts(
     operation_kind: ProviderOperationKind,
 ) -> AsyncGenerator[StreamOutput]:
     shell = _Shell(plan, execution, request)
+    session_hash = hash_session_id(
+        plan.session_id or f"request:{plan.request_id or execution.execution_id}"
+    )
     corrections = plan.corrector()
-    history = RequestHistory()
+    history = RequestHistory(plan.history_cache)
     trace_event(
         partial(plan.sent_payload, body) if plan.sent_payload is not None else None,
         stage="provider",
@@ -383,7 +405,15 @@ async def _attempts(
     while execution.can_attempt:
         source = SourceRecoveryState(execution, previous=source)
         attempt = plan.start(
-            AttemptContext(body, operation_kind, history, source, request)
+            AttemptContext(
+                body=body,
+                operation_kind=operation_kind,
+                history=history,
+                source=source,
+                continuation=request,
+                provider_name=plan.provider_name,
+                read_timeout_s=plan.read_timeout_s,
+            )
         )
         scope: ProviderAttemptScope | None = None
         stream: AsyncIterator[StreamOutput] | None = None
@@ -414,6 +444,14 @@ async def _attempts(
                 upstream_model=upstream_model,
                 prompt_size_bytes=_prompt_size_bytes(attempt.sent_body),
             )
+            logger.bind(
+                event="provider.session.state",
+                state="waiting_upstream",
+                provider=plan.provider_name,
+                session_id_hash=session_hash,
+                request_id=execution.request_id,
+                model=metrics.upstream_model,
+            ).info("Session request is waiting for upstream output")
             progress_task = asyncio.create_task(
                 _report_stream_progress(
                     metrics,
@@ -472,6 +510,25 @@ async def _attempts(
                             first_output_ms=metrics.first_frame_ms,
                             time_to_first_frame_ms=metrics.first_frame_ms,
                         ).info("First provider stream output received")
+                        logger.bind(
+                            event="provider.session.state",
+                            state="streaming",
+                            provider=plan.provider_name,
+                            session_id_hash=session_hash,
+                            request_id=execution.request_id,
+                            model=plan.gateway_model,
+                        ).info("Session received provider output")
+                    if output.completed_calls:
+                        logger.bind(
+                            event="provider.session.state",
+                            state="tool_waiting",
+                            inferred=True,
+                            completed_tool_calls=len(output.completed_calls),
+                            provider=plan.provider_name,
+                            session_id_hash=session_hash,
+                            request_id=execution.request_id,
+                            model=plan.gateway_model,
+                        ).info("Session is waiting on a client tool")
                     metrics.output_frame_count += len(output.frames)
                     metrics.output_bytes += sum(
                         len(frame.encode("utf-8", errors="replace"))
@@ -544,7 +601,7 @@ async def _attempts(
                     body = next_body
                     operation_kind = ProviderOperationKind.CONTINUATION
                     corrections = plan.corrector()
-                    history = RequestHistory()
+                    history = RequestHistory(plan.history_cache)
                 case _Handoff():
                     for output in attempt.handoff():
                         yield output
@@ -701,7 +758,7 @@ class _Shell:
             )
             return _Retry(attempt.body)
         if step is NextStep.RECOVER:
-            if scope is not None and content_released:
+            if scope is not None and content_released is True:
                 # Free the attempt before public recovery reuses the execution.
                 # A terminal failure leaves cleanup to the loop, which closes
                 # with the error the caller actually receives.
@@ -747,7 +804,7 @@ class _Shell:
         logger.warning(
             "{}_STREAM: correcting the request after an upstream rejection: {} ({})",
             plan.provider_name,
-            note or step,
+            text_or(note, step),
             step,
         )
 
@@ -768,12 +825,12 @@ class _Shell:
         finalized = finalize_provider_failure(
             error,
             provider_name=plan.provider_name,
-            read_timeout_s=reporting.read_timeout_s,
+            read_timeout_s=plan.read_timeout_s,
             request_id=self._execution.request_id,
             provider_failure_override=reporting.failure_override,
             upstream_evidence=reporting.upstream_evidence,
         )
-        fields: dict[str, Any] = {
+        fields: JsonObject = {
             "exc_type": type(reported).__name__,
             "failure_kind": finalized.kind.value,
             "status_code": finalized.status_code,
@@ -795,7 +852,7 @@ class _Shell:
             responses_failure_payload=attempt.failure_payload(raw_error, finalized),
         )
 
-    def trace(self, event: str, fields: Mapping[str, Any]) -> None:
+    def trace(self, event: str, fields: Mapping[str, object]) -> None:
         plan = self._plan
         trace_event(
             stage="provider",
@@ -821,6 +878,6 @@ def _unsafe(error: Exception) -> bool:
     """A failure whose source is unsafe owes the client no buffered frames."""
     return bool(
         isinstance(error, ExecutionFailure)
-        and error.stream_context
+        and error.stream_context is not None
         and error.stream_context.source.unsafe_reason
     )

@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 
+from free_claude_code.core.text import display_text
+
 from .context import RenderCtx
 from .renderer import render_segments
 from .segments import (
@@ -59,7 +61,7 @@ class TranscriptBuffer:
             self._append_thinking(_event_index(event), str(event.get("text", "")))
             return
         if event_type == "thinking_stop":
-            self._open_thinking_by_index.pop(_event_index(event), None)
+            _ = self._open_thinking_by_index.pop(_event_index(event), None)
             return
 
         if event_type == "text_start":
@@ -69,7 +71,7 @@ class TranscriptBuffer:
             self._append_text(_event_index(event), str(event.get("text", "")))
             return
         if event_type == "text_stop":
-            self._open_text_by_index.pop(_event_index(event), None)
+            _ = self._open_text_by_index.pop(_event_index(event), None)
             return
 
         if event_type == "tool_use_start":
@@ -143,8 +145,8 @@ class TranscriptBuffer:
             self._close_block(index)
 
         tool_id = _event_tool_id(event, "id")
-        name = str(event.get("name", "") or "tool")
-        if tool_id:
+        name = display_text(event.get("name"), "tool")
+        if tool_id != "":
             self._tool_name_by_id[tool_id] = name
 
         if name == "Task":
@@ -159,8 +161,8 @@ class TranscriptBuffer:
 
     def _append_complete_tool_use(self, event: Mapping[str, object]) -> None:
         tool_id = _event_tool_id(event, "id")
-        name = str(event.get("name", "") or "tool")
-        if tool_id:
+        name = display_text(event.get("name"), "tool")
+        if tool_id != "":
             self._tool_name_by_id[tool_id] = name
 
         if name == "Task":
@@ -208,10 +210,10 @@ class TranscriptBuffer:
                 segment.closed = True
             return
         if index in self._open_thinking_by_index:
-            self._open_thinking_by_index.pop(index, None)
+            _ = self._open_thinking_by_index.pop(index, None)
             return
         if index in self._open_text_by_index:
-            self._open_text_by_index.pop(index, None)
+            _ = self._open_text_by_index.pop(index, None)
 
 
 def _event_index(event: Mapping[str, object]) -> int:
@@ -222,4 +224,4 @@ def _event_index(event: Mapping[str, object]) -> int:
 
 
 def _event_tool_id(event: Mapping[str, object], key: str) -> str:
-    return str(event.get(key, "") or "").strip()
+    return display_text(event.get(key)).strip()

@@ -2,7 +2,8 @@ import asyncio
 import json
 import socket
 from collections.abc import AsyncGenerator, AsyncIterator
-from typing import Any, override
+from types import SimpleNamespace
+from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -14,26 +15,16 @@ import free_claude_code.runtime.web_tools.constants as web_tool_constants
 from free_claude_code.api.handlers import MessagesHandler
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
-from free_claude_code.application.ports import ProviderCall
-from free_claude_code.application.routing import (
-    ModelRouter,
-    ProviderModelTarget,
-    ResolvedModelRoute,
-    RoutedMessagesRequest,
-)
 from free_claude_code.application.web_tools.ports import (
     WebFetchEgressPolicy,
     WebFetchEgressViolation,
 )
 from free_claude_code.application.web_tools.request import (
-    HIDDEN_WEB_SEARCH_NAME,
     forced_server_tool_name,
     plan_automatic_web_search,
     unsupported_server_tool_error,
 )
 from free_claude_code.application.web_tools.service import WebToolService
-from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.conversion import AnthropicToOpenAIConverter
 from free_claude_code.core.anthropic.models import (
@@ -46,6 +37,7 @@ from free_claude_code.core.anthropic.native import (
     NativeMessagesOptions,
     build_native_messages_request,
 )
+from free_claude_code.core.anthropic.server_tool_types import HIDDEN_WEB_SEARCH_NAME
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.sse_aggregation import (
     aggregate_anthropic_sse_to_message,
@@ -55,13 +47,11 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini.native_request import messages_to_gemini
 from free_claude_code.core.history_replay import ReplayOrigin, prepare_history
 from free_claude_code.core.json_types import JsonObject, load_json_value
-from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.openai_responses.errors import ResponsesConversionError
 from free_claude_code.core.openai_responses.provider_input import (
     build_responses_provider_request,
 )
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.core.stream_output import StreamOutput, call_references
 from free_claude_code.core.version import package_version
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
 from free_claude_code.messaging.event_parser import parse_cli_event
@@ -72,11 +62,19 @@ from free_claude_code.providers.openai_chat.stream_output import (
 from free_claude_code.runtime.web_tools import egress as web_egress
 from free_claude_code.runtime.web_tools.client import (
     HTTPWebToolsClient,
-    _read_response_body_capped,
 )
 from free_claude_code.runtime.web_tools.egress import (
     get_validated_stream_addrinfos_for_egress,
 )
+from tests.api.search_support import (
+    SEARCH_PROVIDER_IDS,
+    FixedProviderModelRouter,
+    ScriptedSelectionProvider,
+    automatic_search_request,
+    automatic_search_service,
+    provider_text_events,
+)
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.mock_calls import positional_arguments
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.web_tools_support import StubWebToolsClient
@@ -91,52 +89,12 @@ _STRICT_EGRESS = WebFetchEgressPolicy(
     allow_private_network_targets=False,
     allowed_schemes=frozenset({"http", "https"}),
 )
-_PROVIDER_IDS = tuple(PROVIDER_CATALOG)
 
 
 def test_web_tool_user_agent_reports_installed_package_version() -> None:
     assert {
         "User-Agent": (f"Mozilla/5.0 compatible; free-claude-code/{package_version()}")
     } == web_tool_constants.WEB_TOOL_HTTP_HEADERS
-
-
-class FixedProviderModelRouter(ModelRouter):
-    """Test double that pins provider identity."""
-
-    def __init__(
-        self,
-        settings: Settings,
-        provider_id: str,
-        *,
-        provider_model: str | None = None,
-    ) -> None:
-        super().__init__(settings)
-        self._fixed_provider_id = provider_id
-        self._fixed_provider_model = provider_model
-
-    @override
-    def resolve_messages_request(
-        self, request: MessagesRequest
-    ) -> RoutedMessagesRequest:
-        provider_model = self._fixed_provider_model or request.model
-        target = ProviderModelTarget(
-            provider_id=self._fixed_provider_id,
-            provider_model=provider_model,
-            provider_model_ref=f"{self._fixed_provider_id}/{provider_model}",
-        )
-        resolved = ResolvedModelRoute(
-            original_model=request.model,
-            primary=target,
-            fallbacks=(),
-            reasoning_preference=ReasoningPreference.OFF,
-        )
-        routed = request.model_copy(deep=True)
-        routed.model = resolved.primary.provider_model
-        return RoutedMessagesRequest(
-            request=routed,
-            resolved=resolved,
-            reasoning=ReasoningPolicy.off(),
-        )
 
 
 def _local_tool_body(
@@ -157,7 +115,7 @@ def _local_tool_body(
         }
     )
 
-    async def unexpected_provider(_provider_id: str, _api_key_number: int):
+    async def unexpected_provider(_provider_id: str, _api_key_number: int) -> Never:
         pytest.fail("Forced local tools must not resolve a provider")
 
     service = WebToolService(
@@ -167,12 +125,12 @@ def _local_tool_body(
         token_counter=lambda *_: input_tokens,
     )
     routed = FixedProviderModelRouter(
-        settings, _PROVIDER_IDS[0]
+        settings, SEARCH_PROVIDER_IDS[0]
     ).resolve_messages_request(request)
     body = service.try_stream_messages(routed, request_id="req_local_tool")
-    assert isinstance(body, AsyncGenerator)
+    assert body is not None
 
-    async def frames():
+    async def frames() -> AsyncGenerator[str]:
         try:
             async for packet in body:
                 for frame in packet.frames:
@@ -181,112 +139,6 @@ def _local_tool_body(
             await body.aclose()
 
     return frames()
-
-
-class ScriptedSelectionProvider:
-    """One-stream provider double for the automatic WebSearch decision."""
-
-    def __init__(
-        self,
-        events: list[str],
-        *,
-        failure: ExecutionFailure | None = None,
-        failure_after_events: bool = False,
-        wait_for: asyncio.Event | None = None,
-        calls_complete: bool = True,
-    ) -> None:
-        self.events = events
-        self.failure = failure
-        self.failure_after_events = failure_after_events
-        self.wait_for = wait_for
-        self.calls_complete = calls_complete
-        self.started = asyncio.Event()
-        self.requests: list[MessagesRequest] = []
-        self.stream_kwargs: list[dict[str, object]] = []
-        self.close_count = 0
-
-    async def stream_responses(
-        self, request: OpenAIResponsesRequest, call: ProviderCall
-    ) -> AsyncIterator[StreamOutput]:
-        raise AssertionError("Web-search selection received a Responses request")
-        yield StreamOutput(("",))
-
-    async def stream_messages(
-        self, request: MessagesRequest, call: ProviderCall
-    ) -> AsyncIterator[StreamOutput]:
-        self.requests.append(request)
-        self.stream_kwargs.append(
-            {
-                "input_tokens": call.input_tokens,
-                "request_id": call.request_id,
-                "response_model": call.response_model,
-                "reasoning": call.reasoning,
-            }
-        )
-        self.started.set()
-        try:
-            if self.wait_for is not None:
-                await self.wait_for.wait()
-            if self.failure is not None and not self.failure_after_events:
-                raise self.failure
-            for event in self.events:
-                yield StreamOutput(
-                    (event,),
-                    call_references((event,)) if self.calls_complete else (),
-                )
-            if self.failure is not None:
-                raise self.failure
-        finally:
-            self.close_count += 1
-
-
-def _provider_text_events(text: str, *, stop_reason: str = "end_turn") -> list[str]:
-    return [
-        format_sse_event(
-            "message_start",
-            {
-                "type": "message_start",
-                "message": {
-                    "id": "msg_provider",
-                    "type": "message",
-                    "role": "assistant",
-                    "content": [],
-                    "model": "gateway-model",
-                    "stop_reason": None,
-                    "stop_sequence": None,
-                    "usage": {"input_tokens": 11, "output_tokens": 1},
-                },
-            },
-        ),
-        format_sse_event(
-            "content_block_start",
-            {
-                "type": "content_block_start",
-                "index": 0,
-                "content_block": {"type": "text", "text": ""},
-            },
-        ),
-        format_sse_event(
-            "content_block_delta",
-            {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "text_delta", "text": text},
-            },
-        ),
-        format_sse_event(
-            "content_block_stop", {"type": "content_block_stop", "index": 0}
-        ),
-        format_sse_event(
-            "message_delta",
-            {
-                "type": "message_delta",
-                "delta": {"stop_reason": stop_reason, "stop_sequence": None},
-                "usage": {"output_tokens": 3},
-            },
-        ),
-        format_sse_event("message_stop", {"type": "message_stop"}),
-    ]
 
 
 def _provider_tool_events(
@@ -301,8 +153,11 @@ def _provider_tool_events(
     calls.extend(
         (name, {"query": f"extra-{index}"}) for index in range(additional_calls)
     )
-    calls.extend((name, item) for item in additional_inputs or [])
-    calls.extend(ordinary_calls or [])
+    calls.extend(
+        (name, item)
+        for item in (additional_inputs if additional_inputs is not None else [])
+    )
+    calls.extend(ordinary_calls if ordinary_calls is not None else [])
     events = [
         format_sse_event(
             "message_start",
@@ -374,46 +229,6 @@ def _provider_tool_events(
     return events
 
 
-def _automatic_search_request(
-    *,
-    stream: bool = True,
-    tool: Tool | None = None,
-    tool_choice: dict[str, Any] | None = None,
-) -> MessagesRequest:
-    return MessagesRequest(
-        model="claude-haiku-4-5-20251001",
-        max_tokens=100,
-        stream=stream,
-        messages=[
-            Message(role="user", content="Prompt text must not become the query")
-        ],
-        tools=[tool or Tool(name="web_search", type="web_search_20250305")],
-        tool_choice={"type": "auto"} if tool_choice is None else tool_choice,
-    )
-
-
-def _automatic_search_service(
-    provider: ScriptedSelectionProvider,
-    *,
-    settings: Settings | None = None,
-) -> MessagesHandler:
-    effective_settings = settings or Settings()
-
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
-    return MessagesHandler(
-        effective_settings,
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
-        model_router=FixedProviderModelRouter(
-            effective_settings,
-            _PROVIDER_IDS[0],
-            provider_model="upstream-model",
-        ),
-        web_tools=StubWebToolsClient(),
-    )
-
-
 def test_web_server_tool_not_detected_when_tool_only_listed() -> None:
     """Listing web_search without forcing it must not skip the upstream provider."""
     request = MessagesRequest(
@@ -459,7 +274,7 @@ def test_web_server_tool_not_detected_when_forced_name_missing_from_tools() -> N
         {"type": "any", "disable_parallel_tool_use": False},
     ],
 )
-def test_plans_exact_automatic_web_search(tool_choice: dict[str, Any] | None) -> None:
+def test_plans_exact_automatic_web_search(tool_choice: JsonObject | None) -> None:
     request = MessagesRequest(
         model="m",
         max_tokens=20,
@@ -523,18 +338,18 @@ def test_ordinary_function_named_web_search_remains_a_client_tool() -> None:
     ],
 )
 def test_does_not_plan_noncanonical_automatic_search(tool: Tool) -> None:
-    request = _automatic_search_request(tool=tool)
+    request = automatic_search_request(tool=tool)
 
     assert plan_automatic_web_search(request, web_tools_enabled=True) is None
 
 
 def test_does_not_plan_unsupported_typed_tools_or_extended_auto_choice() -> None:
-    mixed = _automatic_search_request()
+    mixed = automatic_search_request()
     mixed.tools = [
         Tool(name="web_search", type="web_search_20250305"),
         Tool(name="code_execution", type="code_execution_20250825"),
     ]
-    extended_choice = _automatic_search_request(
+    extended_choice = automatic_search_request(
         tool_choice={"type": "auto", "disable_parallel_tool_use": True}
     )
 
@@ -554,21 +369,26 @@ def test_does_not_plan_unsupported_typed_tools_or_extended_auto_choice() -> None
     ],
 )
 def test_automatic_web_search_rejects_unrepresentable_client_tool_constraints(
-    options: dict[str, Any],
+    options: JsonObject,
 ) -> None:
-    request = _automatic_search_request()
-    tool = Tool(
-        name="lookup", type="custom", input_schema={"type": "object"}, **options
+    request = automatic_search_request()
+    tool = Tool.model_validate(
+        {
+            "name": "lookup",
+            "type": "custom",
+            "input_schema": {"type": "object"},
+            **options,
+        }
     )
     assert request.tools is not None
     request.tools.append(tool)
     field = next(iter(options))
     with pytest.raises(InvalidRequestError, match=field):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
     request.tools = [tool]
     with pytest.raises(ResponsesConversionError, match=field):
-        build_responses_provider_request(request, reasoning=ReasoningPolicy.off())
+        _ = build_responses_provider_request(request, reasoning=ReasoningPolicy.off())
 
 
 @pytest.mark.parametrize(
@@ -609,13 +429,13 @@ def test_rejects_malformed_automatic_web_search_definition(
     tool: Tool, message: str
 ) -> None:
     with pytest.raises(InvalidRequestError, match=message):
-        plan_automatic_web_search(
-            _automatic_search_request(tool=tool), web_tools_enabled=True
+        _ = plan_automatic_web_search(
+            automatic_search_request(tool=tool), web_tools_enabled=True
         )
 
 
 def test_rejects_automatic_web_search_with_server_tool_history() -> None:
-    request = _automatic_search_request()
+    request = automatic_search_request()
     request.messages.insert(
         0,
         Message(
@@ -632,13 +452,13 @@ def test_rejects_automatic_web_search_with_server_tool_history() -> None:
     )
 
     with pytest.raises(InvalidRequestError, match="prior Anthropic server-tool"):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
 
 def test_automatic_web_search_rejects_malformed_history_replay_as_client_error() -> (
     None
 ):
-    request = _automatic_search_request()
+    request = automatic_search_request()
     request.messages.insert(
         0,
         Message.model_validate(
@@ -663,7 +483,7 @@ def test_automatic_web_search_rejects_malformed_history_replay_as_client_error()
     )
 
     with pytest.raises(InvalidRequestError):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
 
 @pytest.mark.parametrize(
@@ -671,7 +491,7 @@ def test_automatic_web_search_rejects_malformed_history_replay_as_client_error()
     ["*.example.com", "example.com/path", "https://example.com", "example.com:443"],
 )
 def test_rejects_web_search_domain_wildcards_and_url_parts(domain: str) -> None:
-    request = _automatic_search_request(
+    request = automatic_search_request(
         tool=Tool(
             name="web_search",
             type="web_search_20250305",
@@ -680,11 +500,11 @@ def test_rejects_web_search_domain_wildcards_and_url_parts(domain: str) -> None:
     )
 
     with pytest.raises(InvalidRequestError, match="literal hostname"):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider_id", _PROVIDER_IDS)
+@pytest.mark.parametrize("provider_id", SEARCH_PROVIDER_IDS)
 async def test_service_rejects_forced_server_tool_when_local_handler_is_disabled(
     provider_id: str,
 ) -> None:
@@ -692,7 +512,7 @@ async def test_service_rejects_forced_server_tool_when_local_handler_is_disabled
     settings = Settings.model_validate({"ENABLE_WEB_SERVER_TOOLS": False})
     assert settings.enable_web_server_tools is False
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return MagicMock()
 
     service = MessagesHandler(
@@ -721,14 +541,14 @@ async def test_service_rejects_forced_server_tool_when_local_handler_is_disabled
 async def test_automatic_web_search_replays_provider_response_when_declined(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    events = _provider_text_events("No search needed")
+    events = provider_text_events("No search needed")
     provider = ScriptedSelectionProvider(events)
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    service = _automatic_search_service(provider)
+    service = automatic_search_service(provider)
 
     response = await service.create(
-        _automatic_search_request(), request_id="req_automatic_declined"
+        automatic_search_request(), request_id="req_automatic_declined"
     )
 
     assert isinstance(response, StreamingResponse)
@@ -781,8 +601,8 @@ async def test_automatic_web_search_uses_model_query_and_filters_domains(
     monkeypatch.setattr(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
-    service = _automatic_search_service(provider)
-    request = _automatic_search_request(
+    service = automatic_search_service(provider)
+    request = automatic_search_request(
         tool=Tool.model_validate(
             {
                 "name": "web_search",
@@ -869,8 +689,8 @@ async def test_automatic_web_search_keeps_client_tool_and_its_result(
         ]
     )
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    service = _automatic_search_service(provider)
-    request = _automatic_search_request(stream=stream, tool_choice={"type": "any"})
+    service = automatic_search_service(provider)
+    request = automatic_search_request(stream=stream, tool_choice={"type": "any"})
     assert request.tools is not None
     request.tools.append(retrieve)
 
@@ -937,7 +757,7 @@ async def test_automatic_web_search_keeps_client_tool_and_its_result(
     )
     request.tool_choice = {"type": "auto"}
     request.stream = False
-    provider.events = _provider_text_events("Continued")
+    provider.events = provider_text_events("Continued")
     continued = await service.create(request)
     assert isinstance(continued, JSONResponse)
     assert continued.status_code == 200
@@ -973,13 +793,13 @@ async def test_automatic_web_search_uses_distinct_name_from_client_tool(
     )
     search = AsyncMock(return_value=[])
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    request = _automatic_search_request(stream=False)
+    request = automatic_search_request(stream=False)
     request.tools = [
         Tool(name=HIDDEN_WEB_SEARCH_NAME, input_schema={"type": "object"}),
-        *(request.tools or []),
+        *request.listed_tools,
     ]
     request.tool_choice = None
-    response = await _automatic_search_service(provider).create(request)
+    response = await automatic_search_service(provider).create(request)
 
     assert isinstance(response, JSONResponse)
     assert response.status_code == 200
@@ -1056,8 +876,8 @@ async def test_automatic_web_search_restores_signed_gemini_turn(
             ]
         ),
     )
-    service = _automatic_search_service(provider)
-    request = _automatic_search_request(stream=False)
+    service = automatic_search_service(provider)
+    request = automatic_search_request(stream=False)
     assert request.tools is not None
     request.tools.append(Tool(name="retrieve", input_schema={"type": "object"}))
 
@@ -1114,10 +934,10 @@ async def test_automatic_web_search_preserves_nonselection_stop_reasons(
     stop_reason: str,
 ) -> None:
     provider = ScriptedSelectionProvider(
-        _provider_text_events("Stopped", stop_reason=stop_reason)
+        provider_text_events("Stopped", stop_reason=stop_reason)
     )
-    response = await _automatic_search_service(provider).create(
-        _automatic_search_request(stream=False, tool_choice={"type": "any"})
+    response = await automatic_search_service(provider).create(
+        automatic_search_request(stream=False, tool_choice={"type": "any"})
     )
     assert isinstance(response, JSONResponse)
     assert response.status_code == 200
@@ -1167,15 +987,15 @@ async def test_automatic_web_search_keeps_nonexecution_terminal_with_tool_candid
         }
     )
     terminal = "SAFETY" if stop_reason == "refusal" else "MAX_TOKENS"
-    presenter.feed({"candidates": [{"finishReason": terminal}]})
+    _ = presenter.feed({"candidates": [{"finishReason": terminal}]})
     provider = ScriptedSelectionProvider(before_stop + presenter.finish())
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    request = _automatic_search_request(stream=False, tool_choice={"type": "any"})
+    request = automatic_search_request(stream=False, tool_choice={"type": "any"})
     assert request.tools is not None
     request.tools.append(Tool(name="retrieve", input_schema={"type": "object"}))
 
-    response = await _automatic_search_service(provider).create(request)
+    response = await automatic_search_service(provider).create(request)
 
     assert isinstance(response, JSONResponse)
     assert response.status_code == 200
@@ -1193,13 +1013,13 @@ async def test_automatic_web_search_rejects_absent_required_call(
     provider = ScriptedSelectionProvider(
         _provider_tool_events()
         if incomplete_tool
-        else _provider_text_events("Declined"),
+        else provider_text_events("Declined"),
         calls_complete=False,
     )
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    response = await _automatic_search_service(provider).create(
-        _automatic_search_request(
+    response = await automatic_search_service(provider).create(
+        automatic_search_request(
             tool_choice={"type": "any", "disable_parallel_tool_use": False}
         )
     )
@@ -1233,9 +1053,9 @@ async def test_automatic_web_search_does_not_parse_discarded_tool_arguments(
     )
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    response = await _automatic_search_service(
-        ScriptedSelectionProvider(events)
-    ).create(_automatic_search_request(stream=False))
+    response = await automatic_search_service(ScriptedSelectionProvider(events)).create(
+        automatic_search_request(stream=False)
+    )
     assert isinstance(response, JSONResponse)
     assert response.status_code == 200
     body = _json_body(response)
@@ -1260,10 +1080,10 @@ async def test_automatic_web_search_aggregates_when_stream_false(
     monkeypatch.setattr(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
-    service = _automatic_search_service(provider)
+    service = automatic_search_service(provider)
 
     response = await service.create(
-        _automatic_search_request(stream=False),
+        automatic_search_request(stream=False),
         request_id="req_automatic_json",
     )
 
@@ -1309,9 +1129,9 @@ async def test_automatic_web_search_runs_multiple_calls_in_one_message(
     monkeypatch.setattr(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
-    service = _automatic_search_service(provider)
+    service = automatic_search_service(provider)
 
-    response = await service.create(_automatic_search_request(stream=False))
+    response = await service.create(automatic_search_request(stream=False))
 
     assert isinstance(response, JSONResponse)
     body = _json_body(response)
@@ -1366,8 +1186,8 @@ async def test_automatic_web_search_streams_ordered_multiple_calls(
     monkeypatch.setattr(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
-    response = await _automatic_search_service(provider).create(
-        _automatic_search_request()
+    response = await automatic_search_service(provider).create(
+        automatic_search_request()
     )
 
     assert isinstance(response, StreamingResponse)
@@ -1402,12 +1222,12 @@ async def test_automatic_web_search_max_uses_limits_current_request(
         return_value=[WebSearchResult(title="found", url="https://example.com/")]
     )
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    request = _automatic_search_request(
+    request = automatic_search_request(
         stream=False,
         tool=Tool(name="web_search", type="web_search_20250305", max_uses=1),
     )
 
-    response = await _automatic_search_service(provider).create(request)
+    response = await automatic_search_service(provider).create(request)
 
     assert isinstance(response, JSONResponse)
     body = _json_body(response)
@@ -1440,13 +1260,13 @@ async def test_automatic_web_search_keeps_limit_across_client_tool_results(
     provider = ScriptedSelectionProvider(
         _provider_tool_events(ordinary_calls=[("retrieve", {"key": "hours"})])
     )
-    request = _automatic_search_request(
+    request = automatic_search_request(
         stream=False,
         tool=Tool(name="web_search", type="web_search_20250305", max_uses=1),
     )
     assert request.tools is not None
     request.tools.append(Tool(name="retrieve", input_schema={"type": "object"}))
-    api = _automatic_search_service(provider)
+    api = automatic_search_service(provider)
     first = await api.create(request)
     assert isinstance(first, JSONResponse)
     initial = _json_body(first)
@@ -1513,8 +1333,8 @@ async def test_automatic_web_search_keeps_other_results_when_one_search_fails(
     monkeypatch.setattr(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
-    response = await _automatic_search_service(provider).create(
-        _automatic_search_request(stream=False)
+    response = await automatic_search_service(provider).create(
+        automatic_search_request(stream=False)
     )
 
     assert isinstance(response, JSONResponse)
@@ -1546,8 +1366,8 @@ async def test_automatic_web_search_validates_all_calls_before_search(
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
 
-    response = await _automatic_search_service(provider).create(
-        _automatic_search_request(stream=False)
+    response = await automatic_search_service(provider).create(
+        automatic_search_request(stream=False)
     )
 
     assert isinstance(response, JSONResponse)
@@ -1585,8 +1405,8 @@ async def test_automatic_web_search_bounds_parallel_local_searches(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
     pending = asyncio.create_task(
-        _automatic_search_service(provider).create(
-            _automatic_search_request(stream=False)
+        automatic_search_service(provider).create(
+            automatic_search_request(stream=False)
         )
     )
     try:
@@ -1602,7 +1422,7 @@ async def test_automatic_web_search_bounds_parallel_local_searches(
         assert len(started) == 5
     finally:
         release.set()
-        pending.cancel()
+        _ = pending.cancel()
         await asyncio.gather(pending, return_exceptions=True)
 
 
@@ -1630,20 +1450,18 @@ async def test_automatic_web_search_cancellation_stops_parallel_searches(
     monkeypatch.setattr(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
-    response = await _automatic_search_service(provider).create(
-        _automatic_search_request()
+    response = await automatic_search_service(provider).create(
+        automatic_search_request()
     )
     assert isinstance(response, StreamingResponse)
     drain = asyncio.create_task(_streaming_body_text(response))
     try:
         await asyncio.wait_for(both_started.wait(), 1)
-        drain.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await drain
+        await cancel_and_assert_cancelled(drain)
         assert cancelled == {"selected", "extra-0"}
         assert provider.close_count == 1
     finally:
-        drain.cancel()
+        _ = drain.cancel()
         await asyncio.gather(drain, return_exceptions=True)
 
 
@@ -1663,13 +1481,13 @@ async def test_automatic_web_search_can_search_again_after_completed_history(
     monkeypatch.setattr(
         "tests.web_tools_support.StubWebToolsClient.search", fake_search
     )
-    service = _automatic_search_service(provider)
-    first = await service.create(_automatic_search_request(stream=False))
+    service = automatic_search_service(provider)
+    first = await service.create(automatic_search_request(stream=False))
     assert isinstance(first, JSONResponse)
     first_content = _json_body(first)["content"]
 
     provider.events = _provider_tool_events(arguments={"query": "second"})
-    second_request = _automatic_search_request(stream=False)
+    second_request = automatic_search_request(stream=False)
     second_request.messages.extend(
         [
             Message.model_validate({"role": "assistant", "content": first_content}),
@@ -1704,7 +1522,7 @@ async def test_automatic_web_search_can_search_again_after_completed_history(
 
 
 def test_automatic_web_search_history_projects_for_each_provider_transport() -> None:
-    request = _automatic_search_request()
+    request = automatic_search_request()
     request.messages.extend(
         [
             Message.model_validate(
@@ -1788,7 +1606,7 @@ def test_automatic_web_search_preserves_fetch_history(shape: str) -> None:
     if shape == "document-and-text":
         blocks.append({"type": "text", "text": "Unique fetched body"})
     blocks.append({"type": "text", "text": "Unrelated neighboring text"})
-    request = _automatic_search_request()
+    request = automatic_search_request()
     request.messages.extend(
         [
             Message.model_validate({"role": "assistant", "content": blocks}),
@@ -1828,10 +1646,10 @@ async def test_automatic_web_search_rejects_malformed_provider_selection(
     provider = ScriptedSelectionProvider(events)
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    service = _automatic_search_service(provider)
+    service = automatic_search_service(provider)
 
     response = await service.create(
-        _automatic_search_request(), request_id="req_malformed_selection"
+        automatic_search_request(), request_id="req_malformed_selection"
     )
 
     assert isinstance(response, JSONResponse)
@@ -1858,10 +1676,10 @@ async def test_automatic_web_search_preserves_provider_failure_before_public_com
     )
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    service = _automatic_search_service(provider)
+    service = automatic_search_service(provider)
 
     response = await service.create(
-        _automatic_search_request(), request_id="req_selection_failure"
+        automatic_search_request(), request_id="req_selection_failure"
     )
 
     assert isinstance(response, JSONResponse)
@@ -1877,7 +1695,7 @@ async def test_automatic_web_search_converts_internal_post_start_failure_to_json
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     provider = ScriptedSelectionProvider(
-        _provider_text_events("partial")[:2],
+        provider_text_events("partial")[:2],
         failure=ExecutionFailure(
             kind=FailureKind.OVERLOADED,
             status_code=529,
@@ -1888,10 +1706,10 @@ async def test_automatic_web_search_converts_internal_post_start_failure_to_json
     )
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
-    service = _automatic_search_service(provider)
+    service = automatic_search_service(provider)
 
     response = await service.create(
-        _automatic_search_request(), request_id="req_selection_post_start_failure"
+        automatic_search_request(), request_id="req_selection_post_start_failure"
     )
 
     assert isinstance(response, JSONResponse)
@@ -1909,17 +1727,15 @@ async def test_automatic_web_search_converts_internal_post_start_failure_to_json
 async def test_automatic_web_search_cancellation_closes_provider_stream() -> None:
     release = asyncio.Event()
     provider = ScriptedSelectionProvider(
-        _provider_text_events("unused"), wait_for=release
+        provider_text_events("unused"), wait_for=release
     )
-    service = _automatic_search_service(provider)
+    service = automatic_search_service(provider)
     task = asyncio.create_task(
-        service.create(
-            _automatic_search_request(), request_id="req_selection_cancelled"
-        )
+        service.create(automatic_search_request(), request_id="req_selection_cancelled")
     )
     await provider.started.wait()
 
-    task.cancel()
+    cancel_pending(task)
 
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -1941,20 +1757,30 @@ async def test_automatic_web_search_cancellation_closes_provider_stream() -> Non
 )
 def test_web_fetch_egress_blocks_internal_or_disallowed(url: str) -> None:
     with pytest.raises(WebFetchEgressViolation):
-        get_validated_stream_addrinfos_for_egress(url, _STRICT_EGRESS)
+        _ = get_validated_stream_addrinfos_for_egress(url, _STRICT_EGRESS)
 
 
 def test_web_fetch_egress_allows_global_literal_ip() -> None:
-    get_validated_stream_addrinfos_for_egress("http://8.8.8.8/", _STRICT_EGRESS)
+    assert (
+        len(
+            get_validated_stream_addrinfos_for_egress("http://8.8.8.8/", _STRICT_EGRESS)
+        )
+        > 0
+    )
 
 
 def test_web_fetch_egress_skips_private_checks_when_opted_in() -> None:
-    get_validated_stream_addrinfos_for_egress(
-        "http://127.0.0.1/",
-        WebFetchEgressPolicy(
-            allow_private_network_targets=True,
-            allowed_schemes=frozenset({"http", "https"}),
-        ),
+    assert (
+        len(
+            get_validated_stream_addrinfos_for_egress(
+                "http://127.0.0.1/",
+                WebFetchEgressPolicy(
+                    allow_private_network_targets=True,
+                    allowed_schemes=frozenset({"http", "https"}),
+                ),
+            )
+        )
+        > 0
     )
 
 
@@ -2006,10 +1832,10 @@ def _aiohttp_response(
     r.request_info = MagicMock()
     r.history = ()
 
-    async def iter_chunked(_n: int) -> Any:
+    async def iter_chunked(_n: int) -> AsyncIterator[bytes]:
         yield body
 
-    r.content.iter_chunked = MagicMock(side_effect=iter_chunked)
+    r.content = SimpleNamespace(iter_chunked=iter_chunked)
     return r
 
 
@@ -2020,7 +1846,7 @@ def _aiohttp_client_session_patch(
     queue = list(responses)
     n = 0
 
-    def get_side(*_a: Any, **_k: Any) -> Any:
+    def get_side(*_a: object, **_k: object) -> MagicMock:
         nonlocal n
         resp = queue[n] if n < len(queue) else queue[-1]
         n += 1
@@ -2029,13 +1855,13 @@ def _aiohttp_client_session_patch(
         cm.__aexit__ = AsyncMock(return_value=None)
         return cm
 
-    session = MagicMock()
-    session.get = MagicMock(side_effect=get_side)
+    get = MagicMock(side_effect=get_side)
+    session = MagicMock(get=get)
 
     client_cm = MagicMock()
     client_cm.__aenter__ = AsyncMock(return_value=session)
     client_cm.__aexit__ = AsyncMock(return_value=None)
-    return client_cm, session
+    return client_cm, get
 
 
 @pytest.mark.asyncio
@@ -2045,7 +1871,9 @@ async def test_web_fetch_pins_validated_addresses_for_every_redirect(
     addresses = iter(["8.8.8.8", "1.1.1.1"])
     resolved_hosts = []
 
-    def resolve(host: str, port: int, **kwargs: object):
+    def resolve(
+        host: str, port: int, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
         resolved_hosts.append(host)
         return [
             (
@@ -2065,11 +1893,10 @@ async def test_web_fetch_pins_validated_addresses_for_every_redirect(
     client_cm, _ = _aiohttp_client_session_patch(redirect, final)
     connectors = []
 
-    def connector(**kwargs: object):
-        value = MagicMock()
-        value.close = AsyncMock()
-        connectors.append((kwargs["resolver"], value))
-        return value
+    def connector(**kwargs: object) -> MagicMock:
+        close = AsyncMock()
+        connectors.append((kwargs["resolver"], close))
+        return MagicMock(close=close)
 
     with (
         patch(
@@ -2087,13 +1914,13 @@ async def test_web_fetch_pins_validated_addresses_for_every_redirect(
 
     assert result.data == "done"
     assert resolved_hosts == ["first.example", "next.example"]
-    for (resolver, value), expected in zip(
+    for (resolver, close), expected in zip(
         connectors, ["8.8.8.8", "1.1.1.1"], strict=True
     ):
         assert isinstance(resolver, AbstractResolver)
         pinned = await resolver.resolve("ignored.example", 443)
         assert [row["host"] for row in pinned] == [expected]
-        value.close.assert_awaited_once()
+        close.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -2102,7 +1929,7 @@ async def test_run_web_fetch_follows_redirect_when_each_hop_is_allowed() -> None
         302, url="http://8.8.8.8/start", location="/final", body=b""
     )
     res_ok = _aiohttp_response(200, url="http://8.8.8.8/final", body=b"hello world")
-    client_cm, session = _aiohttp_client_session_patch(res_redirect, res_ok)
+    client_cm, get = _aiohttp_client_session_patch(res_redirect, res_ok)
     with patch(
         "free_claude_code.runtime.web_tools.client.ClientSession",
         return_value=client_cm,
@@ -2112,7 +1939,7 @@ async def test_run_web_fetch_follows_redirect_when_each_hop_is_allowed() -> None
         )
 
     assert out.data == "hello world"
-    assert session.get.call_count == 2
+    assert get.call_count == 2
 
 
 @pytest.mark.asyncio
@@ -2143,7 +1970,7 @@ async def test_run_web_fetch_redirect_to_blocked_host_raises() -> None:
         location="http://127.0.0.1/secret",
         body=b"",
     )
-    client_cm, session = _aiohttp_client_session_patch(res_redirect)
+    client_cm, get = _aiohttp_client_session_patch(res_redirect)
     with (
         patch(
             "free_claude_code.runtime.web_tools.client.ClientSession",
@@ -2153,7 +1980,7 @@ async def test_run_web_fetch_redirect_to_blocked_host_raises() -> None:
     ):
         await HTTPWebToolsClient().fetch("http://8.8.8.8/start", egress=_STRICT_EGRESS)
 
-    session.get.assert_called_once()
+    get.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -2246,7 +2073,7 @@ async def test_streams_web_search_server_tool_result(
         if e.event == "content_block_delta"
         and object_payload(e.data.get("delta", {})).get("type") == "text_delta"
     ]
-    assert text_deltas, "summary must be streamed as text_delta"
+    assert len(text_deltas) > 0, "summary must be streamed as text_delta"
     assert "example.com" in text_content(events)
     cli_text: list[str] = []
     for ev in events:
@@ -2282,7 +2109,7 @@ async def test_service_streams_forced_web_search_by_default(
         provider_resolver=provider_resolver,
         model_router=FixedProviderModelRouter(
             settings,
-            _PROVIDER_IDS[0],
+            SEARCH_PROVIDER_IDS[0],
             provider_model="upstream-model",
         ),
         web_tools=StubWebToolsClient(),
@@ -2299,7 +2126,7 @@ async def test_service_streams_forced_web_search_by_default(
     response = await service.create(request)
 
     assert isinstance(response, StreamingResponse)
-    assert response.media_type == "text/event-stream"
+    assert response.headers["content-type"].partition(";")[0] == "text/event-stream"
     raw = await _streaming_body_text(response)
     assert "event: message_start" in raw
     assert "DeepSeek V4 Released" in raw
@@ -2331,7 +2158,7 @@ async def test_service_aggregates_forced_web_search_when_stream_false(
     service = MessagesHandler(
         settings,
         provider_resolver=provider_resolver,
-        model_router=FixedProviderModelRouter(settings, _PROVIDER_IDS[0]),
+        model_router=FixedProviderModelRouter(settings, SEARCH_PROVIDER_IDS[0]),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -2435,7 +2262,7 @@ async def test_service_aggregates_forced_web_fetch_when_stream_false(
     service = MessagesHandler(
         settings,
         provider_resolver=provider_resolver,
-        model_router=FixedProviderModelRouter(settings, _PROVIDER_IDS[0]),
+        model_router=FixedProviderModelRouter(settings, SEARCH_PROVIDER_IDS[0]),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -2638,46 +2465,13 @@ async def test_streams_web_fetch_error_summary_verbose_includes_exception_class(
 
 
 @pytest.mark.asyncio
-async def test_read_response_body_capped_truncates_single_oversized_chunk() -> None:
-    cap = 500
-
-    async def aiter_bytes(chunk_size: object = None):
-        yield b"z" * (cap * 20)
-
-    response = MagicMock()
-    response.aiter_bytes = aiter_bytes
-
-    out = await _read_response_body_capped(response, cap)
-    assert len(out) == cap
-    assert out == b"z" * cap
-
-
-@pytest.mark.asyncio
-async def test_read_response_body_capped_stops_after_first_chunk_when_oversized() -> (
-    None
-):
-    cap = 300
-    chunk_calls = {"n": 0}
-
-    async def aiter_bytes(chunk_size: object = None):
-        chunk_calls["n"] += 1
-        yield b"y" * (cap * 10)
-
-    response = MagicMock()
-    response.aiter_bytes = aiter_bytes
-
-    assert await _read_response_body_capped(response, cap) == b"y" * cap
-    assert chunk_calls["n"] == 1
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("provider_id", _PROVIDER_IDS)
+@pytest.mark.parametrize("provider_id", SEARCH_PROVIDER_IDS)
 async def test_service_rejects_listed_server_tools_for_every_provider(
     provider_id: str,
 ) -> None:
     settings = Settings.model_validate({"ENABLE_WEB_SERVER_TOOLS": False})
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return MagicMock()
 
     service = MessagesHandler(
@@ -2700,10 +2494,10 @@ async def test_service_rejects_listed_server_tools_for_every_provider(
 async def test_automatic_selection_stays_private_until_provider_finishes() -> None:
     release = asyncio.Event()
     provider = ScriptedSelectionProvider(
-        _provider_text_events("declined"), wait_for=release
+        provider_text_events("declined"), wait_for=release
     )
     task = asyncio.create_task(
-        _automatic_search_service(provider).create(_automatic_search_request())
+        automatic_search_service(provider).create(automatic_search_request())
     )
     try:
         await asyncio.wait_for(provider.started.wait(), 1)
@@ -2716,7 +2510,7 @@ async def test_automatic_selection_stays_private_until_provider_finishes() -> No
     finally:
         release.set()
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
@@ -2728,7 +2522,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
 ) -> None:
     entered, closed = asyncio.Event(), asyncio.Event()
 
-    async def blocked(*_args, **_kwargs):
+    async def blocked(*_args: object, **_kwargs: object) -> None:
         entered.set()
         try:
             await asyncio.Event().wait()
@@ -2764,13 +2558,11 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
             return
         pending = asyncio.create_task(anext(body))
         await asyncio.wait_for(entered.wait(), 1)
-        pending.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await pending
+        await cancel_and_assert_cancelled(pending)
         assert closed.is_set()
     finally:
         if pending is not None and not pending.done():
-            pending.cancel()
+            _ = pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
         await body.aclose()
 
@@ -2784,7 +2576,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
 async def test_local_failures_remain_completed_tool_results(
     monkeypatch: pytest.MonkeyPatch, tool_name: str, automatic: bool, stream: bool
 ) -> None:
-    async def fail(*_args, **_kwargs):
+    async def fail(*_args: object, **_kwargs: object) -> Never:
         raise OSError("private upstream detail")
 
     monkeypatch.setattr(
@@ -2794,8 +2586,8 @@ async def test_local_failures_remain_completed_tool_results(
     provider = ScriptedSelectionProvider(
         _provider_tool_events(arguments={"query": "query"})
     )
-    handler = _automatic_search_service(provider)
-    request = _automatic_search_request().model_copy(update={"stream": stream})
+    handler = automatic_search_service(provider)
+    request = automatic_search_request().model_copy(update={"stream": stream})
     if not automatic:
         tool_type = (
             "web_search_20250305" if tool_name == "web_search" else "web_fetch_20250910"

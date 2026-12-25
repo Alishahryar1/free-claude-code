@@ -6,7 +6,10 @@ from typing import Literal
 import pytest
 
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
-from free_claude_code.config.admin.persistence import prepare_admin_update
+from free_claude_code.config.admin.persistence import (
+    PreparedAdminUpdate,
+    prepare_admin_update,
+)
 from free_claude_code.config.admin.values import load_config_response
 from free_claude_code.config.custom_providers import CUSTOM_PROVIDERS_ENV
 from free_claude_code.config.loader import (
@@ -21,8 +24,11 @@ from tests.wire_payload import object_payload
 
 def snapshot(
     values: Mapping[str, str] | None = None, process: dict[str, str] | None = None
-):
-    values, process = values or {}, process or {}
+) -> ManagedConfigSnapshot:
+    values, process = (
+        values if values is not None else {},
+        process if process is not None else {},
+    )
     result = compose_settings_snapshot(values, process)
     return ManagedConfigSnapshot(
         result.settings, result.sources, values, process, Path("unused.env")
@@ -35,8 +41,8 @@ def mutate(
     provider_id: str | None = None,
     values: JsonObject | None = None,
     routes: dict[str, str | None] | None = None,
-):
-    values = dict(values or {})
+) -> PreparedAdminUpdate:
+    values = dict(values) if values is not None else {}
     if "api_key" in values:
         public = load_config_response(state, revision_key=b"test-revision-key")
         rows = public["custom_providers"]
@@ -50,23 +56,27 @@ def mutate(
             None,
         )
         projection = (
-            existing["api_keys"] if existing else {"revision": None, "entries": []}
+            existing["api_keys"]
+            if (existing is not None and len(existing) > 0)
+            else {"revision": None, "entries": []}
         )
         values["api_keys"] = credential_edit(
             object_payload(projection), values.pop("api_key")
         )
     return prepare_admin_update(
-        routes or {},
+        routes if routes is not None else {},
         state,
         state.settings,
         CustomProviderMutation(
-            action=action, provider_id=provider_id, values=values or {}
+            action=action,
+            provider_id=provider_id,
+            values=values if values is not None else {},
         ),
         revision_key=b"test-revision-key",
     )
 
 
-def created():
+def created() -> tuple[ManagedConfigSnapshot, str]:
     original = snapshot()
     result = mutate(
         original,
@@ -115,7 +125,7 @@ def test_deletion_requires_reassignment_and_is_idempotent() -> None:
         selected, "delete", provider_id, routes={"MODEL": state.settings.model}
     )
     assert removed.valid and removed.settings is not None
-    assert not removed.settings.custom_providers
+    assert removed.settings.custom_providers == ()
     assert mutate(snapshot(removed.target_values), "delete", provider_id).valid
     assert not mutate(
         snapshot(removed.target_values),
@@ -143,7 +153,7 @@ def test_deletion_recognizes_structured_fallback_references(
             selected, "delete", provider_id, routes={"MODEL_FALLBACKS": None}
         )
         assert reassigned.valid and reassigned.settings is not None
-        assert not reassigned.settings.custom_providers
+        assert reassigned.settings.custom_providers == ()
 
 
 def test_invalid_duplicate_or_locked_mutation_does_not_expose_keys() -> None:

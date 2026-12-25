@@ -26,11 +26,11 @@ from tests.wire_payload import (
 )
 
 
-def client_for(app: FastAPI):
+def client_for(app: FastAPI) -> TestClient:
     return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
 
 
-def edit(client: TestClient, key: str, entries: list[JsonObject]):
+def edit(client: TestClient, key: str, entries: list[JsonObject]) -> JsonObject:
     field = next(
         field
         for field in array_payload(
@@ -73,7 +73,7 @@ def test_rejected_inactive_key_prevents_all_writes_and_checks_keep_row_identity(
     response = client.post("/admin/api/config/apply", json=payload)
     assert response.status_code == 200
     body = response_object(response)
-    assert not body["applied"]
+    assert body["applied"] is False
     assert [
         object_payload(check)["index"]
         for check in object_array(body["credential_checks"])
@@ -123,7 +123,9 @@ async def test_intervening_managed_write_during_probe_cannot_publish_or_overwrit
     store = ManagedConfigStore()
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def held_checks(settings: object, submissions: object):
+    async def held_checks(
+        settings: object, submissions: object
+    ) -> tuple[CredentialCheck, ...]:
         started.set()
         await release.wait()
         return ()

@@ -108,7 +108,7 @@ class IntegrationService:
     def cancel_background_tasks(self) -> None:
         for update in self._updates().values():
             if update.task is not None and not update.task.done():
-                update.task.cancel()
+                _ = update.task.cancel()
 
     async def wait_background_tasks(self) -> None:
         tasks = tuple(
@@ -256,7 +256,7 @@ class IntegrationService:
                         )
                     },
                 )
-                if not current["connected"]:
+                if current["connected"] is not True:
                     return {"changed": False}
             while True:
                 snapshot = self.provider_manager.catalog_snapshot()
@@ -338,7 +338,7 @@ class IntegrationService:
                         vscode_chat_integration.config_path()
                     ),
                 )
-                if not status["connected"]:
+                if status["connected"] is not True:
                     return {"changed": False}
             while True:
                 snapshot = (
@@ -505,6 +505,7 @@ class IntegrationService:
 
     def _start_integration_update(
         self,
+        name: str,
         update: _IntegrationUpdate,
         operation: Callable[[], Awaitable[JsonObject]],
     ) -> JsonObject:
@@ -527,17 +528,19 @@ class IntegrationService:
                         "Integration update failed: exc_type={}", type(exc).__name__
                     )
 
-            update.task = asyncio.create_task(run(), name="fcc-integration-update")
+            update.task = asyncio.create_task(run(), name=f"fcc-{name}-update")
         return {"update": update.snapshot()}
 
     async def refresh_claude_vscode(self) -> JsonObject:
         return self._start_integration_update(
-            self._claude_update, partial(self._claude_vscode, "refresh")
+            "claude-vscode",
+            self._claude_update,
+            partial(self._claude_vscode, "refresh"),
         )
 
     async def refresh_codex_integration(self) -> JsonObject:
         return self._start_integration_update(
-            self._codex_update, partial(self._codex_integration, "refresh")
+            "codex", self._codex_update, partial(self._codex_integration, "refresh")
         )
 
     async def jetbrains_acp_status(self) -> JsonObject:
@@ -551,7 +554,9 @@ class IntegrationService:
 
     async def refresh_jetbrains_acp(self) -> JsonObject:
         return self._start_integration_update(
-            self._jetbrains_update, partial(self._jetbrains_acp, "refresh")
+            "jetbrains-acp",
+            self._jetbrains_update,
+            partial(self._jetbrains_acp, "refresh"),
         )
 
     async def _jetbrains_acp(self, action: IntegrationAction) -> JsonObject:
@@ -591,7 +596,9 @@ class IntegrationService:
 
     async def refresh_claude_desktop(self) -> JsonObject:
         return self._start_integration_update(
-            self._desktop_update, partial(self._claude_desktop, "refresh")
+            "claude-desktop",
+            self._desktop_update,
+            partial(self._claude_desktop, "refresh"),
         )
 
     async def _claude_desktop(self, action: IntegrationAction) -> JsonObject:
@@ -655,8 +662,8 @@ class IntegrationService:
                     "changed": claude_integration.refresh_connected(path, url, token)
                 }
             if action == "connect":
-                claude_integration.configure(path, url, token)
-                claude_onboarding.complete(claude_onboarding.state_path())
+                _ = claude_integration.configure(path, url, token)
+                _ = claude_onboarding.complete(claude_onboarding.state_path())
             result = claude_integration.configure(
                 path,
                 url,
@@ -731,7 +738,7 @@ class IntegrationService:
                         )
                     },
                 )
-                if not existing["connected"]:
+                if existing["connected"] is not True:
                     return {"changed": False}
             while True:
                 catalog_version = (

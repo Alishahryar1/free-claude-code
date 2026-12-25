@@ -18,10 +18,10 @@ from pystray import Icon, Menu, MenuItem
 from free_claude_code.core.json_types import JsonObject
 
 
-def write_report(output: Path, report: JsonObject):
+def write_report(output: Path, report: JsonObject) -> None:
     pending = output.with_suffix(".pending")
-    pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    pending.replace(output)
+    _ = pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _ = pending.replace(output)
 
 
 class _Bundle(Protocol):
@@ -49,6 +49,48 @@ class _TimerFactory(Protocol):
     def scheduledTimerWithTimeInterval_repeats_block_(
         self, interval: float, repeat: bool, block: Callable[[object], None], /
     ) -> _Timer: ...
+
+
+class _Point(Protocol):
+    x: float
+    y: float
+
+
+class _Size(Protocol):
+    width: float
+    height: float
+
+
+class _Rect(Protocol):
+    origin: _Point
+    size: _Size
+
+
+class _Screen(Protocol):
+    def frame(self) -> _Rect: ...
+
+
+class _Window(Protocol):
+    def screen(self) -> _Screen | None: ...
+    def frame(self) -> _Rect: ...
+
+
+class _Button(Protocol):
+    def window(self) -> _Window | None: ...
+    def isHidden(self) -> int: ...
+
+
+class _StatusItem(Protocol):
+    def button(self) -> _Button: ...
+    def isVisible(self) -> int: ...
+
+
+def status_item(icon: object) -> _StatusItem:
+    """Return the AppKit item pystray owns; it exposes no public accessor."""
+    item: _StatusItem | None = getattr(icon, "_status_item", None)
+    if item is None:
+        raise RuntimeError("pystray has no macOS status item")
+    return item
 
 
 def schedule_probe(observe: Callable[[object], None]) -> _Timer:
@@ -79,7 +121,7 @@ def process_report() -> JsonObject:
         "tiktoken._tiktoken",
     ]
     for extension in extensions:
-        import_module(extension)
+        _ = import_module(extension)
     from free_claude_code.cli.launchers.common import server_command
 
     return {
@@ -103,13 +145,13 @@ def process_report() -> JsonObject:
     }
 
 
-def tray_report(icon: Icon) -> JsonObject:
+def tray_report(icon: object) -> JsonObject:
     intersects: Callable[[object, object], bool] | None = getattr(
         import_module("Foundation"), "NSIntersectsRect", None
     )
     if intersects is None:
         raise RuntimeError("Foundation.NSIntersectsRect is unavailable")
-    item = icon._status_item
+    item = status_item(icon)
     window = item.button().window()
     screen = window.screen() if window is not None else None
     frame = window.frame() if window is not None else None

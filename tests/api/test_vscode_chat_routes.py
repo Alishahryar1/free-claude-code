@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ ROOT = "/admin/api/integrations/vscode-chat"
 
 
 @pytest.fixture
-def integration():
+def integration() -> Iterator[tuple[TestClient, Path, ApplicationRuntime]]:
     app = create_test_app(
         Settings(host="0.0.0.0", port=4321, proxy_auth_token="integration-secret")
     )
@@ -43,7 +44,7 @@ def test_connect_disconnect_and_doctor_status(
     assert not path.exists()
     result = client.post(ROOT + "/connect")
     assert result.status_code == 200
-    assert response_object(result)["connected"]
+    assert response_object(result)["connected"] is True
     assert result.headers["cache-control"] == "no-store"
     assert "integration-secret" not in result.text
     group = array_payload(load_json_value(path.read_text()))[0]
@@ -64,7 +65,7 @@ def test_connect_disconnect_and_doctor_status(
         "status": "available",
         "connected": True,
     }
-    assert not response_object(client.post(ROOT + "/disconnect"))["connected"]
+    assert response_object(client.post(ROOT + "/disconnect"))["connected"] is False
 
 
 @pytest.mark.parametrize("action", ["", "/connect", "/disconnect", "/refresh"])
@@ -79,7 +80,7 @@ def test_local_admin_security(
     client, path, _ = integration
     assert (
         client.request(
-            "GET" if not action else "POST", ROOT + action, headers=headers
+            "GET" if action == "" else "POST", ROOT + action, headers=headers
         ).status_code
         == 403
     )
@@ -91,9 +92,9 @@ def test_bad_configuration_errors_do_not_leak_credentials(
 ) -> None:
     client, path, _ = integration
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"integration-secret":bad}')
+    _ = path.write_text('{"integration-secret":bad}')
     for action in ("", "/connect", "/disconnect"):
-        response = client.request("GET" if not action else "POST", ROOT + action)
+        response = client.request("GET" if action == "" else "POST", ROOT + action)
         assert response.status_code == 400
         assert "integration-secret" not in response.text
         assert response.headers["cache-control"] == "no-store"

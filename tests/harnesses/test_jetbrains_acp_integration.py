@@ -3,6 +3,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Never
 
 import pytest
 
@@ -15,14 +16,14 @@ from free_claude_code.harnesses.jetbrains_acp_integration import (
 from tests.wire_payload import array_payload, decode_object, object_payload
 
 
-def write(path: Path, value: JsonObject):
+def write(path: Path, value: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value), encoding="utf-8")
+    _ = path.write_text(json.dumps(value), encoding="utf-8")
 
 
 def install(
     registry: Path, systems: Path, version: str = "0.79.0", ide: str = "IDE 2026.2"
-):
+) -> tuple[Path, Path]:
     write(
         registry,
         {
@@ -58,7 +59,7 @@ def install(
     )
     script = package / "dist/index.js"
     script.parent.mkdir()
-    script.write_text("adapter", encoding="utf-8")
+    _ = script.write_text("adapter", encoding="utf-8")
     (root / "claude-acp" / version / ".installed").touch()
     node = (
         root
@@ -71,7 +72,7 @@ def install(
 
 
 @pytest.fixture
-def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
     config, registry, systems = (
         tmp_path / "acp.json",
         tmp_path / "installed.json",
@@ -80,7 +81,7 @@ def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(jb, "registry_path", lambda: registry)
     monkeypatch.setattr(jb, "system_root", lambda: systems)
 
-    def replace_which(_: object):
+    def replace_which(_: object) -> None:
         return None
 
     monkeypatch.setattr(jb.shutil, "which", replace_which)
@@ -108,8 +109,11 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
             "default_mcp_settings": {"use_idea_mcp": True},
         },
     )
-    assert not jb.configure(config, "http://localhost:8082", "token")["connected"]
-    assert jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+    assert jb.configure(config, "http://localhost:8082", "token")["connected"] is False
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     assert registry.read_bytes() == original
     saved = decode_object(config.read_text())
     entry = object_payload(saved["agent_servers"])["Claude Code (FCC)"]
@@ -120,8 +124,9 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
     )
     assert (
         object_payload(object_payload(entry)["env"])["CLAUDE_CODE_AUTO_MODE_SERVER"]
-        == "0"
+        == "1"
     )
+    object_payload(object_payload(entry)["env"])["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0"
     object_payload(object_payload(entry)["env"])["KEEP"] = "yes"
     object_payload(object_payload(entry)["env"])["CLAUDE_CODE_MAX_RETRIES"] = "10"
     object_payload(object_payload(entry)["env"])["API_TIMEOUT_MS"] = "1000"
@@ -141,6 +146,10 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
         == "rotated"
     )
     assert object_payload(object_payload(refreshed)["env"])["KEEP"] == "yes"
+    assert (
+        object_payload(object_payload(refreshed)["env"])["CLAUDE_CODE_AUTO_MODE_SERVER"]
+        == "1"
+    )
     # Older FCC wrote it; Claude then drops credentials from background agents.
     assert "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" not in object_payload(
         object_payload(refreshed)["env"]
@@ -173,16 +182,18 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
     assert config.stat().st_mtime_ns == before
     registry.unlink()
     node.unlink()
-    assert not jb.configure(config, "http://localhost:9090", "rotated", False)[
-        "connected"
-    ]
+    assert (
+        jb.configure(config, "http://localhost:9090", "rotated", False)["connected"]
+        is False
+    )
     assert load_json_value(config.read_text()) == {
         "agent_servers": {"Other": other},
         "default_mcp_settings": {"use_idea_mcp": True},
     }
-    assert not jb.configure(config, "http://localhost:9090", "rotated", False)[
-        "connected"
-    ]
+    assert (
+        jb.configure(config, "http://localhost:9090", "rotated", False)["connected"]
+        is False
+    )
 
 
 def test_missing_installation_never_creates_config(
@@ -191,7 +202,7 @@ def test_missing_installation_never_creates_config(
     config, _, _ = files
     assert not jb.refresh_connected(config, "http://localhost:8082", "token")
     with pytest.raises(jb.SetupError):
-        jb.configure(config, "http://localhost:8082", "token", True)
+        _ = jb.configure(config, "http://localhost:8082", "token", True)
     assert not config.exists()
 
 
@@ -209,10 +220,10 @@ def test_invalid_or_unowned_configuration_is_never_overwritten(
     files: tuple[Path, Path, Path], source: str
 ) -> None:
     config, _, _ = files
-    config.write_text(source)
+    _ = config.write_text(source)
     for action in [None, True, False]:
         with pytest.raises(ValueError):
-            jb.configure(config, "http://localhost:8082", "token", action)
+            _ = jb.configure(config, "http://localhost:8082", "token", action)
         assert config.read_text() == source
 
 
@@ -220,18 +231,22 @@ def test_status_and_disconnect_do_not_discover_or_run_programs(
     files: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config, registry, systems = files
-    install(registry, systems)
-    jb.configure(config, "http://localhost:8082", "token", True)
+    _ = install(registry, systems)
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     monkeypatch.setattr(jb, "registry_path", lambda: pytest.fail("registry access"))
 
-    def replace_run(*a: object, **k: object):
-        return pytest.fail("subprocess")
+    def replace_run(*a: object, **k: object) -> Never:
+        pytest.fail("subprocess")
 
     monkeypatch.setattr(jb.subprocess, "run", replace_run)
-    assert jb.configure(config, "http://localhost:8082", "token")["connected"]
-    assert not jb.configure(config, "http://localhost:8082", "token", False)[
-        "connected"
-    ]
+    assert jb.configure(config, "http://localhost:8082", "token")["connected"] is True
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", False)["connected"]
+        is False
+    )
 
 
 @pytest.mark.parametrize("fault", ["marker", "version", "escape", "engine", "node"])
@@ -240,7 +255,10 @@ def test_unusable_installation_preserves_connected_entry(
 ) -> None:
     config, registry, systems = files
     _, script = install(registry, systems)
-    jb.configure(config, "http://localhost:8082", "token", True)
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     before = config.read_bytes()
     package = script.parent.parent / "package.json"
     metadata = decode_object(package.read_text())
@@ -262,9 +280,9 @@ def test_unusable_installation_preserves_connected_entry(
         monkeypatch.setattr(jb.subprocess, "run", run_probe)
     write(package, metadata)
     with pytest.raises(jb.SetupError):
-        jb.refresh_connected(config, "http://localhost:8082", "new")
+        _ = jb.refresh_connected(config, "http://localhost:8082", "new")
     assert config.read_bytes() == before
-    assert jb.configure(config, "http://localhost:8082", "new")["connected"]
+    assert jb.configure(config, "http://localhost:8082", "new")["connected"] is True
 
 
 @pytest.mark.parametrize(
@@ -292,7 +310,10 @@ def test_platform_layout_and_launch(
     assert system_root() == tmp_path / cache / "JetBrains"
     config, registry, systems = files
     node, script = install(registry, systems)
-    jb.configure(config, "http://localhost:8082", "token", True)
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     entry = object_payload(decode_object(config.read_text())["agent_servers"])[
         "Claude Code (FCC)"
     ]
@@ -305,18 +326,21 @@ def test_previous_ide_is_preferred_and_system_node_is_fallback(
 ) -> None:
     config, registry, systems = files
     node, script = install(registry, systems, ide="Z IDE")
-    jb.configure(config, "http://localhost:8082", "token", True)
-    install(registry, systems, ide="A IDE")
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
+    _ = install(registry, systems, ide="A IDE")
     assert not jb.refresh_connected(config, "http://localhost:8082", "token")
     system = config.parent / "system node.exe"
     system.touch()
     node.unlink()
 
-    def replace_which(_: object):
+    def replace_which(_: object) -> str:
         return str(system)
 
     monkeypatch.setattr(jb.shutil, "which", replace_which)
-    jb.refresh_connected(config, "http://localhost:8082", "token")
+    assert jb.refresh_connected(config, "http://localhost:8082", "token") is True
     entry = object_payload(decode_object(config.read_text())["agent_servers"])[
         "Claude Code (FCC)"
     ]
@@ -328,17 +352,17 @@ def test_timed_out_node_leaves_config_unchanged(
     files: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config, registry, systems = files
-    install(registry, systems)
+    _ = install(registry, systems)
     write(config, {"agent_servers": {"Other": {"command": "other"}}})
     before = config.read_bytes()
 
-    def timeout(args: list[str], **kwargs: object):
+    def timeout(args: list[str], **kwargs: object) -> Never:
         assert kwargs["timeout"] == 3
         raise subprocess.TimeoutExpired(args, 3)
 
     monkeypatch.setattr(jb.subprocess, "run", timeout)
     with pytest.raises(jb.SetupError):
-        jb.configure(config, "http://localhost:8082", "token", True)
+        _ = jb.configure(config, "http://localhost:8082", "token", True)
     assert config.read_bytes() == before
 
 
@@ -348,14 +372,14 @@ def test_failed_atomic_replace_preserves_existing_config(
     from free_claude_code.harnesses import config_file
 
     config, registry, systems = files
-    install(registry, systems)
+    _ = install(registry, systems)
     write(config, {"agent_servers": {"Other": {"command": "other"}}})
     before = config.read_bytes()
 
-    def fail(*args: object):
+    def fail(*args: object) -> Never:
         raise PermissionError("busy")
 
     monkeypatch.setattr(config_file.os, "replace", fail)
     with pytest.raises(PermissionError):
-        jb.configure(config, "http://localhost:8082", "token", True)
+        _ = jb.configure(config, "http://localhost:8082", "token", True)
     assert config.read_bytes() == before

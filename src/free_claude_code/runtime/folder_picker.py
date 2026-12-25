@@ -11,6 +11,7 @@ from loguru import logger
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.cli.process_registry import register_pid, unregister_pid
+from free_claude_code.core.text import text_or
 from free_claude_code.runtime.native_folder_dialog import decode_result
 
 _UNAVAILABLE = "Could not open the folder picker. Enter the path manually."
@@ -67,7 +68,7 @@ class NativeFolderPicker:
                 self._stop.set()
         if cancellation is not None:
             if not task.cancelled():
-                task.exception()
+                _ = task.exception()
             raise cancellation
         return task.result()
 
@@ -78,7 +79,7 @@ class NativeFolderPicker:
             sys.executable,
             "-m",
             "free_claude_code.runtime.native_folder_dialog",
-            initial_path or "",
+            text_or(initial_path, ""),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=stdout,
             stderr=stderr,
@@ -105,13 +106,13 @@ class NativeFolderPicker:
                     if stop.is_set():
                         return None
                     returncode = exited.result()
-                    stdout.seek(0)
-                    stderr.seek(0)
+                    _ = stdout.seek(0)
+                    _ = stderr.seek(0)
                     path = decode_result(
                         stdout.read(), stderr.read(), returncode, platform=sys.platform
                     )
                     if path is not None and (
-                        not path or "\0" in path or not Path(path).is_absolute()
+                        path == "" or "\0" in path or not Path(path).is_absolute()
                     ):
                         raise ValueError("Invalid folder selection")
                     return path
@@ -120,7 +121,7 @@ class NativeFolderPicker:
                         with suppress(ProcessLookupError):
                             process.kill()
                     await exited
-                    stopped.cancel()
+                    _ = stopped.cancel()
                     await asyncio.gather(stopped, return_exceptions=True)
         except Exception as exc:
             raise _unavailable(exc) from exc

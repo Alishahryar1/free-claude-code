@@ -30,7 +30,7 @@ def client_environment(
         if (name := key if case_sensitive else key.casefold()) not in keys
         and not name.startswith(prefixes)
     }
-    if updates:
+    if updates is not None and len(updates) > 0:
         env.update(updates)
     return with_local_proxy_bypass(env, proxy_root_url=proxy_root_url)
 
@@ -39,7 +39,7 @@ def require_unset_environment(base_env: Mapping[str, str], keys: Sequence[str]) 
     """Avoid replacing another owner's explicit process configuration."""
 
     for key in keys:
-        if base_env.get(key, "").strip():
+        if base_env.get(key, "").strip() != "":
             raise ValueError(f"{key} is already set. Unset it before using FCC.")
 
 
@@ -72,7 +72,7 @@ def with_local_proxy_bypass(
 def _append_unique(entries: list[str], seen: set[str], raw_entry: str) -> None:
     entry = raw_entry.strip()
     normalized = entry.casefold()
-    if not entry or normalized in seen:
+    if entry == "" or normalized in seen:
         return
     entries.append(entry)
     seen.add(normalized)

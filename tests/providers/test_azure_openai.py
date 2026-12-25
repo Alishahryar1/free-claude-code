@@ -1,16 +1,24 @@
 """Tests for the Azure OpenAI v1 provider profile."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
+from openai import AsyncOpenAI
 
-from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.reasoning import (
+    DEFAULT_REASONING_POLICY,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
+    assert_chat_client_created,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -32,16 +40,16 @@ def _provider() -> OpenAIChatProvider:
 
 def test_init_uses_resource_v1_url_and_api_key() -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as openai_client:
         provider = _provider()
 
-    assert provider._provider_name == "AZURE_OPENAI"
-    assert provider._api_key == "azure-key"
-    assert provider._base_url == AZURE_OPENAI_BASE_URL.rstrip("/")
-    assert openai_client.call_args.kwargs["api_key"] == "azure-key"
-    assert openai_client.call_args.kwargs["base_url"] == AZURE_OPENAI_BASE_URL.rstrip(
-        "/"
+    assert provider.profile.provider_name == "AZURE_OPENAI"
+    assert_chat_client_created(
+        provider,
+        openai_client,
+        api_key="azure-key",
+        base_url=AZURE_OPENAI_BASE_URL.rstrip("/"),
     )
 
 
@@ -63,9 +71,8 @@ def test_request_uses_deployment_name_modern_token_field_tools_and_reasoning() -
         ],
     )
 
-    body = _provider()._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+    body = messages_chat_body(
+        _provider(), request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
     )
 
     assert body["model"] == AZURE_OPENAI_DEPLOYMENT
@@ -97,7 +104,8 @@ def test_reasoning_uses_azure_supported_provider_vocabulary(
     policy: ReasoningPolicy,
     expected: str,
 ) -> None:
-    body = _provider()._chat._build_request_body(
+    body = messages_chat_body(
+        _provider(),
         make_messages_request(
             AZURE_OPENAI_DEPLOYMENT,
             temperature=None,
@@ -126,7 +134,7 @@ def test_reasoning_history_replays_in_native_field() -> None:
         ],
     )
 
-    body = _provider()._chat._build_request_body(request)
+    body = messages_chat_body(_provider(), request, reasoning=DEFAULT_REASONING_POLICY)
     assistant = next(
         message
         for message in array_payload(body["messages"])
@@ -140,19 +148,6 @@ def test_reasoning_history_replays_in_native_field() -> None:
 
 
 @pytest.mark.asyncio
-async def test_model_discovery_does_not_advertise_model_ids_as_deployments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    provider = _provider()
-    mock_list = AsyncMock(
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(id="gpt-5.1"),
-                SimpleNamespace(id="gpt-4.1"),
-            ]
-        )
-    )
-    monkeypatch.setattr(provider._client.models, "list", mock_list)
-
-    assert await provider.list_model_infos() == frozenset()
-    mock_list.assert_awaited_once_with()
+async def test_model_discovery_does_not_advertise_model_ids_as_deployments() -> None:
+    payload: JsonObject = {"data": [{"id": "gpt-5.1"}, {"id": "gpt-4.1"}]}
+    assert await list_standard_models(_provider(), payload) == frozenset()

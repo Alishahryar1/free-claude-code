@@ -1,17 +1,13 @@
 """Concrete Anthropic request factory for provider tests."""
 
-from typing import Any
-
 from free_claude_code.core.anthropic.models import MessagesRequest
 
 
 def make_messages_request(
-    model: str = "test-model", **overrides: Any
+    model: str = "test-model", **overrides: object
 ) -> MessagesRequest:
     """Build a real Messages request with provider-test defaults."""
-    data: dict[str, Any] = {
-        "model": model,
-        "messages": [{"role": "user", "content": "Hello"}],
+    data: dict[str, object] = {
         "max_tokens": 100,
         "temperature": 0.5,
         "top_p": 0.9,
@@ -22,4 +18,14 @@ def make_messages_request(
         "thinking": {"enabled": True},
     }
     data.update(overrides)
-    return MessagesRequest.model_validate(data)
+    return minimal_messages_request(model, **data)
+
+
+def minimal_messages_request(model: str, **overrides: object) -> MessagesRequest:
+    return MessagesRequest.model_validate(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": "Hello"}],
+            **overrides,
+        }
+    )

@@ -7,7 +7,7 @@ import pytest
 
 from free_claude_code.core.json_types import load_json_value
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 from tests.wire_payload import (
     decode_object,
     object_array,
@@ -24,7 +24,7 @@ def test_aider_receives_native_files_and_a_private_credential_reference(
     key_names: list[str] = []
     launch_ids: list[str] = []
 
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         settings_path = Path(env["AIDER_MODEL_SETTINGS_FILE"])
         metadata_path = Path(env["AIDER_MODEL_METADATA_FILE"])
         settings = object_array(load_json_value(settings_path.read_text()))
@@ -45,7 +45,7 @@ def test_aider_receives_native_files_and_a_private_credential_reference(
         launch_id = object_payload(
             object_payload(object_payload(bare)["extra_params"])["extra_headers"]
         )["x-fcc-launch-id"]
-        assert launch_id
+        assert string_payload(launch_id) != ""
         launch_ids.append(string_payload(launch_id))
         assert all(
             object_payload(object_payload(entry)["extra_params"])["extra_headers"]

@@ -78,7 +78,7 @@ class GeminiStream:
     def feed(self, payload: JsonObject) -> list[str]:
         if self.completed:
             raise conversion_failure("Gemini emitted content after completion")
-        if payload.get("error"):
+        if bool(payload.get("error")):
             error = payload["error"]
             if not isinstance(error, dict):
                 raise conversion_failure("Gemini returned a malformed error")
@@ -103,7 +103,7 @@ class GeminiStream:
         candidates = payload.get("candidates", [])
         if not isinstance(candidates, list) or len(candidates) > 1:
             raise conversion_failure("Gemini returned an unexpected candidate count")
-        if self._reason is not None and candidates:
+        if self._reason is not None and len(candidates) > 0:
             raise conversion_failure("Gemini emitted candidates after finishReason")
         events: list[str] = []
         if self._output is not None and not self._started:
@@ -116,7 +116,7 @@ class GeminiStream:
                 raise conversion_failure(
                     "Gemini returned an unexpected candidate index"
                 )
-            if reason := candidate.get("finishReason"):
+            if bool(reason := candidate.get("finishReason")):
                 if isinstance(reason, float) and reason.is_integer():
                     reason = int(reason)
                 if not isinstance(reason, str) and type(reason) is not int:
@@ -136,7 +136,7 @@ class GeminiStream:
                 if self._output is None and self._continuation_context is None:
                     if "functionCall" in raw:
                         try:
-                            Part.model_validate(raw)
+                            _ = Part.model_validate(raw)
                         except ValueError as error:
                             raise conversion_failure(
                                 "Gemini returned an unsupported partial function call"
@@ -157,7 +157,7 @@ class GeminiStream:
                         "Gemini native state exceeded the replay retention limit"
                     )
                 if (
-                    self._parts
+                    len(self._parts) > 0
                     and set(saved) <= {"text", "thought"}
                     and set(self._parts[-1]) <= {"text", "thought"}
                     and isinstance(saved.get("text"), str)
@@ -173,7 +173,7 @@ class GeminiStream:
                 if self._output is None:
                     continue
                 if part.text is not None:
-                    if not part.text:
+                    if part.text == "":
                         continue
                     if part.thought and self._include_thoughts:
                         events.extend(self._output.ensure_reasoning_block())
@@ -200,15 +200,19 @@ class GeminiStream:
                         self._output.emit_complete_tool(
                             self._tool_index,
                             CompletedToolCall(
-                                call.id or f"call_{uuid4().hex}", call.name, arguments
+                                call.id
+                                if call.id not in (None, "")
+                                else f"call_{uuid4().hex}",
+                                call.name,
+                                arguments,
                             ),
                         )
                     )
                     self._tool_index += 1
                 elif part.inline_data is not None or part.function_response is not None:
                     raise conversion_failure("Gemini returned unsupported model output")
-        if not candidates and json_object(payload.get("promptFeedback", {})).get(
-            "blockReason"
+        if len(candidates) == 0 and bool(
+            json_object(payload.get("promptFeedback", {})).get("blockReason")
         ):
             raise conversion_failure("Gemini blocked the input prompt")
         if self._output is None:
@@ -219,10 +223,10 @@ class GeminiStream:
                     for part in json_objects(
                         json_object(candidate.get("content", {})).get("parts", [])
                     ):
-                        part.pop("thoughtSignature", None)
+                        _ = part.pop("thoughtSignature", None)
                     content = candidate.get("content")
                     if isinstance(content, dict):
-                        content.setdefault("role", "model")
+                        _ = content.setdefault("role", "model")
                         content["parts"] = [
                             part
                             for part in json_objects(content.get("parts", []))
@@ -236,9 +240,9 @@ class GeminiStream:
                                 )
                             )
                         ]
-                        if not content["parts"]:
-                            candidate.pop("content")
-                    if candidate.get("finishReason"):
+                        if len(content["parts"]) == 0:
+                            del candidate["content"]
+                    if bool(candidate.get("finishReason")):
                         self._terminal = deepcopy(result)
                         if not any(
                             part.get("thoughtSignature") for part in self._parts
@@ -247,15 +251,15 @@ class GeminiStream:
                         terminal_candidate = json_object(
                             json_array(self._terminal["candidates"])[0]
                         )
-                        terminal_candidate.pop("content", None)
-                        candidate.pop("finishReason")
+                        _ = terminal_candidate.pop("content", None)
+                        del candidate["finishReason"]
                 if not any(
                     json_object(candidate.get("content", {})).get("parts")
                     for candidate in json_objects(result.get("candidates", []))
                 ):
                     return []
             return [gemini_frame(result)]
-        return [event for event in events if event]
+        return [event for event in events if event != ""]
 
     def finish(self) -> list[str]:
         if self._reason is None:
@@ -275,23 +279,21 @@ class GeminiStream:
             raise conversion_failure(f"Gemini generation failed with {self._reason}")
         events: list[str] = []
         if any(part.get("thoughtSignature") for part in self._parts):
+            defaults = {
+                name: self._tool_defaults[name]
+                for part in self._parts
+                if isinstance(
+                    name := json_object(part.get("functionCall", {})).get("name"),
+                    str,
+                )
+                and name in self._tool_defaults
+                and bool(self._tool_defaults[name])
+            }
             carrier = (encode_gemini_replay if self._output is None else encode_replay)(
                 ReplayRecord(
                     self._origin,
                     {"role": "model", "parts": self._parts},
-                    tool_defaults={
-                        name: self._tool_defaults[name]
-                        for part in self._parts
-                        if isinstance(
-                            name := json_object(part.get("functionCall", {})).get(
-                                "name"
-                            ),
-                            str,
-                        )
-                        and name in self._tool_defaults
-                        and self._tool_defaults[name]
-                    }
-                    or None,
+                    tool_defaults=defaults if len(defaults) > 0 else None,
                     continuation=ContinuationReplay(self._continuation_context)
                     if self._continuation_context is not None
                     else None,
@@ -327,7 +329,7 @@ class GeminiStream:
             else "refusal"
             if self._reason != "STOP"
             else "tool_use"
-            if self._tool_index
+            if self._tool_index != 0
             else "end_turn"
         )
         events.extend(

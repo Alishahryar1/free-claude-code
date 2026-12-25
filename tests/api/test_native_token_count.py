@@ -10,13 +10,18 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from free_claude_code.application.routing import ModelRouter
+from free_claude_code.application.routing import ModelRouter, ResolvedModelRoute
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import get_token_count
-from free_claude_code.core.anthropic.tokens import CountMessages
+from free_claude_code.core.anthropic.tokens import (
+    CountMessages,
+    CountSystem,
+    CountTools,
+)
 from free_claude_code.core.json_types import JsonObject
 from tests.api.support import create_test_app, provider_manager_for_app
+from tests.assertions import cancel_and_assert_cancelled
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -121,7 +126,7 @@ def test_native_count_rejects_bad_shapes_and_releases_lease(
             "/v1/messages/count_tokens", json={**count_body(), **update}
         )
     assert response.status_code == status, response.text
-    assert manager._current.active_leases == 0
+    assert manager.active_leases_by_generation() == {}
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), "\ud800"])
@@ -135,7 +140,7 @@ def test_native_count_rejects_non_finite_or_non_utf8_json(value: float | str) ->
         )
     assert response.status_code == 400, response.text
     assert response.json()["error"]["type"] == "invalid_request_error"
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 def test_native_count_proxy_auth_and_local_estimator_failure_release() -> None:
@@ -169,14 +174,12 @@ def test_native_count_proxy_auth_and_local_estimator_failure_release() -> None:
     assert accepted.status_code == 200, accepted.text
     assert failed.status_code == 500, failed.text
     assert "private-estimate-token" not in str(error_log.call_args_list)
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 def test_native_count_estimator_receives_payload_without_mutation_and_traces_alias() -> (
     None
 ):
-    from free_claude_code.application.routing import ModelRouter
-
     body = count_body()
     object_array(body["tools"])[0]["api_key"] = "private-tool-option"
     original = deepcopy(body)
@@ -184,13 +187,11 @@ def test_native_count_estimator_receives_payload_without_mutation_and_traces_ali
     resolutions = []
     resolve = ModelRouter.resolve
 
-    def record_resolve(router: ModelRouter, model: str):
+    def record_resolve(router: ModelRouter, model: str) -> ResolvedModelRoute:
         resolutions.append(model)
         return resolve(router, model)
 
-    def count(
-        messages: CountMessages, system: list[JsonObject], tools: list[JsonObject]
-    ):
+    def count(messages: CountMessages, system: CountSystem, tools: CountTools) -> int:
         captured.append(
             (
                 [message.model_dump() for message in messages],
@@ -223,7 +224,7 @@ def test_native_count_estimator_receives_payload_without_mutation_and_traces_ali
     assert route["provider_model_ref"] == "anthropic/selected"
     assert route["gateway_model"] == body["model"]
     render: Callable[[], JsonObject] = next(
-        call.args[0] for call in trace.call_args_list if call.args
+        call.args[0] for call in trace.call_args_list if len(call.args) > 0
     )
     snapshot = object_payload(render()["snapshot"])
     assert object_array(snapshot["tools"])[0]["api_key"] == "<redacted>"
@@ -239,16 +240,16 @@ async def test_native_count_retains_generation_while_waiting_for_encoder(
     entered = asyncio.Event()
     proceed = asyncio.Event()
 
-    async def wait(lease: object):
+    async def wait(lease: object) -> None:
         entered.set()
         await proceed.wait()
 
-    async def commit():
+    async def commit() -> None:
         pass
 
     app = create_test_app(Settings(MODEL="anthropic/selected"))
     manager = provider_manager_for_app(app)
-    old_generation = manager._current
+    old_generation = manager.current_generation_id
     try:
         with patch.object(ProviderGenerationLease, "wait_for_token_estimation", wait):
             async with httpx.AsyncClient(
@@ -259,17 +260,14 @@ async def test_native_count_retains_generation_while_waiting_for_encoder(
                 )
                 await asyncio.wait_for(entered.wait(), 2)
                 await manager.replace(Settings(MODEL="nvidia_nim/other"), commit=commit)
-                assert old_generation.active_leases == 1
+                assert manager.active_leases_by_generation() == {old_generation: 1}
                 if cancel:
-                    task.cancel()
-                    with pytest.raises(asyncio.CancelledError):
-                        await task
+                    await cancel_and_assert_cancelled(task)
                 else:
                     proceed.set()
                     response = await asyncio.wait_for(task, 2)
                     assert response.status_code == 200, response.text
-        assert old_generation.active_leases == 0
-        assert manager._current.active_leases == 0
+        assert manager.active_leases_by_generation() == {}
     finally:
         proceed.set()
         await manager.close()

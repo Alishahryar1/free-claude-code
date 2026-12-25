@@ -22,11 +22,11 @@ pytestmark = [pytest.mark.live, pytest.mark.smoke_target("providers")]
 
 def test_model_mapping_configuration_is_consistent(smoke_config: SmokeConfig) -> None:
     models = smoke_config.provider_models()
-    if not models:
+    if len(models) == 0:
         pytest.skip("no configured provider models with usable credentials/base URLs")
     for provider_model in models:
         assert "/" in provider_model.full_model
-        assert provider_model.model_name
+        assert provider_model.model_name != ""
 
 
 def test_mixed_provider_model_mapping_when_configured(

@@ -1,29 +1,31 @@
 """Tests for the Featherless AI OpenAI-chat provider profile."""
 
-from typing import Any
-from unittest.mock import AsyncMock, patch
+from functools import partial
+from unittest.mock import patch
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
+from openai import InternalServerError
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import FEATHERLESS_DEFAULT_BASE
-from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.mock_calls import keyword_arguments
+from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload, string_payload
 
@@ -45,23 +47,17 @@ def featherless_provider() -> OpenAIChatProvider:
     )
 
 
-def _request(**overrides: Any) -> MessagesRequest:
-    payload: dict[str, Any] = {
-        "model": _MODEL,
-        "messages": [{"role": "user", "content": "Hello"}],
-    }
-    payload.update(overrides)
-    return MessagesRequest.model_validate(payload)
+_request = partial(minimal_messages_request, _MODEL)
 
 
 def _catalog_model(
     model_id: str = _MODEL,
     *,
-    tool_use: object = True,
-    gated: object = False,
-    available: object = True,
-    image_input: object = False,
-) -> dict[str, object]:
+    tool_use: JsonValue = True,
+    gated: JsonValue = False,
+    available: JsonValue = True,
+    image_input: JsonValue = False,
+) -> JsonObject:
     return {
         "id": model_id,
         "features": {
@@ -74,10 +70,10 @@ def _catalog_model(
 
 
 def _page(
-    page: object,
-    total_pages: object,
-    models: list[dict[str, object]],
-) -> dict[str, object]:
+    page: JsonValue,
+    total_pages: JsonValue,
+    models: list[JsonObject],
+) -> JsonObject:
     return {
         "data": models,
         "pagination": {
@@ -120,10 +116,7 @@ def test_build_request_body_preserves_shared_chat_contract(
         ],
     )
 
-    body = featherless_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(featherless_provider, request)
 
     assert body["model"] == _MODEL
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -155,10 +148,7 @@ def test_build_request_body_encodes_documented_thinking_control(
     reasoning: ReasoningPolicy,
     enabled: bool,
 ) -> None:
-    body = featherless_provider._chat._build_request_body(
-        _request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(featherless_provider, _request(), reasoning=reasoning)
 
     assert body["extra_body"] == {"chat_template_kwargs": {"enable_thinking": enabled}}
 
@@ -166,9 +156,8 @@ def test_build_request_body_encodes_documented_thinking_control(
 def test_build_request_body_omits_thinking_control_for_provider_default(
     featherless_provider: OpenAIChatProvider,
 ) -> None:
-    body = featherless_provider._chat._build_request_body(
-        _request(),
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        featherless_provider, _request(), reasoning=ReasoningPolicy.provider_default()
     )
 
     assert "extra_body" not in body
@@ -185,7 +174,7 @@ def test_build_request_body_rejects_caller_reasoning_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override reasoning"):
-        featherless_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+        _ = messages_chat_body(featherless_provider, request, reasoning=REASONING_ON)
 
 
 def test_build_request_body_replays_reasoning_and_tool_history(
@@ -220,10 +209,7 @@ def test_build_request_body_replays_reasoning_and_tool_history(
         ]
     )
 
-    body = featherless_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(featherless_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",
@@ -249,35 +235,37 @@ def test_build_request_body_replays_reasoning_and_tool_history(
 
 @pytest.mark.asyncio
 async def test_catalog_fetches_all_pages_filters_strictly_and_deduplicates_overlap(
-    monkeypatch: pytest.MonkeyPatch,
     featherless_provider: OpenAIChatProvider,
 ) -> None:
-    mock_get = AsyncMock(
-        side_effect=[
-            _page(
-                1,
-                2,
-                [
-                    _catalog_model(image_input=True),
-                    _catalog_model("gated", gated=True),
-                    _catalog_model("unavailable", available=False),
-                ],
-            ),
-            _page(
-                2,
-                2,
-                [
-                    _catalog_model(),
-                    _catalog_model("plain-agent"),
-                    _catalog_model("no-tools", tool_use=False),
-                ],
-            ),
-        ]
+    first = httpx2.Response(
+        200,
+        json=_page(
+            1,
+            2,
+            [
+                _catalog_model(image_input=True),
+                _catalog_model("gated", gated=True),
+                _catalog_model("unavailable", available=False),
+            ],
+        ),
     )
-    monkeypatch.setattr(featherless_provider._client, "get", mock_get)
+    second = httpx2.Response(
+        200,
+        json=_page(
+            2,
+            2,
+            [
+                _catalog_model(),
+                _catalog_model("plain-agent"),
+                _catalog_model("no-tools", tool_use=False),
+            ],
+        ),
+    )
 
     with patch("free_claude_code.providers.admission.trace_event") as trace:
-        model_infos = await featherless_provider.list_model_infos()
+        model_infos = await list_models_with_responses(
+            featherless_provider, first, second
+        )
 
     assert model_infos == frozenset(
         {
@@ -293,14 +281,9 @@ async def test_catalog_fetches_all_pages_filters_strictly_and_deduplicates_overl
             ),
         }
     )
-    assert mock_get.await_count == 2
-    for index, call in enumerate(
-        mock_get.await_args_list,
-        start=1,
-    ):
-        assert call.args == ("/models",)
-        assert call.kwargs["cast_to"] is object
-        assert call.kwargs["options"]["params"] == {
+    for index, request in enumerate((first.request, second.request), start=1):
+        assert request.url.path == "/v1/models"
+        assert dict(request.url.params) == {
             "capabilities": "chat,tool-use",
             "available_on_current_plan": "true",
             "status": "active",
@@ -336,58 +319,38 @@ async def test_catalog_fetches_all_pages_filters_strictly_and_deduplicates_overl
 )
 @pytest.mark.asyncio
 async def test_catalog_rejects_missing_or_wrong_typed_metadata_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     featherless_provider: OpenAIChatProvider,
-    model: dict[str, object],
+    model: JsonObject,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        featherless_provider._client,
-        "get",
-        AsyncMock(return_value=_page(1, 1, [model])),
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await featherless_provider.list_model_infos()
+        await list_models_with_responses(
+            featherless_provider, httpx2.Response(200, json=_page(1, 1, [model]))
+        )
 
 
 @pytest.mark.asyncio
 async def test_catalog_validates_overlapping_records_before_deduplicating(
-    monkeypatch: pytest.MonkeyPatch,
     featherless_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        featherless_provider._client,
-        "get",
-        AsyncMock(
-            side_effect=[
-                _page(1, 2, [_catalog_model()]),
-                _page(2, 2, [{"id": _MODEL}]),
-            ]
-        ),
-    )
-
     with pytest.raises(ModelListResponseError, match=r"features\.tool_use as bool"):
-        await featherless_provider.list_model_infos()
+        await list_models_with_responses(
+            featherless_provider,
+            httpx2.Response(200, json=_page(1, 2, [_catalog_model()])),
+            httpx2.Response(200, json=_page(2, 2, [{"id": _MODEL}])),
+        )
 
 
 @pytest.mark.parametrize("image_input", [None, "yes", 1, []])
 @pytest.mark.asyncio
 async def test_catalog_degrades_invalid_optional_image_capability_to_unknown(
-    monkeypatch: pytest.MonkeyPatch,
     featherless_provider: OpenAIChatProvider,
-    image_input: object,
+    image_input: JsonValue,
 ) -> None:
     model = _catalog_model(image_input=image_input)
-    monkeypatch.setattr(
-        featherless_provider._client,
-        "get",
-        AsyncMock(return_value=_page(1, 1, [model])),
-    )
-
-    assert await featherless_provider.list_model_infos() == frozenset(
-        {ProviderModelInfo(_MODEL)}
-    )
+    assert await list_models_with_responses(
+        featherless_provider, httpx2.Response(200, json=_page(1, 1, [model]))
+    ) == frozenset({ProviderModelInfo(_MODEL)})
 
 
 @pytest.mark.parametrize(
@@ -401,20 +364,18 @@ async def test_catalog_degrades_invalid_optional_image_capability_to_unknown(
 )
 @pytest.mark.asyncio
 async def test_catalog_rejects_invalid_pagination_metadata(
-    monkeypatch: pytest.MonkeyPatch,
     featherless_provider: OpenAIChatProvider,
-    current_page: object,
-    total_pages: object,
+    current_page: JsonValue,
+    total_pages: JsonValue,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        featherless_provider._client,
-        "get",
-        AsyncMock(return_value=_page(current_page, total_pages, [_catalog_model()])),
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await featherless_provider.list_model_infos()
+        await list_models_with_responses(
+            featherless_provider,
+            httpx2.Response(
+                200, json=_page(current_page, total_pages, [_catalog_model()])
+            ),
+        )
 
 
 @pytest.mark.parametrize(
@@ -426,75 +387,42 @@ async def test_catalog_rejects_invalid_pagination_metadata(
 )
 @pytest.mark.asyncio
 async def test_catalog_rejects_inconsistent_later_page_metadata(
-    monkeypatch: pytest.MonkeyPatch,
     featherless_provider: OpenAIChatProvider,
-    second_page: dict[str, object],
+    second_page: JsonObject,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        featherless_provider._client,
-        "get",
-        AsyncMock(
-            side_effect=[
-                _page(1, 2, [_catalog_model()]),
-                second_page,
-            ]
-        ),
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await featherless_provider.list_model_infos()
+        await list_models_with_responses(
+            featherless_provider,
+            httpx2.Response(200, json=_page(1, 2, [_catalog_model()])),
+            httpx2.Response(200, json=second_page),
+        )
 
 
 @pytest.mark.asyncio
 async def test_later_page_failure_cannot_return_a_partial_catalog(
-    monkeypatch: pytest.MonkeyPatch,
     featherless_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        featherless_provider._client,
-        "get",
-        AsyncMock(
-            side_effect=[
-                _page(1, 2, [_catalog_model()]),
-                RuntimeError("page two failed"),
-            ]
-        ),
-    )
-
-    with pytest.raises(RuntimeError, match="page two failed"):
-        await featherless_provider._fetch_models_payload()
+    with pytest.raises(InternalServerError, match="page two failed"):
+        await list_models_with_responses(
+            featherless_provider,
+            httpx2.Response(200, json=_page(1, 2, [_catalog_model()])),
+            httpx2.Response(503, json={"error": {"message": "page two failed"}}),
+        )
 
 
 @pytest.mark.asyncio
-async def test_catalog_uses_documented_url_query_and_bearer_auth(
-    featherless_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        page = int(request.url.params["page"])
-        return httpx2.Response(
-            200,
-            json=_page(
-                page,
-                2,
-                [_catalog_model(_MODEL if page == 1 else "second-agent")],
-            ),
-        )
-
-    await featherless_provider._client.close()
-    featherless_provider._client = AsyncOpenAI(
-        api_key="wire-featherless-key",
-        base_url=FEATHERLESS_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_catalog_uses_documented_url_query_and_bearer_auth() -> None:
+    provider = profiled_provider(
+        "featherless",
+        make_provider_config(
+            api_key="wire-featherless-key", base_url=FEATHERLESS_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await featherless_provider.list_model_infos()
-    finally:
-        await featherless_provider.cleanup()
+    first = httpx2.Response(200, json=_page(1, 2, [_catalog_model()]))
+    second = httpx2.Response(200, json=_page(2, 2, [_catalog_model("second-agent")]))
+
+    model_infos = await list_models_with_responses(provider, first, second)
 
     assert model_infos == frozenset(
         {
@@ -508,7 +436,7 @@ async def test_catalog_uses_documented_url_query_and_bearer_auth(
             ),
         }
     )
-    assert len(requests) == 2
+    requests = (first.request, second.request)
     assert [request.url.params["page"] for request in requests] == ["1", "2"]
     for request in requests:
         assert str(request.url.copy_remove_param("page")).startswith(

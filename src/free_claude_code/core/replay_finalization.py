@@ -3,7 +3,8 @@
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 
-from .continuation_request import ContinuationRequest
+from .chat_completions.response import chat_delta
+from .continuation_request import gemini_continuation
 from .history_replay import (
     HistoryReplayError,
     decode_gemini_replay,
@@ -15,9 +16,11 @@ from .history_replay import (
 from .json_types import (
     DecimalJsonObject,
     JsonObject,
-    json_array,
+    json_array_or_empty,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
 )
 from .recovery_limits import RECOVERY_RETENTION_BYTES
 from .stream_recovery import DeliveredPrefix
@@ -32,13 +35,13 @@ def _carrier_fields(
             yield block, "data"
         elif block.get("type") == "thinking":
             yield block, "signature"
-    response = json_object(payload.get("response") or {})
-    for item in [payload.get("item"), *json_array(response.get("output") or [])]:
+    response = json_object_or_empty(payload.get("response"))
+    for item in [payload.get("item"), *json_array_or_empty(response.get("output"))]:
         if isinstance(item, dict) and item.get("type") == "reasoning":
             yield item, "encrypted_content"
-    for choice in json_objects(payload.get("choices") or []):
-        delta = json_object(choice.get("delta") or {})
-        for detail in json_array(delta.get("reasoning_details") or []):
+    for choice in json_objects_or_empty(payload.get("choices")):
+        delta = chat_delta(choice)
+        for detail in json_array_or_empty(delta.get("reasoning_details")):
             if isinstance(detail, dict) and detail.get("type") == "reasoning.encrypted":
                 yield detail, "data"
     for candidate in json_objects(payload.get("candidates", [])):
@@ -81,8 +84,8 @@ def finalize_replay(
                 "The public response cannot be retained for continuation replay."
             )
         # These calls are completed output. Their results arrive next turn.
-        history = ContinuationRequest("gemini").history(
-            seed, {"model": record.origin.model}, allow_pending_calls=True
+        history = gemini_continuation(
+            seed, record.origin.model, allow_pending_calls=True
         )
         if len(history) != 1:
             raise HistoryReplayError(
