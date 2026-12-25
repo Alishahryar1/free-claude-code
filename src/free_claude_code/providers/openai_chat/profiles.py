@@ -736,6 +736,28 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             optional_sequence_items=(("supported_endpoint_types", "openai"),),
         ),
     ),
+    # Sidehop documents every effort level and rejects any other value. Its catalog
+    # also lists decision models, and chat models without tool calling.
+    "sidehop": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "SIDEHOP",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(
+            _ALL_EFFORTS,
+            disabled_value="none",
+            enabled_value="medium",
+        ),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            required_path_values=(
+                (("endpoint",), ("/v1/chat/completions",)),
+                (("capabilities", "tool_calls"), (True,)),
+            ),
+            context_window_tokens_path=("context_length",),
+        ),
+    ),
     # Measured against api.atlascloud.ai/v1 across DeepSeek, GLM, Kimi, Qwen, MiniMax,
     # OpenAI, Anthropic, Google and xAI models: only ``high`` and ``xhigh`` are
     # accepted by every model (``none`` is a 400 for glm-5.3, minimax-m2.7 and

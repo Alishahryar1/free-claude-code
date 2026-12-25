@@ -350,6 +350,13 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "Keys start with ci_live_; create one at cheaperinference.com/signup."
         ),
     },
+    "SIDEHOP_API_KEY": {
+        "label": "Sidehop API Keys",
+        "description": (
+            "Sidehop OpenAI-compatible API key for api.sidehop.com/v1. "
+            "Create one at sidehop.com/dashboard/keys."
+        ),
+    },
 }
 
 
