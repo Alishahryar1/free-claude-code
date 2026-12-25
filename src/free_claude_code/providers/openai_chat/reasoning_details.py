@@ -354,16 +354,22 @@ def _native_record(group: _ReasoningGroup) -> JsonObject:
 
 
 def hide_readable_reasoning(delta: JsonObject) -> None:
-    """Drop reasoning text from a native delta, keeping opaque replay records."""
+    """Drop reasoning text from a native delta, keeping opaque replay state."""
     for key in ("reasoning_content", "reasoning"):
         _ = delta.pop(key, None)
     details = delta.pop("reasoning_details", None)
     if not isinstance(details, list):
         return
-    opaque = [
+    opaque: list[JsonValue] = [
         detail
+        if _is_opaque_detail(detail)
+        else {
+            key: value
+            for key, value in detail.items()
+            if key not in {"text", "summary", "content", "reasoning"}
+        }
         for detail in details
-        if isinstance(detail, dict) and _is_opaque_detail(detail)
+        if isinstance(detail, dict) and len(_reasoning_detail_opaque(detail)) > 0
     ]
     if len(opaque) > 0:
         delta["reasoning_details"] = opaque

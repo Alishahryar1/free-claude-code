@@ -9,6 +9,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue, wire_field
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
@@ -160,9 +161,13 @@ class OpenAIChatProfile:
         else:
             forced = choice == "required"
         if forced:
-            raise InvalidRequestError(
+            # An ExecutionFailure lets a configured fallback model take over.
+            raise ExecutionFailure(
+                FailureKind.INVALID_REQUEST,
+                400,
                 f"{self.provider_name} model {model} cannot be forced to call a "
-                "tool. Use an automatic tool_choice or another model."
+                "tool. Use an automatic tool_choice or another model.",
+                False,
             )
 
     def apply_reasoning(

@@ -1,13 +1,18 @@
 """Tests for the Sidehop OpenAI-chat profile and catalog."""
 
 import json
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import httpx2
 import pytest
 
-from free_claude_code.application.errors import InvalidRequestError
+from free_claude_code.application.model_fallback import stream_model_candidates
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.routing import (
+    ProviderModelCandidate,
+    ProviderModelTarget,
+)
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
@@ -16,10 +21,17 @@ from free_claude_code.config.provider_catalog import (
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.stream_delivery import (
+    StreamDeliveryState,
+    bind_stream_delivery,
+)
+from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.history_support import history_harness
@@ -243,10 +255,54 @@ _WIRES = ["messages", "responses", "chat", "gemini"]
 async def test_rejects_forced_tool_call_the_model_treats_as_optional(
     wire: str, forced: str, model: str
 ) -> None:
-    with pytest.raises(InvalidRequestError, match=f"{model} cannot be forced"):
+    with pytest.raises(ExecutionFailure, match=f"{model} cannot be forced") as raised:
         _ = await _run(
             wire, _tool_request(wire, model, forced=forced), {"content": "No tool."}
         )
+    assert raised.value.kind is FailureKind.INVALID_REQUEST
+    assert raised.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_forced_tool_call_falls_back_to_a_model_that_honors_it() -> None:
+    models = ("glm-5.4", "glm-5.3")
+    state = StreamDeliveryState()
+    async with history_harness(
+        "chat",
+        lambda _bodies: (200, _chat_events({"content": "Done."})),
+        chat_provider_factory=_provider,
+    ) as (_, bodies, provider):
+
+        async def open_candidate(
+            index: int,
+            _candidate: ProviderModelCandidate,
+            _continuation: ContinuationSeed | None,
+        ) -> AsyncIterator[StreamOutput]:
+            request = _tool_request("chat", models[index], forced="any")
+            return stream_provider_request(provider, "chat", request)
+
+        with bind_stream_delivery(state):
+            frames = [
+                frame
+                async for output in stream_model_candidates(
+                    tuple(
+                        ProviderModelCandidate(
+                            ProviderModelTarget("sidehop", model, f"sidehop/{model}")
+                        )
+                        for model in models
+                    ),
+                    open_candidate,
+                    get_delivery=lambda: state,
+                    request_id="sidehop-forced-tool",
+                    wire_api="chat",
+                )
+                for frame in output.frames
+            ]
+
+    assert [(body["model"], body["tool_choice"]) for body in bodies] == [
+        ("glm-5.3", "required")
+    ]
+    assert "Done." in "".join(frames)
 
 
 @pytest.mark.asyncio
@@ -282,7 +338,7 @@ async def test_allowed_tools_is_rejected_only_when_required(mode: str) -> None:
     request = request.model_copy(update={"tool_choice": choice})
 
     if mode == "required":
-        with pytest.raises(InvalidRequestError, match="cannot be forced"):
+        with pytest.raises(ExecutionFailure, match="cannot be forced"):
             _ = await _run("chat", request, {"content": "No tool."})
         return
     bodies, _ = await _run("chat", request, {"content": "Done."})

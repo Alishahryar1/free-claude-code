@@ -76,12 +76,15 @@ async def test_direct_chat_preserves_native_request_and_stream_through_sdk() -> 
 @pytest.mark.parametrize("off", [False, True])
 async def test_direct_chat_hides_readable_reasoning_when_off(off: bool) -> None:
     encrypted: JsonObject = {"type": "reasoning.encrypted", "data": "opaque"}
+    signature: JsonObject = {"type": "reasoning.text", "signature": "s2", "index": 1}
     readable: JsonObject = {
         "reasoning": "Thought A.",
         "reasoning_content": "Thought B.",
         "reasoning_details": [
             {"type": "reasoning.text", "text": "Thought C."},
             {"type": "reasoning.summary", "summary": "Thought D."},
+            {"type": "reasoning.text", "text": "Thought E.", "signature": "s1"},
+            signature,
             encrypted,
         ],
     }
@@ -116,6 +119,14 @@ async def test_direct_chat_hides_readable_reasoning_when_off(off: bool) -> None:
         for chunk in chunks[:-1]
     ]
     assert deltas == [
-        {"reasoning_details": [encrypted]} if off else readable,
+        {
+            "reasoning_details": [
+                {"type": "reasoning.text", "signature": "s1"},
+                signature,
+                encrypted,
+            ]
+        }
+        if off
+        else readable,
         {"content": "Answer."},
     ]
