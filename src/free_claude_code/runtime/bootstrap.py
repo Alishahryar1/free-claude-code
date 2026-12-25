@@ -1,6 +1,7 @@
 """Single production composition root for the FCC server."""
 
 import os
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,7 +28,7 @@ from free_claude_code.providers.openai_codex.auth import OpenAIAuthManager
 from free_claude_code.providers.runtime.runtime import ProviderRuntime, create_provider
 
 if TYPE_CHECKING:
-    from free_claude_code.providers.admission import ProviderAdmissionController
+    from free_claude_code.providers.admission import ProviderAdmission
     from free_claude_code.providers.runtime.factory import ProviderFactory
 
 from .application import ApplicationRuntime, RestartCallback
@@ -52,7 +53,7 @@ def build_asgi_app(
         level=settings.log_level,
         verbose_third_party=settings.log_raw_api_payloads,
     )
-    openai_auth = OpenAIAuthManager(proxy=settings.openai_proxy)
+    openai_auth = OpenAIAuthManager(proxy=settings.providers["openai"].proxy)
     copilot_auth = CopilotAuthManager()
     copilot_factory = partial(_load_copilot_provider, auth=copilot_auth)
     openai_factory = partial(_load_openai_provider, auth=openai_auth)
@@ -96,6 +97,7 @@ def build_asgi_app(
     services = ApiServices(
         requests=provider_manager,
         admin=runtime,
+        integrations=runtime.integrations,
         tasks=runtime,
         web_tools=HTTPWebToolsClient(),
         code=code_service,
@@ -109,7 +111,7 @@ def _load_openai_provider(*, auth: OpenAIAuthManager) -> ProviderFactory:
     def construct(
         config: ProviderConfig,
         _settings: Settings,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
         return OpenAICodexProvider(
@@ -125,7 +127,7 @@ def _load_copilot_provider(*, auth: CopilotAuthManager) -> ProviderFactory:
     def construct(
         config: ProviderConfig,
         _settings: Settings,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
         return GitHubCopilotProvider(
@@ -139,7 +141,7 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
     if not settings.voice_note_enabled:
         return None
 
-    def load():
+    def load() -> Callable[[], Transcriber]:
         if settings.whisper_device == "nvidia_nim":
             from free_claude_code.providers.nvidia_nim.voice import NvidiaNimTranscriber
 
@@ -147,7 +149,7 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
                 NvidiaNimTranscriber,
                 model=settings.whisper_model,
                 api_key=_required_voice_key(
-                    first_api_key(settings.nvidia_nim_api_keys)
+                    first_api_key(settings.providers["nvidia_nim"].api_keys)
                 ),
             )
         from free_claude_code.messaging.transcription import TranscriptionService
@@ -156,7 +158,9 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
             TranscriptionService,
             model=settings.whisper_model,
             device=settings.whisper_device,
-            huggingface_api_key=first_api_key(settings.huggingface_api_keys),
+            huggingface_api_key=first_api_key(
+                settings.providers["huggingface"].api_keys
+            ),
         )
 
     constructor = await run_sync_owned(load)

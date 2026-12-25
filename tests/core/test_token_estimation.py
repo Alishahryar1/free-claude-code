@@ -83,11 +83,10 @@ def test_estimate_text_tokens_falls_back_to_character_ratio(
 
 
 def test_encoder_execution_errors_are_not_hidden() -> None:
-    encoder = MagicMock()
-    encoder.encode.side_effect = RuntimeError("encode failed")
+    encoder = MagicMock(encode=MagicMock(side_effect=RuntimeError("encode failed")))
 
     with (
         patch.object(token_estimation, "_ENCODER", encoder),
         pytest.raises(RuntimeError, match="encode failed"),
     ):
-        token_estimation.estimate_text_tokens("hello")
+        _ = token_estimation.estimate_text_tokens("hello")

@@ -11,7 +11,6 @@ from free_claude_code.core.openai_responses import (
     ResponsesProviderStream,
     ResponsesStreamFailure,
     ResponsesToolEventAdapter,
-    format_response_sse_event,
 )
 
 
@@ -21,18 +20,9 @@ class ResponsesStreamPresenter(Protocol):
     @property
     def completed(self) -> bool: ...
 
-    @property
-    def terminal_failure_completes_wire(self) -> bool: ...
-
     def start(self) -> Iterable[str]: ...
 
     def feed(self, event_type: str, payload: JsonObject) -> Iterable[str]: ...
-
-    def terminal_failure(
-        self,
-        raw_error: Exception,
-        failure: ExecutionFailure,
-    ) -> Iterable[str]: ...
 
     def failure_payload(
         self, raw_error: Exception, failure: ExecutionFailure
@@ -49,23 +39,11 @@ class MessagesResponsesPresenter:
     def completed(self) -> bool:
         return self._stream.completed
 
-    @property
-    def terminal_failure_completes_wire(self) -> bool:
-        return False
-
     def start(self) -> Iterable[str]:
         return self._stream.start()
 
     def feed(self, event_type: str, payload: JsonObject) -> Iterable[str]:
         return self._stream.feed(event_type, payload)
-
-    def terminal_failure(
-        self,
-        raw_error: Exception,
-        failure: ExecutionFailure,
-    ) -> Iterable[str]:
-        del raw_error, failure
-        return self._stream.ledger.close_unclosed_blocks()
 
     def failure_payload(self, raw_error: Exception, failure: ExecutionFailure) -> None:
         return None
@@ -84,10 +62,6 @@ class NativeResponsesPresenter:
     def completed(self) -> bool:
         return self._relay.completed
 
-    @property
-    def terminal_failure_completes_wire(self) -> bool:
-        return True
-
     def start(self) -> Iterable[str]:
         return ()
 
@@ -98,17 +72,6 @@ class NativeResponsesPresenter:
                 for kind, value in self._tool_events.feed(event_type, payload)
             )
         return (self._relay.feed(event_type, payload),)
-
-    def terminal_failure(
-        self,
-        raw_error: Exception,
-        failure: ExecutionFailure,
-    ) -> Iterable[str]:
-        return (
-            format_response_sse_event(
-                "response.failed", self.failure_payload(raw_error, failure)
-            ),
-        )
 
     def failure_payload(
         self, raw_error: Exception, failure: ExecutionFailure

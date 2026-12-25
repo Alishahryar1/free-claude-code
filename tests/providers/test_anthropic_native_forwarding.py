@@ -6,63 +6,49 @@ evidence reach the upstream or the client unchanged.
 """
 
 import json
-from collections.abc import Iterator, Mapping
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
 
 import httpx
 import pytest
-from loguru import logger
-
-if TYPE_CHECKING:
-    from loguru import Message
 
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
-from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
-from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
+from tests.provider_calls import provider_call
+from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import object_payload
-
-
-@pytest.fixture
-def traces() -> Iterator[list[dict[str, Any]]]:
-    payloads: list[dict[str, Any]] = []
-
-    def sink(message: Message) -> None:
-        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
-        if isinstance(payload, dict):
-            payloads.append(payload)
-
-    handle = logger.add(sink, level="DEBUG")
-    try:
-        yield payloads
-    finally:
-        logger.remove(handle)
 
 
 async def _forward(
     p: AnthropicProvider,
     body: JsonObject,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
     response_model: str | None = None,
     request_headers: Mapping[str, str] | None = None,
 ) -> list[str]:
+    request = NativeMessagesRequest(body)
     with bind_stream_delivery(StreamDeliveryState()):
         return [
             frame
             async for chunk in p.stream_native_messages(
-                NativeMessagesRequest(body),
-                request_id=request_id,
-                response_model=response_model,
-                request_headers=request_headers,
+                request,
+                provider_call(
+                    response_model
+                    if response_model not in (None, "")
+                    else request.model,
+                    request_id=request_id,
+                    request_headers=request_headers,
+                ),
+                reasoning_override=None,
             )
             for frame in chunk.frames
         ]
@@ -79,10 +65,10 @@ def _stream(*chunks: bytes) -> httpx.Response:
 async def test_client_protocol_headers_reach_upstream(streaming: bool) -> None:
     received: list[httpx.Request] = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(request)
         if streaming:
-            return _stream(_sse(*_events()))
+            return _stream(messages_sse(*messages_events()))
         return httpx.Response(
             200, json={"type": "message", "content": [], "stop_reason": "end_turn"}
         )
@@ -106,8 +92,10 @@ async def test_client_protocol_headers_reach_upstream(streaming: bool) -> None:
 
 @pytest.mark.asyncio
 async def test_context_window_stop_reaches_the_client_as_a_stop() -> None:
-    def callback(request: object):
-        return _stream(_sse(*_events(stop="model_context_window_exceeded")))
+    def callback(request: object) -> httpx.Response:
+        return _stream(
+            messages_sse(*messages_events(stop="model_context_window_exceeded"))
+        )
 
     p = provider(callback)
     try:
@@ -125,15 +113,15 @@ async def test_context_window_stop_reaches_the_client_as_a_stop() -> None:
 
 @pytest.mark.asyncio
 async def test_error_event_failure_carries_upstream_evidence(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     error: JsonObject = {
         "type": "error",
         "error": {"type": "invalid_request_error", "message": "native evidence"},
     }
 
-    def callback(request: object):
-        return _stream(_sse(_events()[0], error))
+    def callback(request: object) -> httpx.Response:
+        return _stream(messages_sse(messages_events()[0], error))
 
     p = provider(callback)
     try:

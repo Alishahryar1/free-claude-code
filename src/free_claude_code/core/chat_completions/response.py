@@ -4,6 +4,7 @@ import json
 import time
 from collections.abc import Mapping
 from copy import deepcopy
+from decimal import Decimal
 from uuid import uuid4
 
 from ..failures import ExecutionFailure, FailureKind
@@ -11,11 +12,20 @@ from ..json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
     JsonObject,
+    JsonTree,
     json_array,
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
 )
+
+
+def chat_delta[T: Decimal | None](
+    choice: Mapping[str, JsonTree[T]],
+) -> dict[str, JsonTree[T]]:
+    """A stop choice can omit its delta or carry an empty placeholder."""
+    return json_object_or_empty(choice.get("delta"))
 
 
 def chat_frame(payload: JsonObject) -> str:
@@ -139,7 +149,7 @@ class NativeChatRelay:
     def feed(self, payload: JsonObject) -> str:
         if self.completed:
             raise chat_failure("Native Chat chunk arrived after completion")
-        if payload.get("error"):
+        if bool(payload.get("error")):
             raise chat_failure(
                 str(
                     json_object(payload["error"]).get(
@@ -169,7 +179,7 @@ class NativeChatRelay:
 
 
 def _append_text(previous: DecimalJsonValue, fragment: str) -> str:
-    if not previous:
+    if not bool(previous):
         return fragment
     if not isinstance(previous, str):
         raise chat_failure("Chat stream changed the type of a text field")
@@ -185,7 +195,7 @@ class ChatResponseAccumulator:
         self.completed = False
 
     def feed(self, payload: Mapping[str, DecimalJsonValue]) -> None:
-        if payload.get("error"):
+        if bool(payload.get("error")):
             raise chat_failure(
                 str(
                     json_object(payload["error"]).get(
@@ -219,24 +229,24 @@ class ChatResponseAccumulator:
                     if key not in {"delta", "logprobs"}
                 }
             )
-            if choice.get("logprobs"):
+            if bool(choice.get("logprobs")):
                 logprobs = json_object(target.setdefault("logprobs", {}))
                 for key, value in json_object(choice["logprobs"]).items():
                     if value is None:
-                        logprobs.setdefault(key, None)
+                        _ = logprobs.setdefault(key, None)
                     elif isinstance(value, list):
                         if logprobs.get(key) is None:
-                            logprobs.pop(key, None)
+                            _ = logprobs.pop(key, None)
                         json_array(logprobs.setdefault(key, [])).extend(deepcopy(value))
                     else:
                         logprobs[key] = deepcopy(value)
             message = json_object(target["message"])
-            for key, value in json_object(choice.get("delta") or {}).items():
+            for key, value in chat_delta(choice).items():
                 if value is None:
-                    message.setdefault(key, None)
+                    _ = message.setdefault(key, None)
                     continue
                 if message.get(key) is None:
-                    message.pop(key, None)
+                    _ = message.pop(key, None)
                 if key == "tool_calls":
                     calls = json_array(message.setdefault("tool_calls", []))
                     for call in json_objects(value):
@@ -270,14 +280,14 @@ class ChatResponseAccumulator:
                             if isinstance(kind, str)
                             else None
                         )
-                        previous = json_object(details[-1]) if details else {}
+                        previous = json_object(details[-1]) if len(details) > 0 else {}
                         if (
                             field is not None
                             and previous.get("type") == detail.get("type")
                             and isinstance(previous_text := previous.get(field), str)
                             and isinstance(detail_text := detail.get(field), str)
-                            and not previous.get("signature")
-                            and not detail.get("signature")
+                            and not bool(previous.get("signature"))
+                            and not bool(detail.get("signature"))
                             and all(
                                 name not in previous
                                 or name not in detail
@@ -305,7 +315,7 @@ class ChatResponseAccumulator:
                     existing = json_object(message.setdefault(key, {}))
                     for name, item in value.items():
                         if item is None:
-                            existing.setdefault(name, None)
+                            _ = existing.setdefault(name, None)
                             continue
                         if isinstance(item, str) and (
                             name in {"data", "transcript"}
@@ -325,7 +335,7 @@ class ChatResponseAccumulator:
     def result(self) -> DecimalJsonObject:
         if (
             not self.completed
-            or not self.choices
+            or len(self.choices) == 0
             or any(
                 choice.get("finish_reason") is None for choice in self.choices.values()
             )

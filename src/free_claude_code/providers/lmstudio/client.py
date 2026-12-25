@@ -13,16 +13,15 @@ OpenAI provider layers its own native tool-call assembly and think-tag parsing o
 import asyncio
 import time
 from collections.abc import Mapping
-from typing import Any
 
 import httpx2
 from loguru import logger
-from openai import Omit
+from openai import AsyncOpenAI, Omit
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.json_types import JsonValue, json_object, json_objects
 from free_claude_code.core.reasoning import ReasoningEffort
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
@@ -62,17 +61,11 @@ _PROFILE = OpenAIChatProfile(
 class LMStudioProvider(OpenAIChatProvider):
     """LM Studio via its OpenAI-compatible chat completions endpoint."""
 
-    # LM Studio truncates the stream silently (no terminal event) when the
-    # prompt exceeds the loaded context. Refuse clearly over-budget prompts
-    # up front as a context-window failure so protocol adapters can tell their
-    # clients to compact/retry instead of letting the stream die silently.
-    _CONTEXT_CACHE_TTL_S = 30.0
-
     def __init__(
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ):
         super().__init__(
@@ -80,13 +73,28 @@ class LMStudioProvider(OpenAIChatProvider):
             profile=_PROFILE,
             admission=admission,
             history_cache=history_cache,
-            validate_prepared_body=self._validate_context_budget,
+            create_body_validator=LMStudioContextBudget,
         )
+
+
+class LMStudioContextBudget:
+    """Check prepared prompts against the context cached for one LM Studio client."""
+
+    # LM Studio truncates the stream silently (no terminal event) when the
+    # prompt exceeds the loaded context. Refuse clearly over-budget prompts
+    # up front as a context-window failure so protocol adapters can tell their
+    # clients to compact/retry instead of letting the stream die silently.
+    _CONTEXT_CACHE_TTL_S = 30.0
+
+    def __init__(self, client: AsyncOpenAI) -> None:
+        self._client = client
+        base_url = str(client.base_url).rstrip("/")
+        self._models_url = base_url.removesuffix("/v1") + "/api/v0/models"
         self._loaded_context_cache: tuple[float, int | None] | None = None
         self._loaded_context_lock = asyncio.Lock()
 
-    async def _validate_context_budget(self, body: Mapping[str, Any]) -> None:
-        loaded_context = await self._loaded_context_length()
+    async def __call__(self, body: Mapping[str, JsonValue]) -> None:
+        loaded_context = await self.loaded_context_length()
         if loaded_context is None:
             return
         # The estimate is cl100k-based and undercounts local tokenizers
@@ -102,7 +110,7 @@ class LMStudioProvider(OpenAIChatProvider):
                 f"context {loaded_context})."
             )
 
-    async def _loaded_context_length(self) -> int | None:
+    async def loaded_context_length(self) -> int | None:
         """Best-effort loaded context length from LM Studio's REST API, cached."""
         async with self._loaded_context_lock:
             if self._loaded_context_cache is not None:
@@ -112,10 +120,8 @@ class LMStudioProvider(OpenAIChatProvider):
 
             value: int | None = None
             try:
-                root = self._base_url
-                root = root[: -len("/v1")] if root.endswith("/v1") else root
                 response = await self._client.get(
-                    f"{root}/api/v0/models",
+                    self._models_url,
                     cast_to=httpx2.Response,
                     options={
                         "timeout": 2.0,
@@ -137,7 +143,7 @@ class LMStudioProvider(OpenAIChatProvider):
                 ]
                 # ponytail: single-model setups in practice; with several loaded
                 # models the most generous ceiling still makes a valid backstop.
-                value = max(loaded) if loaded else None
+                value = max(loaded) if len(loaded) > 0 else None
             except Exception as error:  # unavailable metadata permits generation
                 logger.debug(
                     "LMSTUDIO context validation unavailable: {}", type(error).__name__

@@ -26,7 +26,7 @@ def test_native_body_rejects_nonfinite_json_before_http_serialization() -> None:
         }
     )
     with pytest.raises(NativeMessagesError, match="finite JSON"):
-        build_native_messages_request(
+        _ = build_native_messages_request(
             request, options=NativeMessagesOptions("native", 4096)
         )
 
@@ -109,10 +109,12 @@ def test_native_body_preserves_blocks_and_system_in_order() -> None:
     assert prepared.body["messages"] == [
         message.model_dump(exclude_none=True) for message in request.messages
     ]
-    assert (
-        not {"betas", "extra_body", "original_model", "resolved_provider_model"}
-        & prepared.body.keys()
-    )
+    assert {
+        "betas",
+        "extra_body",
+        "original_model",
+        "resolved_provider_model",
+    }.isdisjoint(prepared.body)
     assert request.model_dump() == before
 
 
@@ -137,7 +139,9 @@ def test_extra_body_cannot_override_owned_or_explicit_fields(extra: JsonObject) 
         }
     )
     with pytest.raises(NativeMessagesError, match="cannot override"):
-        build_native_messages_request(request, options=NativeMessagesOptions("m", 1024))
+        _ = build_native_messages_request(
+            request, options=NativeMessagesOptions("m", 1024)
+        )
 
 
 def test_unsigned_compatibility_reasoning_rejected() -> None:
@@ -150,7 +154,9 @@ def test_unsigned_compatibility_reasoning_rejected() -> None:
         }
     )
     with pytest.raises(NativeMessagesError):
-        build_native_messages_request(request, options=NativeMessagesOptions("m", 1024))
+        _ = build_native_messages_request(
+            request, options=NativeMessagesOptions("m", 1024)
+        )
 
 
 def test_forced_tool_with_manual_thinking_rejected() -> None:
@@ -162,7 +168,7 @@ def test_forced_tool_with_manual_thinking_rejected() -> None:
         }
     )
     with pytest.raises(NativeMessagesError, match="force a tool"):
-        build_native_messages_request(
+        _ = build_native_messages_request(
             request,
             options=NativeMessagesOptions(
                 "m", 4096, {"type": "enabled", "budget_tokens": 1024}
@@ -179,7 +185,9 @@ def test_beta_header_injection_rejected() -> None:
         }
     )
     with pytest.raises(NativeMessagesError, match="header tokens"):
-        build_native_messages_request(request, options=NativeMessagesOptions("m", 1024))
+        _ = build_native_messages_request(
+            request, options=NativeMessagesOptions("m", 1024)
+        )
 
 
 @pytest.mark.asyncio
@@ -239,7 +247,9 @@ def test_native_top_level_cache_and_tier_survive_and_cannot_be_shadowed() -> Non
     assert body["service_tier"] == "standard_only"
     request.extra_body = {"service_tier": "auto"}
     with pytest.raises(NativeMessagesError, match="cannot override"):
-        build_native_messages_request(request, options=NativeMessagesOptions("m", 1024))
+        _ = build_native_messages_request(
+            request, options=NativeMessagesOptions("m", 1024)
+        )
 
 
 def test_unknown_native_field_is_rejected_instead_of_lost() -> None:
@@ -251,13 +261,15 @@ def test_unknown_native_field_is_rejected_instead_of_lost() -> None:
         }
     )
     with pytest.raises(NativeMessagesError, match="future_control"):
-        build_native_messages_request(request, options=NativeMessagesOptions("m", 1024))
+        _ = build_native_messages_request(
+            request, options=NativeMessagesOptions("m", 1024)
+        )
 
 
 @pytest.mark.parametrize("value", [True, False])
 def test_messages_wire_limit_rejects_boolean_json(value: object) -> None:
     with pytest.raises(ValueError, match="boolean"):
-        MessagesRequest.model_validate(
+        _ = MessagesRequest.model_validate(
             {
                 "model": "m",
                 "messages": [{"role": "user", "content": "hi"}],

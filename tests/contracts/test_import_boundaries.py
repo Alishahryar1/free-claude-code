@@ -1,4 +1,7 @@
-"""Declarative static import contracts; dynamic imports are deliberately unscanned."""
+"""Declarative static import contracts; dynamic imports are deliberately unscanned.
+
+Literal "package.module:Name" import strings count as deferred imports.
+"""
 
 import ast
 import subprocess
@@ -126,19 +129,27 @@ class _ImportVisitor(ast.NodeVisitor):
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self._visit_function(node)
 
+    @override
+    def visit_Constant(self, node: ast.Constant) -> None:
+        # A "package.module:Name" literal names a module imported on first use.
+        if isinstance(node.value, str):
+            module, colon, name = node.value.partition(":")
+            if colon != "" and name.isidentifier() and module in self._modules:
+                self._record(module, node.lineno, deferred=True)
+
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         self._function_depth += 1
         self.generic_visit(node)
         self._function_depth -= 1
 
-    def _record(self, imported: str, line: int) -> None:
+    def _record(self, imported: str, line: int, *, deferred: bool = False) -> None:
         self.records.append(
             ImportRecord(
                 importer=self._importer,
                 imported=imported,
                 path=self._path,
                 line=line,
-                inside_function=self._function_depth > 0,
+                inside_function=deferred or self._function_depth > 0,
             )
         )
 
@@ -155,7 +166,7 @@ def test_api_configuration_access_goes_through_runtime() -> None:
         if record.importer.startswith("free_claude_code.api.")
         and record.imported in storage_modules
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "API config I/O belongs behind the async runtime port:\n" + "\n".join(offenders)
     )
 
@@ -180,7 +191,7 @@ def test_request_endpoint_has_no_client_or_transport_binding() -> None:
             for prefix in forbidden
         )
     ]
-    assert not offenders, "Request endpoint depends on an adapter:\n" + "\n".join(
+    assert offenders == [], "Request endpoint depends on an adapter:\n" + "\n".join(
         offenders
     )
 
@@ -208,7 +219,7 @@ def test_failure_classification_is_pure() -> None:
             for prefix in forbidden
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Failure classification must not log, sleep, read clocks, or own recovery:\n"
         + "\n".join(offenders)
     )
@@ -223,7 +234,7 @@ def test_stream_failure_resolution_is_pure() -> None:
         and record.imported.split(".")[0] != "enum"
         and not record.imported.startswith(f"{owner}.")
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Stream failure resolution must depend on nothing but its inputs:\n"
         + "\n".join(offenders)
     )
@@ -248,7 +259,7 @@ def test_request_correction_decides_without_effects() -> None:
             for prefix in forbidden
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Request correction must return lessons, not log or teach memories:\n"
         + "\n".join(offenders)
     )
@@ -266,7 +277,7 @@ def test_model_fallback_decision_is_pure() -> None:
             for prefix in allowed
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Model fallback decisions must depend on nothing but recovery evidence:\n"
         + "\n".join(offenders)
     )
@@ -294,7 +305,7 @@ def test_recovery_policy_is_pure() -> None:
             and isinstance(node.func, ast.Attribute)
             and node.func.attr in clock_reads
         )
-    assert not offenders, (
+    assert offenders == [], (
         "Recovery policy must take its clock and jitter as arguments:\n"
         + "\n".join(offenders)
     )
@@ -312,7 +323,7 @@ def test_delivery_failures_is_pure() -> None:
             for prefix in allowed
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Delivery failure rules must not reach a platform, the loop or a clock:\n"
         + "\n".join(offenders)
     )
@@ -348,7 +359,7 @@ def test_shared_harness_setup_has_no_terminal_owner() -> None:
         )
     ]
     remaining = sorted(path for path in former_paths if (_PACKAGE_ROOT / path).exists())
-    assert not offenders and not remaining, "\n".join(offenders + remaining)
+    assert offenders == [] and remaining == [], "\n".join(offenders + remaining)
 
 
 def test_native_model_catalog_has_no_http_formatter_or_decoder_dependency() -> None:
@@ -367,7 +378,7 @@ def test_native_model_catalog_has_no_http_formatter_or_decoder_dependency() -> N
             (f"{_PACKAGE_NAME}.api.", f"{_PACKAGE_NAME}.cli.launchers.")
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Native catalog policy belongs outside HTTP adapters:\n" + "\n".join(offenders)
     )
     assert not (_PACKAGE_ROOT / "harnesses/model_catalog.py").exists()
@@ -587,7 +598,7 @@ def test_static_first_party_import_graph_is_acyclic() -> None:
 
 
 def test_cycle_detector_reports_exact_strongly_connected_components() -> None:
-    graph = {
+    graph: dict[str, set[str]] = {
         "package.a": {"package.b"},
         "package.b": {"package.a"},
         "package.c": set(),
@@ -652,6 +663,37 @@ def test_import_scanner_resolves_absolute_relative_and_lazy_imports(
         ("sample.beta.relative", False),
         ("sample.beta.lazy", True),
     }
+
+
+def test_import_scanner_counts_module_name_strings_as_deferred_imports(
+    tmp_path: Path,
+) -> None:
+    package_root = tmp_path / "sample"
+    _write_module(package_root / "__init__.py")
+    _write_module(package_root / "alpha" / "__init__.py")
+    _write_module(package_root / "beta" / "__init__.py")
+    _write_module(package_root / "beta" / "named.py")
+    _write_module(
+        package_root / "alpha" / "consumer.py",
+        "\n".join(
+            (
+                "TARGETS = {",
+                '    "named": "sample.beta.named:Thing",',
+                '    "unknown": "sample.missing:Thing",',
+                '    "url": "https://example.com:443",',
+                "}",
+                "",
+            )
+        ),
+    )
+
+    resolved = {
+        (record.imported, record.inside_function)
+        for record in _scan_imports(package_root)
+        if record.importer == "sample.alpha.consumer"
+    }
+
+    assert resolved == {("sample.beta.named", True)}
 
 
 def test_import_scanner_distinguishes_facade_symbols_from_sibling_modules(
@@ -723,10 +765,10 @@ def test_anthropic_request_boundaries_use_the_protocol_model() -> None:
                             if argument.annotation is not None
                             else set()
                         )
-                        if argument.annotation is None or annotation_names & {
+                        if argument.annotation is None or not {
                             "Any",
                             "Mapping",
-                        }:
+                        }.isdisjoint(annotation_names):
                             offenders.append(
                                 f"{relative}:{argument.lineno}: "
                                 f"{node.name}({argument.arg}) is not concrete"
@@ -778,7 +820,7 @@ def test_web_tool_workflow_has_no_http_adapter_owner() -> None:
         )
     ]
     remaining = list((_PACKAGE_ROOT / "api" / "web_tools").glob("*.py"))
-    assert not offenders and not remaining, "\n".join(
+    assert offenders == [] and remaining == [], "\n".join(
         [*offenders, *(str(path.relative_to(_REPO_ROOT)) for path in remaining)]
     )
 
@@ -849,7 +891,9 @@ def test_runtime_imports_without_loading_transcription_dependencies() -> None:
         text=True,
     )
 
-    assert completed.returncode == 0, completed.stderr or completed.stdout
+    assert completed.returncode == 0, (
+        completed.stderr if completed.stderr != "" else completed.stdout
+    )
 
 
 def test_supported_messaging_facade_is_explicit() -> None:
@@ -906,7 +950,9 @@ def _scan_imports(
     package_root: Path, *, known_modules: set[str] | None = None
 ) -> list[ImportRecord]:
     module_paths = _module_paths(package_root)
-    modules = set(module_paths) | (known_modules or set())
+    modules = set(module_paths) | (
+        known_modules if known_modules is not None else set()
+    )
     records: list[ImportRecord] = []
     for importer, path in sorted(module_paths.items()):
         visitor = _ImportVisitor(
@@ -931,15 +977,16 @@ def _resolve_import_from_base(
         return module
     package_parts = importer.split(".")
     if not importer_is_package:
-        package_parts.pop()
+        _ = package_parts.pop()
     parents_to_remove = level - 1
     if parents_to_remove > len(package_parts):
         return None
-    if parents_to_remove:
+    if parents_to_remove != 0:
         del package_parts[-parents_to_remove:]
     if module is not None:
         package_parts.extend(module.split("."))
-    return ".".join(package_parts) or None
+    package = ".".join(package_parts)
+    return package if package != "" else None
 
 
 def _top_level_package(module: str) -> str | None:
@@ -1076,4 +1123,4 @@ def _cyclic_components(graph: dict[str, set[str]]) -> list[tuple[str, ...]]:
 
 def _write_module(path: Path, text: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    _ = path.write_text(text, encoding="utf-8")

@@ -11,25 +11,29 @@ from free_claude_code.config.admin.values import load_config_response
 from free_claude_code.config.loader import (
     ManagedConfigSnapshot,
     compose_settings_snapshot,
+    settings_from_env,
 )
 from free_claude_code.config.model_refs import configured_chat_model_refs
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
 REVISION_KEY = b"test-fallback-revision"
 CUSTOM_ID = "custom_" + "a" * 32
 
 
-def snapshot(managed: dict[str, str], process: dict[str, str] | None = None):
-    process = process or {}
+def snapshot(
+    managed: dict[str, str], process: dict[str, str] | None = None
+) -> ManagedConfigSnapshot:
+    if process is None:
+        process = {}
     effective = compose_settings_snapshot(managed, process)
     return ManagedConfigSnapshot(
         effective.settings, effective.sources, managed, process, Path("unused.env")
     )
 
 
-def admin_field(state: ManagedConfigSnapshot, key: str):
+def admin_field(state: ManagedConfigSnapshot, key: str) -> JsonObject:
     fields = load_config_response(state, revision_key=REVISION_KEY)["fields"]
     assert isinstance(fields, list)
     for field in fields:
@@ -50,7 +54,7 @@ def test_existing_fallback_formats_use_key_one(value: JsonValue) -> None:
 
 
 def test_explicit_key_number_and_effort_survive_json_input() -> None:
-    settings = Settings.model_validate(
+    settings = settings_from_env(
         {
             "GROQ_API_KEY": KEYS,
             "MODEL_FALLBACKS": '[{"model":"groq/one","reasoning":"high","api_key_number":3}]',
@@ -65,14 +69,16 @@ def test_explicit_key_number_and_effort_survive_json_input() -> None:
 
 
 def test_same_model_can_use_distinct_keys_without_duplicate_discovery_refs() -> None:
-    settings = Settings(
-        MODEL="groq/one",
-        GROQ_API_KEY=KEYS,
-        MODEL_FALLBACKS=[
-            {"model": "groq/one", "api_key_number": 1},
-            {"model": "groq/one", "api_key_number": 2},
-            {"model": "groq/one", "api_key_number": 3},
-        ],
+    settings = settings_from_env(
+        {
+            "MODEL": "groq/one",
+            "GROQ_API_KEY": KEYS,
+            "MODEL_FALLBACKS": [
+                {"model": "groq/one", "api_key_number": 1},
+                {"model": "groq/one", "api_key_number": 2},
+                {"model": "groq/one", "api_key_number": 3},
+            ],
+        }
     )
     assert settings.model_fallbacks is not None
     assert [entry.api_key_number for entry in settings.model_fallbacks] == [1, 2, 3]
@@ -83,12 +89,14 @@ def test_same_model_can_use_distinct_keys_without_duplicate_discovery_refs() -> 
 
 def test_different_efforts_do_not_allow_duplicate_model_key_pairs() -> None:
     with pytest.raises(ValidationError, match="duplicate"):
-        Settings(
-            GROQ_API_KEY=KEYS,
-            MODEL_FALLBACKS=[
-                {"model": "groq/one", "reasoning": "off", "api_key_number": 2},
-                {"model": "groq/one", "reasoning": "high", "api_key_number": 2},
-            ],
+        _ = settings_from_env(
+            {
+                "GROQ_API_KEY": KEYS,
+                "MODEL_FALLBACKS": [
+                    {"model": "groq/one", "reasoning": "off", "api_key_number": 2},
+                    {"model": "groq/one", "reasoning": "high", "api_key_number": 2},
+                ],
+            }
         )
 
 
@@ -97,9 +105,11 @@ def test_key_number_requires_a_positive_integer(
     number: bool | float | int | str,
 ) -> None:
     with pytest.raises(ValidationError) as rejected:
-        Settings(
-            GROQ_API_KEY=KEYS,
-            MODEL_FALLBACKS=[{"model": "groq/one", "api_key_number": number}],
+        _ = settings_from_env(
+            {
+                "GROQ_API_KEY": KEYS,
+                "MODEL_FALLBACKS": [{"model": "groq/one", "api_key_number": number}],
+            }
         )
     errors = rejected.value.errors(include_input=False)
     assert errors[0]["loc"] == ("MODEL_FALLBACKS", 0, "api_key_number")
@@ -108,9 +118,11 @@ def test_key_number_requires_a_positive_integer(
 
 def test_unavailable_key_is_rejected_without_disclosing_keys() -> None:
     with pytest.raises(ValidationError, match="Key 4") as rejected:
-        Settings(
-            GROQ_API_KEY=KEYS,
-            MODEL_FALLBACKS=[{"model": "groq/one", "api_key_number": 4}],
+        _ = settings_from_env(
+            {
+                "GROQ_API_KEY": KEYS,
+                "MODEL_FALLBACKS": [{"model": "groq/one", "api_key_number": 4}],
+            }
         )
     assert all(key not in str(rejected.value) for key in KEYS)
 
@@ -123,15 +135,19 @@ def test_other_authentication_has_only_the_default_selection(provider: str) -> N
     assert default.model_fallbacks is not None
     assert default.model_fallbacks[0].api_key_number == 1
     with pytest.raises(ValidationError, match="API key list"):
-        Settings(MODEL_FALLBACKS=[{"model": f"{provider}/one", "api_key_number": 2}])
+        _ = Settings(
+            MODEL_FALLBACKS=[{"model": f"{provider}/one", "api_key_number": 2}]
+        )
 
 
 @pytest.mark.parametrize("provider", ["zai", "zai_api", "opencode_zen", "opencode_go"])
 def test_shared_credential_owners_supply_the_same_numbered_keys(provider: str) -> None:
-    settings = Settings(
-        ZAI_API_KEY=KEYS,
-        OPENCODE_API_KEY=KEYS,
-        MODEL_FALLBACKS=[{"model": f"{provider}/one", "api_key_number": 3}],
+    settings = settings_from_env(
+        {
+            "ZAI_API_KEY": KEYS,
+            "OPENCODE_API_KEY": KEYS,
+            "MODEL_FALLBACKS": [{"model": f"{provider}/one", "api_key_number": 3}],
+        }
     )
     assert settings.model_fallbacks is not None
     assert settings.model_fallbacks[0].api_key_number == 3
@@ -157,7 +173,7 @@ def test_custom_provider_key_selection_and_unauthenticated_default() -> None:
     assert anonymous.model_fallbacks is not None
     assert anonymous.model_fallbacks[0].api_key_number == 1
     with pytest.raises(ValidationError, match="Key 2"):
-        Settings(
+        _ = Settings(
             FCC_CUSTOM_PROVIDERS=[definition | {"api_keys": []}],
             MODEL_FALLBACKS=[{"model": f"{CUSTOM_ID}/one", "api_key_number": 2}],
         )
@@ -229,4 +245,4 @@ def test_removing_a_selected_key_fails_the_prospective_update() -> None:
     )
     assert not prepared.valid
     assert "Key 3" in " ".join(prepared.errors)
-    assert len(original.settings.groq_api_keys) == 3
+    assert len(original.settings.providers["groq"].api_keys) == 3

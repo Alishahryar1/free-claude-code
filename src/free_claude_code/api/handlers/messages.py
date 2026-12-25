@@ -1,6 +1,5 @@
 """Claude Messages API product flow."""
 
-import asyncio
 import sys
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
@@ -22,8 +21,8 @@ from free_claude_code.api.response_streams import (
     terminal_execution_error_response,
     trace_terminal_execution_error,
 )
-from free_claude_code.application.errors import ApplicationError
-from free_claude_code.application.execution import ProviderExecutor, TokenCounter
+from free_claude_code.application.errors import ApplicationError, InvalidRequestError
+from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.ports import ModelInfoLookup, ProviderResolver
 from free_claude_code.application.response_collection import (
     collect_response,
@@ -46,6 +45,7 @@ from free_claude_code.core.anthropic import (
     anthropic_status_for_error_type,
     get_token_count,
 )
+from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.diagnostics import safe_exception_message
 from free_claude_code.core.failures import ExecutionFailure, find_execution_failure
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
@@ -73,14 +73,20 @@ class MessagesHandler:
         model_info_lookup: ModelInfoLookup | None = None,
     ) -> None:
         self._settings = settings
-        self._model_router = model_router or ModelRouter(settings)
-        self._provider_executor = provider_executor or ProviderExecutor(
-            provider_resolver,
-            token_counter=token_counter,
-            generation_id=generation_id,
-            log_raw_payloads=settings.log_raw_api_payloads,
-            request_headers=request_headers,
-            model_info_lookup=model_info_lookup,
+        self._model_router = (
+            model_router if model_router is not None else ModelRouter(settings)
+        )
+        self._provider_executor = (
+            provider_executor
+            if provider_executor is not None
+            else ProviderExecutor(
+                provider_resolver,
+                token_counter=token_counter,
+                generation_id=generation_id,
+                log_raw_payloads=settings.log_raw_api_payloads,
+                request_headers=request_headers,
+                model_info_lookup=model_info_lookup,
+            )
         )
         self._web_tools = WebToolService(
             settings=settings,
@@ -91,7 +97,7 @@ class MessagesHandler:
 
     async def create_native(
         self, routed: RoutedNativeMessagesRequest, *, request_id: str
-    ) -> object:
+    ) -> Response:
         body = self._provider_executor.stream_native_messages(
             routed, request_id=request_id
         )
@@ -118,11 +124,14 @@ class MessagesHandler:
 
     async def create(
         self, request_data: MessagesRequest, *, request_id: str | None = None
-    ) -> object:
+    ) -> Response:
         """Create an Anthropic-compatible message response."""
-        request_id = request_id or new_request_id()
+        if request_id in (None, ""):
+            request_id = new_request_id()
         try:
             require_non_empty_messages(request_data.messages)
+            if request_data.model.strip() == "":
+                raise InvalidRequestError("Messages model must not be empty.")
             routed = self._model_router.resolve_messages_request(request_data)
             routed = self._apply_message_routing_policies(routed)
             record_request_route(
@@ -161,7 +170,7 @@ class MessagesHandler:
         stream: bool,
         request_id: str,
         hide_reasoning: bool = False,
-    ) -> object:
+    ) -> Response:
         if not stream:
             # Non-streaming clients (e.g. Claude Code utility calls) need a
             # complete JSON Message; the internal pipeline is always SSE, so
@@ -171,10 +180,6 @@ class MessagesHandler:
                 message, error, _complete = await aggregate_anthropic_sse_to_message(
                     classifier_response(frames) if hide_reasoning else frames
                 )
-            except GeneratorExit:
-                raise
-            except asyncio.CancelledError:
-                raise
             except ApplicationError:
                 raise
             except ExecutionFailure as exc:
@@ -328,7 +333,11 @@ class MessagesHandler:
         request = routed.request
         if stop_sequence_removed:
             request = request.model_copy(
-                update={"stop_sequences": remaining_stop_sequences or None}
+                update={
+                    "stop_sequences": None
+                    if remaining_stop_sequences == []
+                    else remaining_stop_sequences
+                }
             )
         return replace(
             routed,
@@ -339,17 +348,17 @@ class MessagesHandler:
         )
 
 
-def _stream_error_fields(error: dict[str, object]) -> tuple[str, str]:
+def _stream_error_fields(error: Mapping[str, object]) -> tuple[str, str]:
     raw_type = error.get("type")
     error_type = (
         raw_type.strip()
-        if isinstance(raw_type, str) and raw_type.strip()
+        if isinstance(raw_type, str) and raw_type.strip() != ""
         else "api_error"
     )
     raw_message = error.get("message")
     message = (
         raw_message.strip()
-        if isinstance(raw_message, str) and raw_message.strip()
+        if isinstance(raw_message, str) and raw_message.strip() != ""
         else "Provider request failed unexpectedly."
     )
     return error_type, message

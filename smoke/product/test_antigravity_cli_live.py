@@ -18,6 +18,7 @@ import uvicorn
 from PIL import Image
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
+from starlette.responses import Response
 
 from free_claude_code.cli.process_registry import kill_pid_tree_best_effort
 from free_claude_code.config import env_migrations, paths
@@ -25,8 +26,8 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.harnesses.antigravity_support import write_previous_connection
+from tests.providers.gemini_support import chat_response
 from tests.providers.test_custom_provider import definition, event, provider
-from tests.providers.test_gemini_transport import chat_response
 from tests.wire_payload import decode_object, string_payload
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("clients")]
@@ -34,7 +35,9 @@ pytestmark = [pytest.mark.live, pytest.mark.smoke_target("clients")]
 _MARKER = "FCC_ANTIGRAVITY_OK"
 
 
-def _reply(wire: str, calls: list[Path], reasoning: bool):
+def _reply(
+    wire: str, calls: list[Path], reasoning: bool
+) -> httpx.Response | httpx2.Response:
     if wire == "openai_chat":
         deltas: list[JsonObject] = (
             [{"reasoning_content": "FCC_NATIVE_THOUGHT"}] if reasoning else []
@@ -54,10 +57,10 @@ def _reply(wire: str, calls: list[Path], reasoning: bool):
                     for index, path in enumerate(calls)
                 ]
             }
-            if calls
+            if len(calls) > 0
             else {"content": _MARKER}
         )
-        return chat_response(deltas, finish="tool_calls" if calls else "stop")
+        return chat_response(deltas, finish="tool_calls" if len(calls) > 0 else "stop")
     if wire == "openai_responses":
         output: list[JsonObject] = (
             [
@@ -82,7 +85,7 @@ def _reply(wire: str, calls: list[Path], reasoning: bool):
                 }
                 for index, path in enumerate(calls)
             ]
-            if calls
+            if len(calls) > 0
             else [
                 {
                     "type": "message",
@@ -132,7 +135,7 @@ def _reply(wire: str, calls: list[Path], reasoning: bool):
             }
             for index, path in enumerate(calls)
         ]
-        if calls
+        if len(calls) > 0
         else [{"type": "text", "text": _MARKER}]
     )
     events: list[JsonObject] = [
@@ -159,7 +162,7 @@ def _reply(wire: str, calls: list[Path], reasoning: bool):
         [
             {
                 "type": "message_delta",
-                "delta": {"stop_reason": "tool_use" if calls else "end_turn"},
+                "delta": {"stop_reason": "tool_use" if len(calls) > 0 else "end_turn"},
                 "usage": {"output_tokens": 5},
             },
             {"type": "message_stop"},
@@ -185,7 +188,7 @@ def test_native_launcher_session_tools_and_resume(
     previous_connection: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     native = shutil.which("agy")
     if native is None:
         pytest.skip("Antigravity CLI is not installed")
@@ -200,16 +203,16 @@ def test_native_launcher_session_tools_and_resume(
         workspace / "second.txt",
         workspace / "fixture.png",
     )
-    first.write_text("FCC_FIRST_CONTENT")
-    second.write_text("FCC_SECOND_CONTENT")
+    _ = first.write_text("FCC_FIRST_CONTENT")
+    _ = second.write_text("FCC_SECOND_CONTENT")
     Image.new("RGB", (1, 1), "red").save(picture)
     native_settings = home / ".gemini/antigravity-cli/settings.json"
     native_settings.parent.mkdir(parents=True)
     original = {"fccSmokeUnrelated": {"keep": True}}
-    native_settings.write_text(json.dumps(original))
+    _ = native_settings.write_text(json.dumps(original))
     connection = home / ".fcc/antigravity-integration.json"
     if previous_connection:
-        write_previous_connection(native_settings, connection)
+        _ = write_previous_connection(native_settings, connection)
     monkeypatch.setattr(paths, "config_dir_path", lambda: home / ".fcc")
     monkeypatch.setattr(env_migrations, "legacy_env_paths", lambda: ())
     monkeypatch.setattr(env_migrations, "verified_checkout_env_path", lambda: None)
@@ -217,7 +220,9 @@ def test_native_launcher_session_tools_and_resume(
     ingress: list[str] = []
     issued = False
 
-    def upstream(request: httpx.Request | httpx2.Request):
+    def upstream(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         nonlocal issued
         body = decode_object(request.content)
         sent.append(body)
@@ -241,7 +246,7 @@ def test_native_launcher_session_tools_and_resume(
     instance = provider(config, openai_handler=upstream, messages_handler=upstream)
     selected = f"{config.provider_id}/agy-backend:variant"
     token = "synthetic-agy-proxy"
-    env_migrations.atomic_write_managed_config(
+    _ = env_migrations.atomic_write_managed_config(
         {"ANTHROPIC_AUTH_TOKEN": token}, path=home / ".fcc/.env"
     )
     app = create_test_app(
@@ -255,7 +260,7 @@ def test_native_launcher_session_tools_and_resume(
     )
 
     @app.middleware("http")
-    async def capture(request: Request, call_next: RequestResponseEndpoint):
+    async def capture(request: Request, call_next: RequestResponseEndpoint) -> Response:
         ingress.append(request.url.path)
         return await call_next(request)
 
@@ -265,7 +270,7 @@ def test_native_launcher_session_tools_and_resume(
     port = address[1]
     server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="off"))
 
-    async def serve():
+    async def serve() -> None:
         try:
             await server.serve(sockets=[sock])
         finally:
@@ -306,7 +311,7 @@ def test_native_launcher_session_tools_and_resume(
     for key in ("LOCALAPPDATA", "APPDATA", "TEMP"):
         Path(env[key]).mkdir(parents=True, exist_ok=True)
 
-    def run(phase: str, *args: str):
+    def run(phase: str, *args: str) -> str:
         process = subprocess.Popen(
             [str(launcher), *args],
             cwd=workspace,
@@ -323,9 +328,9 @@ def test_native_launcher_session_tools_and_resume(
             pytest.fail(
                 f"Antigravity {phase} timed out: {err.decode(errors='replace')}"
             )
-        (tmp_path / f"{phase}.stdout.txt").write_bytes(out)
-        (tmp_path / f"{phase}.stderr.txt").write_bytes(err)
-        assert process.returncode == 0, err.decode(errors="replace") or out.decode(
+        _ = (tmp_path / f"{phase}.stdout.txt").write_bytes(out)
+        _ = (tmp_path / f"{phase}.stderr.txt").write_bytes(err)
+        assert process.returncode == 0, (err if len(err) > 0 else out).decode(
             errors="replace"
         )
         assert token not in (out + err).decode(errors="replace")
@@ -361,7 +366,7 @@ def test_native_launcher_session_tools_and_resume(
                 )
             )
             assert resumed["status"] == "SUCCESS" and _MARKER in json.dumps(resumed)
-        main = [body for body in sent if body.get("tools")]
+        main = [body for body in sent if bool(body.get("tools"))]
         assert len(main) >= 2
         followup = json.dumps(main[1])
         if mode == "parallel":
@@ -375,7 +380,7 @@ def test_native_launcher_session_tools_and_resume(
         }[wire] in followup
         assert all(body["model"] == "agy-backend:variant" for body in sent)
         assert f"/v1beta/models/{selected}:streamGenerateContent" in ingress
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
         assert load_json_value(native_settings.read_text()) == original
         assert not connection.exists()
         assert all(
@@ -383,8 +388,8 @@ def test_native_launcher_session_tools_and_resume(
             for path in ingress
             if path.endswith(":streamGenerateContent")
         )
-        assert not list(home.rglob("antigravity-settings.json"))
-        assert list((home / ".gemini/antigravity-cli").rglob("*.db")), (
+        assert list(home.rglob("antigravity-settings.json")) == []
+        assert len(list((home / ".gemini/antigravity-cli").rglob("*.db"))) > 0, (
             "Native history must survive session-only setup"
         )
     finally:

@@ -1,9 +1,8 @@
 """Errors and error envelopes for OpenAI Responses compatibility."""
 
-from typing import Any
-
 from free_claude_code.core.diagnostics import redact_sensitive_error_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import JsonObject
 
 _FAILURE_ERROR_TYPES = {
     FailureKind.INVALID_REQUEST: "invalid_request_error",
@@ -47,22 +46,15 @@ def openai_error_payload(
     message: str,
     error_type: str,
     code: str | None = None,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Return an OpenAI-compatible error envelope."""
 
-    return {
-        "error": {
-            "message": redact_sensitive_error_text(message),
-            "type": error_type,
-            "param": None,
-            "code": code,
-        }
-    }
+    return {"error": _openai_error(message=message, error_type=error_type, code=code)}
 
 
-def openai_error_from_failure(failure: ExecutionFailure) -> dict[str, Any]:
+def openai_error_from_failure(failure: ExecutionFailure) -> JsonObject:
     """Return the inner OpenAI error object for a canonical failure."""
-    return openai_error_payload(
+    return _openai_error(
         message=failure.message,
         error_type=openai_error_type_for_failure(failure),
         code=(
@@ -70,9 +62,18 @@ def openai_error_from_failure(failure: ExecutionFailure) -> dict[str, Any]:
             if failure.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
             else None
         ),
-    )["error"]
+    )
 
 
-def openai_failure_payload(failure: ExecutionFailure) -> dict[str, Any]:
+def _openai_error(*, message: str, error_type: str, code: str | None) -> JsonObject:
+    return {
+        "message": redact_sensitive_error_text(message),
+        "type": error_type,
+        "param": None,
+        "code": code,
+    }
+
+
+def openai_failure_payload(failure: ExecutionFailure) -> JsonObject:
     """Return an OpenAI-compatible envelope for a canonical failure."""
     return {"error": openai_error_from_failure(failure)}

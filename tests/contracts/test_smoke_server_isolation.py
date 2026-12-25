@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Never
 
 import pytest
 
@@ -16,14 +17,15 @@ from free_claude_code.config.env_migrations import (
 )
 from free_claude_code.config.loader import ManagedConfigStore, get_settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonObject
 from smoke.lib.child_process import cmd_fcc_server
 from smoke.lib.config import SmokeConfig
 from smoke.lib.server import RunningServer, start_server
+from tests.wire_payload import decode_object, string_payload
 
 
 @pytest.fixture
-def smoke_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def smoke_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SmokeConfig:
     home = tmp_path / "user-home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -53,7 +55,7 @@ def smoke_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
 
 
-def probe_command():
+def probe_command() -> list[str]:
     # Execute the normal smoke command against a local owner/HTTP probe. This
     # exercises its actual child bootstrap without contacting model providers.
     probe = textwrap.dedent("""
@@ -75,10 +77,10 @@ def probe_command():
                 'auth_lock': str(paths.openai_auth_lock_path()),
                 'copilot': str(paths.github_copilot_auth_path()),
                 'model': settings.model,
-                'keys': api_key_values(settings.nvidia_nim_api_keys),
+                'keys': api_key_values(settings.providers["nvidia_nim"].api_keys),
                 'token': settings.proxy_auth_token,
                 'removed': os.environ.get('GROQ_API_KEY'),
-                'groq': api_key_values(settings.groq_api_keys),
+                'groq': api_key_values(settings.providers["groq"].api_keys),
                 'home': os.environ.get('USERPROFILE'),
             }), flush=True)
             class Health(BaseHTTPRequestHandler):
@@ -95,8 +97,8 @@ def probe_command():
     return [sys.executable, "-c", probe + "\n" + cmd_fcc_server()[-1]]
 
 
-def snapshot(server: RunningServer):
-    return load_json_value(server.log_path.read_text().splitlines()[0])
+def snapshot(server: RunningServer) -> JsonObject:
+    return decode_object(server.log_path.read_text().splitlines()[0])
 
 
 def test_smoke_servers_isolate_runtime_and_share_original_auth(
@@ -137,8 +139,8 @@ def test_smoke_servers_isolate_runtime_and_share_original_auth(
                     assert state["auth_lock"] == str(paths.openai_auth_lock_path())
                     assert state["copilot"] == str(paths.github_copilot_auth_path())
                     assert state["home"] == str(source.parent)
-        assert not Path(one["config"]).exists()
-        assert not Path(two["config"]).exists()
+        assert not Path(string_payload(one["config"])).exists()
+        assert not Path(string_payload(two["config"])).exists()
     assert paths.managed_env_path().read_bytes() == original
     assert first.log_path.is_file() and second.log_path.is_file()
 
@@ -147,7 +149,7 @@ def test_explicit_smoke_home_remains_authoritative(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
     home = tmp_path / "caller-home"
-    atomic_write_managed_config(
+    _ = atomic_write_managed_config(
         {"FCC_CONFIG_SCHEMA": CONFIG_SCHEMA_VERSION, "ANTHROPIC_AUTH_TOKEN": "caller"},
         path=home / ".fcc" / ".env",
     )
@@ -174,22 +176,20 @@ def test_failed_smoke_start_cleans_private_state(
     captured: dict[str, str] = {}
     command = ["custom-command", "--custom-arg"]
 
-    def popen(args: list[str], **kwargs: object):
+    def popen(args: list[str], *, env: dict[str, str], **kwargs: object) -> object:
         assert args == command
-        env = kwargs["env"]
-        assert isinstance(env, dict)
         captured.update(env)
         if failure == "spawn":
             raise OSError("spawn failed")
         return object()
 
-    def unhealthy(_server, **_kwargs):
+    def unhealthy(_server: smoke_server.RunningServer, *, timeout_s: float) -> Never:
         raise OSError("health failed")
 
     monkeypatch.setattr(smoke_server.subprocess, "Popen", popen)
     monkeypatch.setattr(smoke_server, "_wait_for_health", unhealthy)
 
-    def replace_stop_process(_process: object):
+    def replace_stop_process(_process: object) -> None:
         return None
 
     monkeypatch.setattr(smoke_server, "_stop_process", replace_stop_process)
@@ -204,7 +204,9 @@ def test_failed_smoke_start_cleans_private_state(
 class WindowsPermissionError(PermissionError):
     """Model Windows sharing errors even when these tests run on Unix."""
 
-    winerror: int
+    def __init__(self, message: str, winerror: int) -> None:
+        super().__init__(message)
+        self.winerror = winerror
 
 
 def test_smoke_cleanup_waits_for_windows_handle_release(
@@ -215,12 +217,10 @@ def test_smoke_cleanup_waits_for_windows_handle_release(
     cleanup = server_runtime.TemporaryDirectory.cleanup
     attempts = []
 
-    def sharing_violation_once(directory: TemporaryDirectory[str]):
+    def sharing_violation_once(directory: TemporaryDirectory[str]) -> None:
         attempts.append(directory.name)
         if len(attempts) == 1:
-            error = WindowsPermissionError("file is still held by terminating child")
-            error.winerror = 32
-            raise error
+            raise WindowsPermissionError("file is still held by terminating child", 32)
         cleanup(directory)
 
     monkeypatch.setattr(
@@ -242,11 +242,9 @@ def test_smoke_cleanup_does_not_hide_permanent_failures(
     cleanup = server_runtime.TemporaryDirectory.cleanup
     retained = []
 
-    def fail(directory: TemporaryDirectory[str]):
+    def fail(directory: TemporaryDirectory[str]) -> Never:
         retained.append(directory)
-        error = WindowsPermissionError("cleanup failed")
-        error.winerror = winerror
-        raise error
+        raise WindowsPermissionError("cleanup failed", winerror)
 
     clock = iter([0.0, 6.0])
     monkeypatch.setattr(server_runtime.TemporaryDirectory, "cleanup", fail)

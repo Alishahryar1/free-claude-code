@@ -1,4 +1,5 @@
-from typing import override
+from collections.abc import AsyncIterator, Iterator
+from typing import Never, override
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,6 +7,7 @@ from fastapi.applications import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.constants import DEFAULT_MODEL
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import ReasoningReplayMode
@@ -23,7 +25,12 @@ from free_claude_code.providers.openai_chat import (
 )
 from tests.api.support import create_test_app
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.wire_payload import array_payload, object_payload, response_object
+from tests.wire_payload import (
+    array_payload,
+    object_payload,
+    response_object,
+    string_payload,
+)
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -34,7 +41,7 @@ from tests.wire_payload import array_payload, object_payload, response_object
         ("github_models/vendor/opus", DEFAULT_MODEL.split("/", 1)[1]),
         (
             "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
-            "nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
         ),
     ],
 )
@@ -54,15 +61,15 @@ def test_retired_model_ingress_calls_replacement(
     )
     assert response.status_code == 200
     assert len(_stream_messages_calls) == 1
-    args, kwargs = _stream_messages_calls[0]
-    assert args[0].model == upstream
-    assert kwargs["response_model"] == original
+    request, call = _stream_messages_calls[0]
+    assert request.model == upstream
+    assert call.response_model == original
     if prefix == "claude-3-freecc-no-thinking/":
-        assert kwargs["reasoning"] == ReasoningPolicy.off()
+        assert call.reasoning == ReasoningPolicy.off()
 
 
 @pytest.fixture
-def app():
+def app() -> FastAPI:
     return create_test_app(Settings())
 
 
@@ -70,12 +77,14 @@ def app():
 mock_provider = MagicMock(spec=NvidiaNimProvider)
 
 # Track stream_messages calls for test_model_mapping
-_stream_messages_calls: list[tuple[tuple[MessagesRequest, ...], dict[str, object]]] = []
+_stream_messages_calls: list[tuple[MessagesRequest, ProviderCall]] = []
 
 
-async def _mock_stream_messages(*args: MessagesRequest, **kwargs: object):
+async def _mock_stream_messages(
+    request: MessagesRequest, call: ProviderCall
+) -> AsyncIterator[StreamOutput]:
     """Minimal async generator for streaming tests."""
-    _stream_messages_calls.append((args, kwargs))
+    _stream_messages_calls.append((request, call))
     yield StreamOutput(
         (
             'event: message_start\ndata: {"type":"message_start","message":{"type":"message","id":"m","role":"assistant","content":[],"model":"test"}}\n\n',
@@ -88,9 +97,11 @@ async def _mock_stream_messages(*args: MessagesRequest, **kwargs: object):
     )
 
 
-async def _mock_pre_start_rate_limit(*args: MessagesRequest, **kwargs: object):
+async def _mock_pre_start_rate_limit(
+    request: MessagesRequest, call: ProviderCall
+) -> AsyncIterator[StreamOutput]:
     """Provider stream that fails before any downstream-visible SSE chunk."""
-    _stream_messages_calls.append((args, kwargs))
+    _stream_messages_calls.append((request, call))
     raise ExecutionFailure(
         kind=FailureKind.RATE_LIMIT,
         status_code=429,
@@ -100,37 +111,40 @@ async def _mock_pre_start_rate_limit(*args: MessagesRequest, **kwargs: object):
     yield StreamOutput(("unreachable",))
 
 
-async def _mock_empty_stream(*args: MessagesRequest, **kwargs: object):
+async def _mock_empty_stream(
+    request: MessagesRequest, call: ProviderCall
+) -> AsyncIterator[StreamOutput]:
     """Provider stream that completes without a protocol frame."""
-    _stream_messages_calls.append((args, kwargs))
+    _stream_messages_calls.append((request, call))
     if False:
         yield StreamOutput(("unreachable",))
 
 
-def _invalid_request_error(response: Response):
+def _invalid_request_error(response: Response) -> JsonObject:
     assert response.status_code == 400
     payload = response_object(response)
     assert payload["type"] == "error"
     assert payload["request_id"] == response.headers["request-id"]
-    assert object_payload(payload["error"])["type"] == "invalid_request_error"
-    return payload["error"]
+    error = object_payload(payload["error"])
+    assert error["type"] == "invalid_request_error"
+    return error
 
 
-def _terminal_json_error(response: Response, *, status_code: int):
+def _terminal_json_error(response: Response, *, status_code: int) -> JsonObject:
     assert response.status_code == status_code
     assert response.headers["content-type"].startswith("application/json")
     assert response.headers["x-should-retry"] == "false"
     request_id = response.headers["request-id"]
     payload = response_object(response)
     assert payload["request_id"] == request_id
-    return payload["error"]
+    return object_payload(payload["error"])
 
 
 mock_provider.stream_messages = _mock_stream_messages
 
 
 @pytest.fixture
-def client(app: FastAPI):
+def client(app: FastAPI) -> Iterator[TestClient]:
     """HTTP client with provider resolution stubbed; patch only for this file."""
     with (
         patch(
@@ -162,7 +176,7 @@ def test_models_list(client: TestClient) -> None:
     data = response_object(response)
     assert data["has_more"] is False
     ids = [object_payload(item)["id"] for item in array_payload(data["data"])]
-    assert "claude-sonnet-5-5" in ids
+    assert "claude-sonnet-5-6" in ids
     assert data["first_id"] == ids[0]
     assert data["last_id"] == ids[-1]
     assert response.headers["x-request-id"] == response.headers["request-id"]
@@ -199,7 +213,7 @@ def test_create_message_stream(client: TestClient) -> None:
     assert "text/event-stream" in response.headers.get("content-type", "")
     content = b"".join(response.iter_bytes())
     assert b"message_start" in content or b"event:" in content
-    assert _stream_messages_calls[0][1]["request_id"] == response.headers["request-id"]
+    assert _stream_messages_calls[0][1].request_id == response.headers["request-id"]
 
 
 def test_auto_mode_classifier_without_stream_returns_json(client: TestClient) -> None:
@@ -227,9 +241,9 @@ def test_auto_mode_classifier_without_stream_returns_json(client: TestClient) ->
     body = response_object(response)
     assert body["type"] == "message"
     assert body["usage"] == {"input_tokens": 0, "output_tokens": 0}
-    routed_request = _stream_messages_calls[0][0][0]
+    routed_request = _stream_messages_calls[0][0]
     assert routed_request.stream is False
-    assert _stream_messages_calls[0][1]["reasoning"] == ReasoningPolicy.prefer_off()
+    assert _stream_messages_calls[0][1].reasoning == ReasoningPolicy.prefer_off()
 
 
 def test_create_message_ingress_error_has_request_id_without_terminal_header(
@@ -328,7 +342,7 @@ def test_create_message_pre_start_provider_error_returns_terminal_json(
     error = _terminal_json_error(response, status_code=429)
     assert error == {"type": "rate_limit_error", "message": "upstream is busy"}
     request_id = response.headers["request-id"]
-    assert _stream_messages_calls[0][1]["request_id"] == request_id
+    assert _stream_messages_calls[0][1].request_id == request_id
     route_trace = next(
         call.kwargs
         for call in execution_trace.call_args_list
@@ -391,8 +405,9 @@ def test_system_role_messages_are_rejected(
     )
 
     error = _invalid_request_error(response)
-    assert "top-level `system` field" in error["message"]
-    assert "run `claude update`" in error["message"]
+    message = string_payload(error["message"])
+    assert "top-level `system` field" in message
+    assert "run `claude update`" in message
     assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
     assert _stream_messages_calls == []
 
@@ -424,6 +439,34 @@ def test_system_role_rejection_names_the_claude_code_version(
     assert _stream_messages_calls == []
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/v1/messages",
+            {"messages": [{"role": "user", "content": "Hi"}], "max_tokens": 10},
+        ),
+        (
+            "/v1/messages/count_tokens",
+            {"messages": [{"role": "user", "content": "Hi"}]},
+        ),
+        ("/v1/responses", {"input": "Hi"}),
+    ],
+    ids=["messages", "count-tokens", "responses"],
+)
+def test_empty_model_is_rejected(
+    client: TestClient, path: str, body: JsonObject
+) -> None:
+    """Every response names a model, so an empty one cannot be accepted."""
+    _stream_messages_calls.clear()
+
+    response = client.post(path, json={"model": " ", **body})
+
+    assert response.status_code == 400
+    assert "model must not be empty" in response.text
+    assert _stream_messages_calls == []
+
+
 def test_count_tokens_rejects_system_role_messages_with_update_hint(
     client: TestClient,
 ) -> None:
@@ -440,8 +483,9 @@ def test_count_tokens_rejects_system_role_messages_with_update_hint(
     )
 
     error = _invalid_request_error(response)
-    assert "Claude Code 2.1.288" in error["message"]
-    assert "Run `claude update`" in error["message"]
+    message = string_payload(error["message"])
+    assert "Claude Code 2.1.288" in message
+    assert "Run `claude update`" in message
     assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
 
 
@@ -454,12 +498,11 @@ def test_model_mapping(client: TestClient) -> None:
         "max_tokens": 100,
         "stream": True,
     }
-    client.post("/v1/messages", json=payload_haiku)
+    assert client.post("/v1/messages", json=payload_haiku).status_code == 200
     assert len(_stream_messages_calls) == 1
-    args = _stream_messages_calls[0][0]
-    kwargs = _stream_messages_calls[0][1]
-    assert args[0].model != "claude-3-haiku-20240307"
-    assert kwargs["reasoning"] == ReasoningPolicy.provider_default()
+    request, call = _stream_messages_calls[0]
+    assert request.model != "claude-3-haiku-20240307"
+    assert call.reasoning == ReasoningPolicy.provider_default()
 
 
 @pytest.mark.parametrize(
@@ -512,7 +555,7 @@ def test_provider_execution_errors_preserve_status_and_type(
         "stream": True,
     }
 
-    def _raise_provider_error(*args: object, **kwargs: object):
+    def _raise_provider_error(*args: object, **kwargs: object) -> Never:
         raise failure
 
     try:
@@ -520,9 +563,10 @@ def test_provider_execution_errors_preserve_status_and_type(
         response = client.post("/v1/messages", json=base_payload)
         error = _terminal_json_error(response, status_code=failure.status_code)
         assert error["type"] == expected_type
-        assert "SECRET" not in error["message"]
+        message = string_payload(error["message"])
+        assert "SECRET" not in message
         if expected_type == "invalid_request_error":
-            assert "useful detail" in error["message"]
+            assert "useful detail" in message
     finally:
         mock_provider.stream_messages = _mock_stream_messages
 
@@ -549,7 +593,7 @@ def test_empty_provider_stream_returns_terminal_json(client: TestClient) -> None
 def test_generic_stream_exception_returns_terminal_json(client: TestClient) -> None:
     """Unexpected provider execution failures return detailed terminal JSON."""
 
-    def _raise_runtime(*args: object, **kwargs: object):
+    def _raise_runtime(*args: object, **kwargs: object) -> Never:
         raise RuntimeError("unexpected crash")
 
     mock_provider.stream_messages = _raise_runtime
@@ -578,7 +622,7 @@ def test_generic_stream_exception_with_status_code_returns_terminal_json(
             super().__init__(msg)
             self.status_code = status_code
 
-    def _raise_with_status(*args: object, **kwargs: object):
+    def _raise_with_status(*args: object, **kwargs: object) -> Never:
         raise ExceptionWithStatus("bad gateway", 502)
 
     mock_provider.stream_messages = _raise_with_status
@@ -604,10 +648,10 @@ def test_generic_stream_exception_empty_message_returns_non_empty_error(
 
     class SilentError(RuntimeError):
         @override
-        def __str__(self):
+        def __str__(self) -> str:
             return ""
 
-    def _raise_silent(*args: object, **kwargs: object):
+    def _raise_silent(*args: object, **kwargs: object) -> Never:
         raise SilentError()
 
     mock_provider.stream_messages = _raise_silent

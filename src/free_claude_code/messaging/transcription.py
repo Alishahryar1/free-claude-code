@@ -6,6 +6,8 @@ from typing import Protocol, TypedDict
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
+
 _MODEL_MAP: dict[str, str] = {
     "tiny": "openai/whisper-tiny",
     "base": "openai/whisper-base",
@@ -20,11 +22,41 @@ _WHISPER_SAMPLE_RATE = 16000
 
 class _AudioInput(TypedDict):
     array: object
-    sampling_rate: int
+    sampling_rate: float
 
 
 class _TranscriptionResult(TypedDict, total=False):
     text: str | list[str]
+
+
+class _AudioLoader(Protocol):
+    def __call__(
+        self, path: str, /, *, sr: int, mono: bool
+    ) -> tuple[object, float]: ...
+
+
+class _Cuda(Protocol):
+    def is_available(self) -> bool: ...
+
+
+class _Torch(Protocol):
+    @property
+    def cuda(self) -> _Cuda: ...
+    @property
+    def float16(self) -> object: ...
+    @property
+    def float32(self) -> object: ...
+
+
+class _Model(Protocol):
+    def to(self, device: str, /) -> _Model: ...
+
+
+class _Processor(Protocol):
+    @property
+    def tokenizer(self) -> object: ...
+    @property
+    def feature_extractor(self) -> object: ...
 
 
 class _TranscriptionPipeline(Protocol):
@@ -79,12 +111,12 @@ class TranscriptionService:
         pipe = self._get_pipeline()
         audio = _load_audio(file_path)
         result = pipe(audio, generate_kwargs={"language": "en", "task": "transcribe"})
-        text = result.get("text", "") or ""
+        text = result.get("text", "")
         if isinstance(text, list):
-            text = " ".join(text) if text else ""
+            text = " ".join(text)
         result_text = text.strip()
         logger.debug("Local transcription: {} chars", len(result_text))
-        return result_text or "(no speech detected)"
+        return text_or(result_text, "(no speech detected)")
 
     def _get_pipeline(self) -> _TranscriptionPipeline:
         if self._pipeline is not None:
@@ -98,11 +130,12 @@ class TranscriptionService:
                 "Install with: uv sync --extra voice_local"
             ) from exc
 
+        torch_api: _Torch = torch
         token = self._huggingface_api_key
-        use_cuda = self._device == "cuda" and torch.cuda.is_available()
+        use_cuda = self._device == "cuda" and torch_api.cuda.is_available()
         pipeline_device = "cuda:0" if use_cuda else "cpu"
-        model_dtype = torch.float16 if use_cuda else torch.float32
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(
+        model_dtype = torch_api.float16 if use_cuda else torch_api.float32
+        model: _Model = AutoModelForSpeechSeq2Seq.from_pretrained(
             self._model_id,
             dtype=model_dtype,
             low_cpu_mem_usage=True,
@@ -110,20 +143,23 @@ class TranscriptionService:
             token=token,
         )
         model = model.to(pipeline_device)
-        processor = AutoProcessor.from_pretrained(self._model_id, token=token)
-        self._pipeline = pipeline(
+        processor: _Processor = AutoProcessor.from_pretrained(
+            self._model_id, token=token
+        )
+        loaded: _TranscriptionPipeline = pipeline(
             "automatic-speech-recognition",
             model=model,
             tokenizer=processor.tokenizer,
             feature_extractor=processor.feature_extractor,
             device=pipeline_device,
         )
+        self._pipeline = loaded
         logger.debug(
             "Loaded Whisper pipeline: model={} device={}",
             self._model_id,
             pipeline_device,
         )
-        return self._pipeline
+        return loaded
 
 
 async def _wait_for_thread_exit(worker: asyncio.Task[str]) -> None:
@@ -134,14 +170,15 @@ async def _wait_for_thread_exit(worker: asyncio.Task[str]) -> None:
         except asyncio.CancelledError:
             continue
     if not worker.cancelled():
-        worker.exception()
+        _ = worker.exception()
 
 
 def _load_audio(file_path: Path) -> _AudioInput:
     """Load an audio file into the waveform shape expected by Whisper."""
-    import librosa
+    from librosa import load
 
-    waveform, sample_rate = librosa.load(
+    load_audio: _AudioLoader = load
+    waveform, sample_rate = load_audio(
         str(file_path), sr=_WHISPER_SAMPLE_RATE, mono=True
     )
     return {"array": waveform, "sampling_rate": sample_rate}

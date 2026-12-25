@@ -58,4 +58,6 @@ class SmokeReport:
             "targets": sorted(self.config.targets),
             "outcomes": [asdict(outcome) for outcome in self.outcomes],
         }
-        path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        _ = path.write_text(
+            json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
+        )

@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping, Sequence
 
+import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
@@ -13,21 +14,20 @@ from free_claude_code.application.response_collection import (
     collect_response,
 )
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent, parse_sse_text
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
-from free_claude_code.providers.google_openai import GoogleOpenAIProvider
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.support import create_test_app
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.support import immediate_admission, make_provider_config
+from tests.api.tool_streams import read_tools
+from tests.providers.gemini_support import google_compat_provider
+from tests.providers.history_support import history_harness, saved_reply
 from tests.providers.test_chat_tool_identity import call
-from tests.providers.test_history_transports import _harness, _saved_reply
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
     decode_object,
+    int_payload,
     object_array,
     object_payload,
     response_object,
@@ -35,7 +35,7 @@ from tests.wire_payload import (
 )
 
 
-def chat_chunk(delta: JsonObject, finish: str | None = None):
+def chat_chunk(delta: JsonObject, finish: str | None = None) -> JsonObject:
     return {
         "id": "chat_identity",
         "object": "chat.completion.chunk",
@@ -52,37 +52,33 @@ def google_compat_api_response(
     streaming: bool,
     *,
     max_attempts: int = 2,
-):
-    sent = []
+) -> tuple[httpx.Response, list[JsonObject]]:
+    sent: list[JsonObject] = []
     upstream = (
         "".join(f"data: {json.dumps(event)}\n\n" for event in events)
         + "data: [DONE]\n\n"
     )
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return httpx2.Response(
             200, headers={"content-type": "text/event-stream"}, content=upstream
         )
 
     sdk = AsyncOpenAI(
-        api_key="fixture",
-        base_url="https://fixture.invalid/v1",
+        api_key="test-key",
+        base_url="https://provider.invalid/v1",
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     )
 
-    def callback(**_: object):
+    def callback(**_: object) -> AsyncOpenAI:
         return sdk
 
     monkeypatch.setattr(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI", callback
     )
-    provider = GoogleOpenAIProvider(
-        make_provider_config(api_key="fixture", base_url="https://fixture.invalid/v1"),
-        profile=GOOGLE_PROFILE,
-        admission=immediate_admission(max_attempts=max_attempts),
-    )
+    provider = google_compat_provider(max_attempts=max_attempts)
     app = create_test_app(
         Settings(MODEL="vertex/test-model", ENABLE_WEB_SERVER_TOOLS=False),
         providers={"vertex": provider},
@@ -187,22 +183,22 @@ def test_google_compat_parallel_calls_reach_public_api(
             if object_payload(item)["type"] == "tool_use"
         ]
     elif wire == "messages":
-        calls = {}
+        calls: dict[int, dict[str, str]] = {}
         events = parse_sse_text(response.text)
         assert events[-1].event == "message_stop"
         for event in events:
             data = event.data
-            block = data.get("content_block", {})
-            if object_payload(block).get("type") == "tool_use":
-                calls[data["index"]] = {
-                    "id": object_payload(block)["id"],
-                    "name": object_payload(block)["name"],
+            block = object_payload(data.get("content_block", {}))
+            if block.get("type") == "tool_use":
+                calls[int_payload(data["index"])] = {
+                    "id": string_payload(block["id"]),
+                    "name": string_payload(block["name"]),
                     "arguments": "",
                 }
-            if object_payload(data.get("delta", {})).get("type") == "input_json_delta":
-                calls[data["index"]]["arguments"] += string_payload(
-                    object_payload(data["delta"])["partial_json"]
-                )
+            delta = object_payload(data.get("delta", {}))
+            if delta.get("type") == "input_json_delta":
+                call = calls[int_payload(data["index"])]
+                call["arguments"] += string_payload(delta["partial_json"])
         values = [
             (item["id"], item["name"], load_json_value(item["arguments"]))
             for item in calls.values()
@@ -285,7 +281,7 @@ def test_google_compat_unresolvable_calls_cannot_complete(
         assert isinstance(response_object(response).get("error"), dict)
 
 
-def completed_arguments(events: list[SSEEvent], wire: str):
+def completed_arguments(events: list[SSEEvent], wire: str) -> str:
     if wire == "messages":
         return "".join(
             string_payload(object_payload(event.data["delta"])["partial_json"])
@@ -340,7 +336,7 @@ def test_optional_metadata_does_not_prevent_tool_completion(
 
 def ambiguous_events(
     stop: str | None, *, incomplete: bool = False, fragment_index: int | None = 0
-):
+) -> list[JsonObject]:
     events = [
         chat_chunk(
             {
@@ -387,7 +383,7 @@ async def test_public_identity_failure_respects_delivery_stop_and_budget(
     fragment_index: int | None,
 ) -> None:
     first = ambiguous_events(stop, fragment_index=fragment_index)
-    if prefix:
+    if prefix not in (None, ""):
         first.insert(
             0,
             chat_chunk(
@@ -404,7 +400,7 @@ async def test_public_identity_failure_respects_delivery_stop_and_budget(
                 else {prefix: "already visible"}
             ),
         )
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -413,7 +409,8 @@ async def test_public_identity_failure_respects_delivery_stop_and_budget(
         max_attempts=max_attempts,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
 
     # Unsigned readable reasoning follows the same continuation policy as text.
@@ -474,14 +471,18 @@ async def test_private_identity_failure_never_salvages_or_repairs(
     fragment_index: int | None,
 ) -> None:
     first = ambiguous_events(stop, incomplete=incomplete, fragment_index=fragment_index)
-    async with _harness("chat", lambda _: (200, first), max_attempts=max_attempts) as (
+    async with history_harness(
+        "chat", lambda _: (200, first), max_attempts=max_attempts
+    ) as (
         send,
         bodies,
         _,
     ):
         with pytest.raises(ExecutionFailure):
             await collect_response(
-                send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+                send(
+                    wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)
+                ),
                 protocol=wire,
             )
         assert len(bodies) == 1
@@ -522,23 +523,18 @@ async def test_google_compat_metadata_replays_under_each_public_id(
         chat_chunk({}, "tool_calls"),
     ]
 
-    def gemini():
-        return GoogleOpenAIProvider(
-            make_provider_config("fixture", "https://provider.invalid/v1"),
-            profile=GOOGLE_PROFILE,
-            admission=immediate_admission(max_attempts=2),
-        )
-
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
             first if len(bodies) == 1 else [chat_chunk({"content": "done"}, "stop")],
         ),
-        chat_provider_factory=gemini,
+        chat_provider_factory=lambda: google_compat_provider(max_attempts=2),
     ) as (send, bodies, _):
-        saved = await _saved_reply(
-            send(wire, [{"role": "user", "content": "read both"}], tools=_tools(wire)),
+        saved = await saved_reply(
+            send(
+                wire, [{"role": "user", "content": "read both"}], tools=read_tools(wire)
+            ),
             wire,
         )
         if wire == "messages":
@@ -585,11 +581,11 @@ async def test_google_compat_metadata_replays_under_each_public_id(
                 for tool_id in public_ids
             ]
         assert len(set(public_ids)) == 2
-        await _saved_reply(send(wire, followup, tools=_tools(wire)), wire)
+        await saved_reply(send(wire, followup, tools=read_tools(wire)), wire)
         replayed = next(
             object_array(row["tool_calls"])
             for row in object_array(bodies[1]["messages"])
-            if row.get("tool_calls")
+            if bool(row.get("tool_calls"))
         )
     assert [(item["id"], item["extra_content"]) for item in replayed] == [
         (public_ids[0], {"google": {"thought_signature": "sig-a"}}),

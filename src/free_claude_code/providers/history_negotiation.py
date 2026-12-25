@@ -232,14 +232,14 @@ class RequestHistory:
     later requests.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, cache: HistoryModeCache) -> None:
+        self._cache = cache
         self._negotiation: HistoryNegotiation | None = None
 
     def prepare(
         self,
         body: Mapping[str, JsonValue],
         origin: ReplayOrigin,
-        cache: HistoryModeCache,
         *,
         reasoning_field: str = "reasoning_content",
         structured_details: bool = True,
@@ -249,7 +249,7 @@ class RequestHistory:
     ) -> JsonObject:
         """Render history in this request's negotiated replay mode."""
         if self._negotiation is None:
-            self._negotiation = HistoryNegotiation(cache, origin)
+            self._negotiation = HistoryNegotiation(self._cache, origin)
         return self._negotiation.prepare(
             body,
             origin,
@@ -259,10 +259,6 @@ class RequestHistory:
             continuation=continuation,
             native_chat=native_chat,
         )
-
-    @property
-    def negotiating(self) -> bool:
-        return self._negotiation is not None
 
     @property
     def source(self) -> JsonObject | None:

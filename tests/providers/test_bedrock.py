@@ -1,17 +1,22 @@
 """Tests for the Amazon Bedrock Mantle provider profile."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
+from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import BEDROCK_DEFAULT_BASE
+from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
+    assert_chat_client_created,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -48,15 +53,14 @@ def test_init_uses_bearer_key_and_normalizes_regional_openai_base(
     configured: str, expected: str
 ) -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as openai_client:
         provider = _provider(configured)
 
-    assert provider._provider_name == "BEDROCK"
-    assert provider._api_key == "bedrock-key"
-    assert provider._base_url == expected
-    assert openai_client.call_args.kwargs["api_key"] == "bedrock-key"
-    assert openai_client.call_args.kwargs["base_url"] == expected
+    assert provider.profile.provider_name == "BEDROCK"
+    assert_chat_client_created(
+        provider, openai_client, api_key="bedrock-key", base_url=expected
+    )
 
 
 def test_request_uses_portable_chat_fields_without_invented_reasoning() -> None:
@@ -76,7 +80,7 @@ def test_request_uses_portable_chat_fields_without_invented_reasoning() -> None:
         ],
     )
 
-    body = _provider()._chat._build_request_body(request)
+    body = messages_chat_body(_provider(), request, reasoning=DEFAULT_REASONING_POLICY)
 
     assert body["model"] == BEDROCK_MODEL
     assert array_payload(body["messages"])[0] == {
@@ -125,7 +129,7 @@ def test_reasoning_history_replays_in_native_field() -> None:
         ],
     )
 
-    body = _provider()._chat._build_request_body(request)
+    body = messages_chat_body(_provider(), request, reasoning=DEFAULT_REASONING_POLICY)
     assistant = next(
         message
         for message in array_payload(body["messages"])
@@ -143,24 +147,13 @@ def test_reasoning_history_replays_in_native_field() -> None:
 
 
 @pytest.mark.asyncio
-async def test_model_discovery_uses_mantle_openai_models_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    provider = _provider()
-    mock_list = AsyncMock(
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(id="openai.gpt-oss-120b"),
-                SimpleNamespace(id="amazon.nova-pro-v1:0"),
-            ]
-        )
-    )
-    monkeypatch.setattr(provider._client.models, "list", mock_list)
-
-    assert await provider.list_model_infos() == frozenset(
+async def test_model_discovery_uses_mantle_openai_models_endpoint() -> None:
+    payload: JsonObject = {
+        "data": [{"id": "openai.gpt-oss-120b"}, {"id": "amazon.nova-pro-v1:0"}]
+    }
+    assert await list_standard_models(_provider(), payload) == frozenset(
         {
             ProviderModelInfo("openai.gpt-oss-120b"),
             ProviderModelInfo("amazon.nova-pro-v1:0"),
         }
     )
-    mock_list.assert_awaited_once_with()

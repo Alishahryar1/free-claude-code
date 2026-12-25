@@ -3,7 +3,7 @@
 import time
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, override
 
@@ -12,7 +12,7 @@ from free_claude_code.core.anthropic.streaming import (
 )
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     ReasoningBlockState,
     ResponseBlockCompleter,
@@ -41,11 +41,9 @@ class ReasoningReplayLifecycle(Protocol):
 
     def before_reasoning(self, output: ChatStreamOutput) -> Iterator[str]: ...
 
-    def before_content(self, output: ChatStreamOutput) -> Iterator[str]: ...
+    def before_content(self, output: ChatStreamOutput) -> Iterable[str]: ...
 
-    def finish(
-        self, output: ChatStreamOutput, *, completed: bool = True
-    ) -> Iterator[str]: ...
+    def finish(self, output: ChatStreamOutput) -> Iterator[str]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +73,6 @@ class CompletedToolCall:
 class ChatStreamOutput(ABC):
     """Source-specific semantic output boundary for one Chat stream epoch."""
 
-    consumes_terminal_failure = False
     pad_empty = True
 
     def __init__(self, *, input_tokens: int) -> None:
@@ -97,9 +94,8 @@ class ChatStreamOutput(ABC):
         native: JsonObject,
         *,
         replay_owner: int | None = None,
-        completed: bool = True,
     ) -> bool:
-        """Finalize native replay ownership, discarding incomplete records."""
+        """Finalize native replay ownership."""
         return False
 
     @property
@@ -152,7 +148,7 @@ class ChatStreamOutput(ABC):
     ) -> list[str]:
         events: list[str] = []
         if source in self._open_reasoning_sources:
-            if opaque:
+            if len(opaque) > 0:
                 events.extend(self._attach_reasoning_replay(opaque.pop(0), source))
             events.extend(self._stop_reasoning_block(source))
             self._open_reasoning_sources.remove(source)
@@ -161,34 +157,33 @@ class ChatStreamOutput(ABC):
         return events
 
     def emit_opaque_reasoning(self, data: str) -> list[str]:
-        if not data:
+        if data == "":
             return []
         self._content_started = True
         return self._emit_opaque_reasoning(data)
 
     def defer_opaque_reasoning(self, data: str) -> None:
-        if data:
+        if data != "":
             self._pending_opaque.append(data)
 
-    def flush_reasoning_replay(self, *, completed: bool = True) -> list[str]:
+    def flush_reasoning_replay(self) -> list[str]:
         events = (
-            list(self.reasoning_replay.finish(self, completed=completed))
+            list(self.reasoning_replay.finish(self))
             if self.reasoning_replay is not None
             else []
         )
         opaque = self._pending_opaque
         self._pending_opaque = []
-        if completed:
-            for data in opaque:
-                events.extend(self.emit_opaque_reasoning(data))
+        for data in opaque:
+            events.extend(self.emit_opaque_reasoning(data))
         return events
 
     def _pause_reasoning(self) -> list[str]:
         events: list[str] = []
         if self.reasoning_replay is not None:
             events.extend(self.reasoning_replay.before_content(self))
-        if self._open_reasoning_sources and not (
-            self.reasoning_replay and self.reasoning_replay.active
+        if len(self._open_reasoning_sources) > 0 and not (
+            self.reasoning_replay is not None and self.reasoning_replay.active
         ):
             for source in sorted(self._open_reasoning_sources):
                 events.extend(self.complete_reasoning_record([], source=source))
@@ -213,20 +208,6 @@ class ChatStreamOutput(ABC):
             self._text_started = False
         return events
 
-    def finish_reasoning_group(self) -> list[str]:
-        events = self.flush_reasoning_replay()
-        events.extend(self._close_content_blocks())
-        return events
-
-    def _close_content_blocks(self) -> list[str]:
-        events: list[str] = []
-        for source in sorted(self._open_reasoning_sources):
-            events.extend(self.complete_reasoning_record([], source=source))
-        if self._text_started:
-            events.extend(self._stop_text_block())
-            self._text_started = False
-        return events
-
     def emit_complete_tool(self, tool_index: int, call: CompletedToolCall) -> list[str]:
         events = self._emit_complete_tool(tool_index, call)
         self._content_started = True
@@ -242,11 +223,6 @@ class ChatStreamOutput(ABC):
         if self._text_started:
             events.extend(self._stop_text_block())
             self._text_started = False
-        return events
-
-    def close_unclosed_blocks(self) -> list[str]:
-        events = self.flush_reasoning_replay(completed=False)
-        events.extend(self._close_content_blocks())
         return events
 
     def has_emitted_tool_block(self) -> bool:
@@ -273,14 +249,6 @@ class ChatStreamOutput(ABC):
             return []
         events = self.close_all_blocks()
         events.extend(self._finish_success(stop_reason=stop_reason, usage=usage))
-        self._terminal = True
-        return events
-
-    def finish_failure(self, failure: ExecutionFailure) -> list[str]:
-        if self._terminal:
-            return []
-        events = self.close_unclosed_blocks()
-        events.extend(self._finish_failure(failure))
         self._terminal = True
         return events
 
@@ -331,9 +299,6 @@ class ChatStreamOutput(ABC):
         self, *, stop_reason: str, usage: ChatStreamUsage
     ) -> list[str]: ...
 
-    @abstractmethod
-    def _finish_failure(self, failure: ExecutionFailure) -> list[str]: ...
-
 
 class AnthropicChatStreamOutput(ChatStreamOutput):
     """Anthropic SSE writer preserving the established Chat provider wire."""
@@ -354,15 +319,6 @@ class AnthropicChatStreamOutput(ChatStreamOutput):
             log_raw_events=log_raw_events,
         )
         self._reasoning_indices: dict[int, int] = {}
-
-    @override
-    def close_unclosed_blocks(self) -> list[str]:
-        events = self.flush_reasoning_replay(completed=False)
-        events.extend(self._ledger.close_unclosed_blocks())
-        self._text_started = False
-        self._open_reasoning_sources.clear()
-        self._reasoning_indices.clear()
-        return events
 
     def _start_events(self) -> list[str]:
         return [self._ledger.message_start()]
@@ -432,14 +388,9 @@ class AnthropicChatStreamOutput(ChatStreamOutput):
             self._ledger.message_stop(),
         ]
 
-    def _finish_failure(self, failure: ExecutionFailure) -> list[str]:
-        return []
-
 
 class ResponsesChatStreamOutput(ChatStreamOutput):
     """Direct Chat-to-Responses writer with one coherent Responses lifecycle."""
-
-    consumes_terminal_failure = True
 
     def __init__(
         self,
@@ -450,28 +401,32 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
     ) -> None:
         super().__init__(input_tokens=input_tokens)
         self._request = tool_adapter.original
-        self._response_model = response_model or self._request.model
+        self._response_model = (
+            response_model if response_model not in (None, "") else self._request.model
+        )
         self._response_id = new_response_id()
         self._created_at = int(time.time())
         self._ledger = ResponsesOutputLedger()
         tool_events = tool_adapter.event_adapter()
-        self._events = ResponseEventBuilder(tool_events.feed if tool_events else None)
+        self._events = ResponseEventBuilder(
+            tool_events.feed if tool_events is not None else None
+        )
         self._completer = ResponseBlockCompleter(
             self._ledger,
             events=self._events,
         )
         self._text_state: TextBlockState | None = None
         self._reasoning_states: dict[int, ReasoningBlockState] = {}
-        self._usage: dict[str, object] | None = None
+        self._usage: JsonObject | None = None
         self._started = False
 
     def _response_payload(
         self,
         *,
         status: str,
-        error: Mapping[str, object] | None = None,
+        error: Mapping[str, JsonValue] | None = None,
         incomplete_details: Mapping[str, str] | None = None,
-    ) -> dict[str, object]:
+    ) -> JsonObject:
         return {
             "id": self._response_id,
             "object": "response",
@@ -537,7 +492,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         if summary:
             added = (
                 ""
-                if state.summary_parts
+                if len(state.summary_parts) > 0
                 else self._events.reasoning_summary_part(
                     state.item_id, state.output_index, "", done=False
                 )
@@ -547,7 +502,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
                 state.item_id, state.output_index, content, done=False
             )
         state.text_parts.append(content)
-        if not content:
+        if content == "":
             return ""
         return self._events.reasoning_text_delta(
             state.item_id, state.output_index, content
@@ -568,12 +523,12 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
                 reasoning_output_item(state, status="in_progress"),
             )
         ]
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         events.extend(self._completer.complete_block(state))
         return events
 
     def _attach_reasoning_replay(self, data: str, source: int) -> list[str]:
-        if state := self._reasoning_states.get(source):
+        if (state := self._reasoning_states.get(source)) is not None:
             state.encrypted_content = data
         return []
 
@@ -581,7 +536,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         state = self._reasoning_states.pop(source, None)
         if state is None:
             return []
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         return self._completer.complete_block(state)
 
     def _start_text_block(self) -> list[str]:
@@ -607,7 +562,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
 
     def _emit_text_delta(self, content: str) -> str:
         state = self._text_state
-        if state is None or not content:
+        if state is None or content == "":
             return ""
         state.text_parts.append(content)
         return self._events.output_text_delta(
@@ -619,7 +574,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         self._text_state = None
         if state is None:
             return []
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         return self._completer.complete_block(state)
 
     def _emit_complete_tool(
@@ -660,13 +615,6 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         response = self._response_payload(status="completed")
         return [self._events.response_completed(response)]
 
-    def _finish_failure(self, failure: ExecutionFailure) -> list[str]:
-        response = self._response_payload(
-            status="failed",
-            error=openai_error_from_failure(failure),
-        )
-        return [self._events.response_failed(response)]
-
     @override
     def failure_payload(self, failure: ExecutionFailure) -> JsonObject:
         self._completer.retain_incomplete_blocks()
@@ -678,7 +626,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         )
 
 
-def _responses_usage(usage: ChatStreamUsage) -> dict[str, object]:
+def _responses_usage(usage: ChatStreamUsage) -> JsonObject:
     cached_tokens = usage.cached_tokens
     if (
         not isinstance(cached_tokens, int)
