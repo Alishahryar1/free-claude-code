@@ -66,11 +66,11 @@ class ResponsesToolCallBuffer:
         item = data.get("item")
         item = item if isinstance(item, dict) else {}
         index = data.get("output_index")
-        item_id = (
-            item.get("id")
-            or data.get("item_id")
-            or (self._indices.get(index) if isinstance(index, int) else None)
-        )
+        item_id = item.get("id")
+        if not bool(item_id):
+            item_id = data.get("item_id")
+        if not bool(item_id):
+            item_id = self._indices.get(index) if isinstance(index, int) else None
         if (
             isinstance(item_id, str)
             and (item_id in self._items or item_id in self._fingerprints)
@@ -83,12 +83,12 @@ class ResponsesToolCallBuffer:
         ):
             raise _failure("Responses tool item changed its output index")
         if is_client_call(item):
-            if not isinstance(item_id, str) or not item_id:
+            if not isinstance(item_id, str) or item_id == "":
                 raise _failure("Responses tool item requires an ID")
             self._ensure(item_id, index, item)
         if isinstance(item_id, str) and item_id in self._items:
             pending = self._items[item_id]
-            if pending.completed:
+            if len(pending.completed) > 0:
                 if kind == "response.output_item.done":
                     self._verify(item_id, item)
                     return self._drain()
@@ -127,7 +127,7 @@ class ResponsesToolCallBuffer:
                         continue
                     if not is_client_call(value):
                         continue
-                    if not isinstance(identity, str) or not identity:
+                    if not isinstance(identity, str) or identity == "":
                         raise _failure("Responses snapshot tool requires an ID")
                     eligible = terminal and (
                         value.get("status") == "completed"
@@ -187,11 +187,11 @@ class ResponsesToolCallBuffer:
         if (
             not is_client_call(item)
             or not isinstance(call_id, str)
-            or not call_id.strip()
+            or call_id.strip() == ""
         ):
             raise _failure("Completed Responses client call requires a call ID")
         if item.get("type") in ("function_call", "custom_tool_call") and (
-            not isinstance(name, str) or not name.strip()
+            not isinstance(name, str) or name.strip() == ""
         ):
             raise _failure("Completed Responses function requires a name")
         for key in ("type", "call_id", "name", "namespace", "execution", "environment"):
@@ -218,7 +218,7 @@ class ResponsesToolCallBuffer:
         common = {"item_id": identity, "output_index": index}
         events = deepcopy(pending.events)
         starts = [data for kind, data in events if kind == "response.output_item.added"]
-        if not starts:
+        if len(starts) == 0:
             events.insert(
                 0,
                 (
@@ -261,7 +261,7 @@ class ResponsesToolCallBuffer:
                 ),
                 len(events),
             )
-            if suffix:
+            if suffix != "":
                 events.insert(
                     insertion,
                     (
@@ -284,7 +284,7 @@ class ResponsesToolCallBuffer:
             (
                 "response.output_item.done",
                 {
-                    **(done_event or {}),
+                    **(done_event if done_event is not None else {}),
                     "type": "response.output_item.done",
                     "output_index": index,
                     "item": final,
@@ -300,7 +300,7 @@ class ResponsesToolCallBuffer:
 
     def _discard_pending(self) -> None:
         for identity, pending in tuple(self._items.items()):
-            if not pending.completed:
+            if len(pending.completed) == 0:
                 self._buffer.discard(identity)
                 self._discarded.add(identity)
                 del self._items[identity]

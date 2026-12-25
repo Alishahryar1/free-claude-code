@@ -688,6 +688,37 @@ function Test-ExistingCodingAgent {
     }
 }
 
+function Skip-BrokenCodingAgent {
+    param(
+        [string] $DisplayName,
+        [string] $Path,
+        [string] $Reason
+    )
+
+    $script:InstallStepOutcome = "Skipped"
+    $script:BrokenCodingAgents += $DisplayName
+    $message = "$DisplayName at '$Path' failed verification and was skipped. Installation will continue without it. $Reason"
+    Write-InstallLog $message
+    Write-Warning $message
+}
+
+function Test-ExistingCodingAgent {
+    param(
+        [string] $CommandName,
+        [string] $DisplayName
+    )
+
+    # An agent that was already broken must not block installing or updating FCC.
+    try {
+        Confirm-Application -CommandName $CommandName -DisplayName $DisplayName
+        return $true
+    }
+    catch {
+        Skip-BrokenCodingAgent -DisplayName $DisplayName -Path (Get-ApplicationCommand $CommandName).Source -Reason $_.Exception.Message
+        return $false
+    }
+}
+
 function Test-PiApplication {
     param($Command)
 
@@ -929,6 +960,8 @@ function Ensure-ClaudeCode {
     if (Get-ApplicationCommand "claude") {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Claude Code already found on PATH; verifying it."
+        $script:InstallClaudeCode = Test-ExistingCodingAgent -CommandName "claude" -DisplayName "Claude Code"
+        return
     }
     else {
         Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name "Claude Code"
@@ -942,6 +975,8 @@ function Ensure-Codex {
     if (Get-ApplicationCommand "codex") {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Codex already found on PATH; verifying it."
+        $script:InstallCodex = Test-ExistingCodingAgent -CommandName "codex" -DisplayName "Codex"
+        return
     }
     else {
         Invoke-DownloadedPowerShellInstaller -Url $CodexInstallUrl -Name "Codex" -NonInteractive
@@ -958,6 +993,10 @@ function Ensure-Pi {
     if ($existingPi -and ($DryRun -or (Test-PiApplication $existingPi))) {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Pi already found on PATH; verifying it."
+        if (-not $DryRun) {
+            $script:PiAvailable = Test-ExistingCodingAgent -CommandName "pi" -DisplayName "Pi"
+            return
+        }
     }
     else {
         if ($existingPi) {
@@ -1229,16 +1268,16 @@ function Get-OpenCodeInstallState {
     $action = "install"
     $version = ""
     if ($command) {
-        $version = Get-OpenCodeVersion $command.Source
-        if ($version -match '^2\.') {
-            $action = "reuse"
+        try {
+            $version = Get-OpenCodeVersion $command.Source
+            if ($version -notmatch '^[12]\.') {
+                throw "It is not a recognized stable v1 or v2. See https://opencode.ai/v2/docs/migrate-v1/"
+            }
         }
-        elseif ($version -match '^1\.') {
-            $action = "upgrade"
+        catch {
+            return [pscustomobject] @{ Action = "broken"; Command = $command; Version = $version; PluginPath = $null; Problem = $_.Exception.Message }
         }
-        else {
-            throw "OpenCode at '$($command.Source)' is not a recognized stable v1 or v2. Correct that installation, then rerun the installer. See https://opencode.ai/v2/docs/migrate-v1/"
-        }
+        $action = if ($version -match '^2\.') { "reuse" } else { "upgrade" }
     }
     $pluginPath = Get-OpenCodeRtkPlugin
     if ($action -ne "reuse" -or $pluginPath) {
@@ -1269,6 +1308,11 @@ function Ensure-OpenCode {
     }
 
     $state = Get-OpenCodeInstallState
+    if ($state.Action -eq "broken") {
+        $script:InstallOpenCode = $false
+        Skip-BrokenCodingAgent -DisplayName "OpenCode" -Path $state.Command.Source -Reason $state.Problem
+        return
+    }
     $pluginPath = $state.PluginPath
     if ($state.Action -eq "install") {
         Install-OpenCode
@@ -1321,6 +1365,8 @@ function Ensure-Cline {
     if ($command) {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Cline already found on PATH; verifying it."
+        $script:InstallCline = Test-ExistingCodingAgent -CommandName "cline" -DisplayName "Cline"
+        return
     }
     else {
         $npm = Get-ApplicationCommand "npm"
@@ -1382,6 +1428,8 @@ function Ensure-Grok {
     if ($command) {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Grok Build already found on PATH; verifying it."
+        $script:InstallGrok = Test-ExistingCodingAgent -CommandName "grok" -DisplayName "Grok Build"
+        return
     }
     else {
         Install-Grok
@@ -1415,7 +1463,14 @@ function Ensure-Agy {
         return
     }
     if ($command) {
-        $version = Get-AgyVersion $command.Source
+        try {
+            $version = Get-AgyVersion $command.Source
+        }
+        catch {
+            $script:InstallAgy = $false
+            Skip-BrokenCodingAgent -DisplayName "Antigravity CLI" -Path $command.Source -Reason $_.Exception.Message
+            return
+        }
         if (Test-SupportedStableVersion $version $AgyMinimumVersion) {
             $script:InstallStepOutcome = "Reused"
             Write-Host "Antigravity CLI $version already satisfies >=$AgyMinimumVersion; leaving it unchanged."
@@ -1491,6 +1546,8 @@ function Ensure-Aider {
     if ($command) {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Aider already found on PATH; verifying it."
+        $script:InstallAider = Test-ExistingCodingAgent -CommandName "aider" -DisplayName "Aider"
+        return
     }
     else {
         Install-Aider
@@ -1499,9 +1556,30 @@ function Ensure-Aider {
     Confirm-Application -CommandName "aider" -DisplayName "Aider"
 }
 
+function Test-MuseManagedByFcc {
+    return [bool] $env:LOCALAPPDATA -and
+        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\Muse Code\.fcc-muse-install.json"))
+}
+
 function Ensure-Muse {
     $script:MuseAvailable = $false
-    Invoke-DownloadedPowerShellInstaller -Url $MuseInstallUrl -Name "Muse Code"
+    $externalMuse = if ((-not $DryRun) -and (-not (Test-MuseManagedByFcc))) {
+        Find-InstalledCodingAgent "muse"
+    }
+    try {
+        Invoke-DownloadedPowerShellInstaller -Url $MuseInstallUrl -Name "Muse Code"
+    }
+    catch {
+        if (-not $externalMuse) {
+            throw
+        }
+        # The Muse installer only checks a copy it does not manage, so nothing was changed.
+        Skip-BrokenCodingAgent `
+            -DisplayName "Muse Code" `
+            -Path $externalMuse.Source `
+            -Reason "The Muse Code installer could not verify it; see the error above."
+        return
+    }
     Add-KnownBinDirectories
     $commandName = "muse"
     if (-not $DryRun) {
@@ -1510,6 +1588,10 @@ function Ensure-Muse {
             throw "Muse Code was installed, but 'muse' is not available on PATH."
         }
         $commandName = $command.Source
+    }
+    if ($externalMuse) {
+        $script:MuseAvailable = Test-ExistingCodingAgent -CommandName $commandName -DisplayName "Muse Code"
+        return
     }
     Confirm-Application -CommandName $commandName -DisplayName "Muse Code"
     $script:MuseAvailable = $true
@@ -1660,10 +1742,17 @@ function Ensure-Dsh {
         return
     }
 
-    [void] (Confirm-DshToolchain)
     $command = Get-ApplicationCommand "dsh"
     if ($command) {
-        $version = Get-DshVersion $command.Source
+        try {
+            [void] (Confirm-DshToolchain)
+            $version = Get-DshVersion $command.Source
+        }
+        catch {
+            $script:InstallDsh = $false
+            Skip-BrokenCodingAgent -DisplayName "DeepSeek Harness" -Path $command.Source -Reason $_.Exception.Message
+            return
+        }
         if (Test-DshVersion $version) {
             $script:InstallStepOutcome = "Reused"
             Write-Host "DeepSeek Harness $version already satisfies >=$DshMinimumVersion; leaving it unchanged."
@@ -1681,7 +1770,7 @@ function Confirm-SelectedPrerequisites {
     # Pi can bootstrap Node/npm before the dependent agents are installed.
     $installingPi = $script:InstallPi -and -not (Find-InstalledCodingAgent "pi")
     if (-not $installingPi) {
-        if ($script:InstallDsh) { [void] (Confirm-DshToolchain) }
+        if ($script:InstallDsh -and -not (Find-InstalledCodingAgent "dsh")) { [void] (Confirm-DshToolchain) }
         if ($script:InstallCline -and -not (Get-ApplicationCommand "cline") -and -not (Get-ApplicationCommand "npm")) {
             throw "Cline installation requires npm. Install Node.js from https://nodejs.org/en/download, then rerun the installer."
         }
@@ -2083,7 +2172,9 @@ function Show-InstallerNextSteps {
     if ($script:InstallAgy) {
         Write-Host "Run Antigravity CLI with: fcc-agy"
     }
-
+    if ($script:BrokenCodingAgents.Count -gt 0) {
+        Write-Host "Skipped after failed verification: $($script:BrokenCodingAgents -join ', '). Repair or reinstall, then rerun the installer."
+    }
 }
 
 function Get-InstalledFccVersion {

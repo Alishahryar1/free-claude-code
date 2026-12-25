@@ -33,8 +33,8 @@ async def handle_session_info_event(
     real_session_id = event_data.get("session_id")
     if (
         not isinstance(real_session_id, str)
-        or not real_session_id
-        or not temp_session_id
+        or real_session_id == ""
+        or temp_session_id in (None, "")
     ):
         return captured_session_id, temp_session_id
 

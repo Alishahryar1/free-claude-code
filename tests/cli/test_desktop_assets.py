@@ -4,7 +4,7 @@ import builtins
 import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -76,7 +76,7 @@ def test_macos_installer_mode_does_not_import_tray(
         locals: Mapping[str, object] | None = None,
         fromlist: Sequence[str] | None = (),
         level: int = 0,
-    ):
+    ) -> ModuleType:
         assert name not in {"pystray", "free_claude_code.cli.desktop_tray"}
         return original_import(name, globals, locals, fromlist, level)
 
@@ -113,11 +113,11 @@ def test_desktop_sets_scaling_before_importing_native_tray(
         locals: Mapping[str, object] | None = None,
         fromlist: Sequence[str] | None = (),
         level: int = 0,
-    ):
+    ) -> ModuleType | SimpleNamespace:
         if name == "free_claude_code.cli.desktop_tray":
             assert calls == ["scaling"]
 
-            def launch(**kwargs: object):
+            def launch(**kwargs: object) -> None:
                 assert kwargs == {"auto_started": auto_started}
                 calls.append("tray")
 

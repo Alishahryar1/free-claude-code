@@ -1,5 +1,5 @@
 from copy import deepcopy
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -71,7 +71,7 @@ def test_hosted_discovery_restores_definitions_and_replays_flat_names(
     wire_definition = deepcopy(
         next(
             tool
-            for tool in adapter.request.tools or []
+            for tool in adapter.request.listed_tools
             if tool.get("name") == "crm__lookup"
         )
     )
@@ -128,9 +128,7 @@ def test_hosted_discovery_restores_definitions_and_replays_flat_names(
             },
         ],
     )
-    replay = cast(
-        list[dict[str, Any]], ResponsesToolAdapter(continuation, policy).request.input
-    )
+    replay = object_array(ResponsesToolAdapter(continuation, policy).request.input)
     assert public[0] == events[0].data["item"]
     assert public[0]["tools"] == [{**namespace, "tools": [definition]}]
     assert public[1]["name"] == "lookup"
@@ -170,22 +168,19 @@ def test_hosted_discovery_groups_mixed_flat_and_wrapped_definitions() -> None:
         "name": "other",
         "parameters": {"type": "object"},
     }
-    result = cast(
-        dict[str, Any],
-        adapter.restore_item(
-            {
-                "type": "tool_search_output",
-                "execution": "server",
-                "status": "completed",
-                "tools": [
-                    {**first, "name": "crm__lookup"},
-                    unrelated,
-                    {**namespace, "tools": [{**second, "name": "crm__update"}]},
-                ],
-            }
-        ),
+    result = adapter.restore_item(
+        {
+            "type": "tool_search_output",
+            "execution": "server",
+            "status": "completed",
+            "tools": [
+                {**first, "name": "crm__lookup"},
+                unrelated,
+                {**namespace, "tools": [{**second, "name": "crm__update"}]},
+            ],
+        }
     )
-    assert result["tools"] == [namespace, unrelated]
+    assert object_payload(result)["tools"] == [namespace, unrelated]
 
 
 def test_custom_tool_identity_and_history_preserve_namespaces() -> None:
@@ -287,7 +282,7 @@ def test_image_only_web_search_is_not_silently_replaced_with_text_search() -> No
         tools=[{"type": "web_search", "search_content_types": ["image"]}],
     )
     with pytest.raises(ResponsesConversionError, match="text web search only"):
-        _adapter(request)
+        _ = _adapter(request)
 
 
 @pytest.mark.parametrize("status", ["completed", "incomplete", "failed"])
@@ -352,7 +347,7 @@ def test_custom_and_function_names_cannot_collide_after_conversion() -> None:
         ],
     )
     with pytest.raises(ResponsesConversionError, match="names collide"):
-        _adapter(request)
+        _ = _adapter(request)
 
 
 @pytest.mark.parametrize(
@@ -622,7 +617,7 @@ def test_separate_attempts_do_not_share_custom_item_ids_or_sequences() -> None:
     )
     first, second = adapter.event_adapter(), adapter.event_adapter()
     assert first is not None and second is not None
-    list(
+    _ = list(
         first.feed(
             "response.output_item.added",
             {
@@ -697,8 +692,7 @@ def test_chat_and_native_adaptation_share_custom_input_and_description(
     chat_tools = build_responses_chat_request(
         request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
     ).body["tools"]
-    assert isinstance(chat_tools, list)
-    chat = chat_tools[0]["function"]
+    chat = object_payload(object_array(chat_tools)[0]["function"])
     assert native["parameters"] == chat["parameters"]
     assert native["description"] == chat["description"] == description
 
@@ -724,13 +718,13 @@ def test_adapted_presenter_preserves_terminal_failure_and_original_tool_metadata
         "tools": adapter.request.model_dump()["tools"],
         "output": [],
     }
-    list(
+    _ = list(
         presenter.feed(
             "response.created",
             {"type": "response.created", "sequence_number": 0, "response": response},
         )
     )
-    list(
+    _ = list(
         presenter.feed(
             "response.output_text.delta", {"sequence_number": 1, "delta": "partial"}
         )

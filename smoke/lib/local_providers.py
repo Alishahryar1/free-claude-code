@@ -19,7 +19,7 @@ def first_local_provider_model_id(
 ) -> str:
     """Return the first local model id, or skip when the local server is absent."""
     base_url = base_url.strip()
-    if not base_url:
+    if base_url == "":
         pytest.skip(f"missing_env: {provider} base URL is not configured")
 
     timeout = min(timeout_s, LOCAL_PROVIDER_PROBE_TIMEOUT_S)
@@ -40,7 +40,7 @@ def _first_openai_compatible_model_id(
     response = _get_local_provider_response(provider, models_url, timeout_s=timeout_s)
     assert response.status_code == 200, response.text
     payload = response_object(response)
-    data = payload.get("data") if isinstance(payload, dict) else None
+    data = payload.get("data")
     if isinstance(data, list):
         for item in data:
             if isinstance(item, dict) and isinstance(item.get("id"), str):

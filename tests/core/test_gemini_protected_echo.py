@@ -84,7 +84,7 @@ def test_mixed_equal_thoughts_keep_only_protected_echo_exemption(
         assert (
             assistant.get("reasoning_content", "") == ("Edited" if edited else thought)
             if visible
-            else not assistant.get("reasoning_content")
+            else not bool(assistant.get("reasoning_content"))
         )
     # Foreign protected state keeps its existing fallback; ordinary thinking is separate.
     ordinary: list[str] = []
@@ -131,7 +131,7 @@ def test_malformed_protected_ranges_are_rejected(
         )
     )
     with pytest.raises(GeminiConversionError, match="Malformed"):
-        decode_bundle(signature)
+        _ = decode_bundle(signature)
 
 
 def test_protected_ranges_cannot_exceed_verified_visible_text() -> None:
@@ -163,7 +163,7 @@ def test_protected_ranges_cannot_exceed_verified_visible_text() -> None:
         ]
     )
     with pytest.raises(GeminiConversionError, match="exceeds thought text"):
-        build(incoming, "chat")
+        _ = build(incoming, "chat")
 
 
 def test_protected_pending_metadata_is_bounded_at_capture(
@@ -201,7 +201,7 @@ def test_required_call_metadata_is_bounded_before_finish(
 
 def test_signature_only_record_does_not_claim_independent_readable_text() -> None:
     output = GeminiOutput("response", "model", include_thoughts=True)
-    output.part({"thought": True, "text": "Ordinary"}, source=0)
+    _ = output.part({"thought": True, "text": "Ordinary"}, source=0)
     output.capture(
         ReplayRecord(
             ORIGIN,
@@ -224,4 +224,6 @@ def test_signature_only_record_does_not_claim_independent_readable_text() -> Non
     )
     assert bundle is not None
     assert len(bundle.records) == 1
-    assert not bundle.protected_echo and bundle.thought_echo_sha256 is None
+    assert (
+        bundle.protected_echo is None or len(bundle.protected_echo) == 0
+    ) and bundle.thought_echo_sha256 is None

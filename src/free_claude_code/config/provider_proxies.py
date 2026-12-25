@@ -19,13 +19,13 @@ def invalid_provider_proxy_keys(values: Mapping[str, str]) -> tuple[str, ...]:
     invalid: list[str] = []
     for key in PROVIDER_PROXY_ENV_KEYS:
         value = values.get(key, "").strip()
-        if not value:
+        if value == "":
             continue
         try:
             proxy = httpx.Proxy(value)
         except httpx.InvalidURL, ValueError:
             invalid.append(key)
             continue
-        if not proxy.url.host:
+        if proxy.url.host == "":
             invalid.append(key)
     return tuple(invalid)

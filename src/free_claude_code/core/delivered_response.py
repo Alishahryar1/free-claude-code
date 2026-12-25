@@ -7,7 +7,9 @@ from typing import Literal
 
 import simplejson
 
-from .chat_completions.response import ChatResponseAccumulator
+from free_claude_code.core.text import text_or
+
+from .chat_completions.response import ChatResponseAccumulator, chat_delta
 from .gemini.response import gemini_parts
 from .history_replay import (
     protected_reasoning,
@@ -17,10 +19,12 @@ from .history_replay import (
 from .json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
-    json_array,
+    json_array_or_empty,
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     json_text,
 )
 from .openai_responses import is_client_call
@@ -29,7 +33,7 @@ from .stream_recovery import CompletedCall, ContinuationSeed, DeliveredPrefix
 from .token_estimation import estimate_text_tokens
 
 
-def is_structured_text_format(value: object) -> bool:
+def is_structured_text_format(value: DecimalJsonValue) -> bool:
     return isinstance(value, dict) and value.get("type") in (
         "json_schema",
         "json_object",
@@ -44,14 +48,16 @@ def responses_text_constraint(data: Mapping[str, DecimalJsonValue]) -> str | Non
     if isinstance(text, dict) and is_structured_text_format(text.get("format")):
         return "structured_output"
     part = data.get("part")
-    if data.get("logprobs") or (isinstance(part, dict) and part.get("logprobs")):
+    if bool(data.get("logprobs")) or (
+        isinstance(part, dict) and bool(part.get("logprobs"))
+    ):
         return "text_logprobs"
-    items = [data.get("item"), *json_array(response.get("output") or [])]
+    items = [data.get("item"), *json_array_or_empty(response.get("output"))]
     if any(
         part.get("logprobs")
         for item in items
         if isinstance(item, dict)
-        for part in json_objects(item.get("content") or [])
+        for part in json_objects_or_empty(item.get("content"))
     ):
         return "text_logprobs"
     return None
@@ -115,7 +121,7 @@ class DeliveredResponse:
         if not isinstance(kind, str):
             self.unsafe_reason = "unknown_event"
             return
-        if kind in {"message_start", "response.created"} and not self.header:
+        if kind in {"message_start", "response.created"} and len(self.header) == 0:
             self.header = deepcopy(
                 json_object(data.get("message", data.get("response", {})))
             )
@@ -143,10 +149,10 @@ class DeliveredResponse:
             ):
                 text += "".join(text for text, _ in readable_reasoning(record.native))
         if count_progress and (
-            text
+            text != ""
             or self._new_snapshot_text(data)
-            or json_object(data.get("part", {})).get("refusal")
-            or (kind == "response.refusal.done" and data.get("refusal"))
+            or bool(json_object(data.get("part", {})).get("refusal"))
+            or (kind == "response.refusal.done" and bool(data.get("refusal")))
             or started_tool_use
             or (
                 kind == "response.output_item.done"
@@ -167,7 +173,7 @@ class DeliveredResponse:
     ) -> None:
         if "error" in data:
             return
-        if not self.header:
+        if len(self.header) == 0:
             self.header = {
                 key: deepcopy(data[key])
                 for key in ("id", "model", "created", "object")
@@ -176,7 +182,7 @@ class DeliveredResponse:
         if data.get("usage") is not None:
             self.header["usage"] = deepcopy(data["usage"])
         for choice in json_objects(data.get("choices", [])):
-            delta = json_object(choice.get("delta") or {})
+            delta = chat_delta(choice)
             if count_progress and any(
                 value for key, value in delta.items() if key != "role"
             ):
@@ -220,13 +226,13 @@ class DeliveredResponse:
     def _gemini(
         self, data: Mapping[str, DecimalJsonValue], *, count_progress: bool
     ) -> None:
-        if not self.header:
+        if len(self.header) == 0:
             self.header = {
                 key: data[key] for key in ("responseId", "modelVersion") if key in data
             }
         parts = gemini_parts(data)
         if count_progress and any(
-            part.get("text") or part.get("functionCall") for part in parts
+            bool(part.get("text")) or bool(part.get("functionCall")) for part in parts
         ):
             self.progress += 1
         for part in parts:
@@ -235,7 +241,7 @@ class DeliveredResponse:
                     json_text(part.get("text", ""))
                 )
                 continue
-            if part.get("thoughtSignature"):
+            if bool(part.get("thoughtSignature")):
                 self.unsafe_reason = "opaque_reasoning"
             if any(
                 key not in {"text", "thought", "thoughtSignature", "functionCall"}
@@ -262,12 +268,12 @@ class DeliveredResponse:
         kind = data.get("type")
         index = data.get("output_index")
         recorded = self.items.get(index, {}) if isinstance(index, int) else {}
-        previous = json_array(recorded.get("content") or [])
+        previous = json_array_or_empty(recorded.get("content"))
         if kind in ("response.output_item.added", "response.output_item.done"):
             item = json_object(data.get("item", {}))
             if item.get("type") != "message":
                 return False
-            parts = enumerate(json_objects(item.get("content") or []))
+            parts = enumerate(json_objects_or_empty(item.get("content")))
         elif kind in ("response.content_part.added", "response.content_part.done"):
             parts = [
                 (
@@ -319,7 +325,7 @@ class DeliveredResponse:
                 "tool_use",
             }:
                 self.unsafe_reason = "native_content"
-            if block.get("signature") or block.get("type") == "redacted_thinking":
+            if bool(block.get("signature")) or block.get("type") == "redacted_thinking":
                 value = (
                     block.get("data")
                     if block.get("type") == "redacted_thinking"
@@ -340,7 +346,7 @@ class DeliveredResponse:
                 "thinking_delta": "thinking",
                 "input_json_delta": "partial_json",
             }.get(json_text(delta.get("type", "")))
-            if field:
+            if field not in (None, ""):
                 block[field] = json_text(block.get(field, "")) + json_text(
                     delta.get(field, "")
                 )
@@ -349,7 +355,7 @@ class DeliveredResponse:
                     delta.get("signature", "")
                 )
                 if (
-                    block["signature"]
+                    block["signature"] != ""
                     and unprotected_replay(block["signature"]) is None
                 ):
                     self.unsafe_reason = "opaque_delta"
@@ -359,7 +365,8 @@ class DeliveredResponse:
             self.closed.add(index)
 
     def _responses(self, kind: str, data: Mapping[str, DecimalJsonValue]) -> None:
-        self._text_constraint = self._text_constraint or responses_text_constraint(data)
+        if self._text_constraint in (None, ""):
+            self._text_constraint = responses_text_constraint(data)
         index = data.get("output_index")
         if not isinstance(index, int):
             if kind not in {
@@ -384,13 +391,13 @@ class DeliveredResponse:
             ):
                 self.unsafe_reason = "native_content"
             if (
-                item.get("encrypted_content")
+                bool(item.get("encrypted_content"))
                 and unprotected_replay(item["encrypted_content"]) is None
             ):
                 self.unsafe_reason = "opaque_reasoning"
             if any(
                 part.get("type") == "refusal"
-                for part in json_objects(item.get("content") or [])
+                for part in json_objects_or_empty(item.get("content"))
             ):
                 self.unsafe_reason = "refusal"
             if kind.endswith(".done"):
@@ -421,7 +428,7 @@ class DeliveredResponse:
             position = json_index(
                 data.get("summary_index" if field == "summary" else "content_index", 0)
             )
-            parts = json_array(item.get(field) or [])
+            parts = json_array_or_empty(item.get(field))
             item[field] = parts
             while len(parts) <= position:
                 parts.append({})
@@ -468,7 +475,7 @@ class DeliveredResponse:
             position = json_index(
                 data.get("summary_index" if field == "summary" else "content_index", 0)
             )
-            parts = json_array(item.get(field) or [])
+            parts = json_array_or_empty(item.get(field))
             item[field] = parts
             while len(parts) <= position:
                 parts.append(
@@ -521,7 +528,7 @@ class DeliveredResponse:
 
             elif self.wire_api == "gemini":
                 if "text" in item:
-                    (thinking if item.get("thought") else text).append(
+                    (thinking if bool(item.get("thought")) else text).append(
                         json_text(item["text"])
                     )
 
@@ -541,18 +548,18 @@ class DeliveredResponse:
             elif kind == "message":
                 text.extend(
                     json_text(part.get("text", ""))
-                    for part in json_objects(item.get("content") or [])
+                    for part in json_objects_or_empty(item.get("content"))
                 )
             elif kind == "reasoning":
                 record = unprotected_replay(item.get("encrypted_content"))
                 thinking.extend(
                     value
                     for value, _ in readable_reasoning(
-                        record.native if record else item
+                        record.native if record is not None else item
                     )
                 )
 
-        unsafe_reason = self._text_constraint or self.unsafe_reason
+        unsafe_reason = text_or(self._text_constraint, self.unsafe_reason)
         return DeliveredPrefix(
             "".join(text),
             "".join(thinking),
@@ -579,7 +586,7 @@ class DeliveredResponse:
 
     @property
     def can_handoff(self) -> bool:
-        if self._text_constraint or self.unsafe_reason not in {
+        if self._text_constraint not in (None, "") or self.unsafe_reason not in {
             None,
             "opaque_reasoning",
             "opaque_delta",
@@ -603,7 +610,7 @@ class DeliveredResponse:
             else:
                 for field in ("content", "summary"):
                     for position, part in enumerate(
-                        json_objects(item.get(field) or [])
+                        json_objects_or_empty(item.get(field))
                     ):
                         key = (index, field, position)
                         if key in self._part_closed:
@@ -683,7 +690,7 @@ class DeliveredResponse:
         return [{"type": "response.completed", "response": response}]
 
     def usage(self, output: list[DecimalJsonObject] | None = None) -> DecimalJsonObject:
-        initial = deepcopy(json_object(self.header.get("usage") or {}))
+        initial = deepcopy(json_object_or_empty(self.header.get("usage")))
         reported_input = initial.get("input_tokens")
         input_tokens = (
             reported_input if isinstance(reported_input, (int, float, Decimal)) else 0

@@ -24,7 +24,7 @@ class ProviderModelCache:
         if provider_id not in self._available_provider_ids:
             return
         clean_infos = {
-            info.model_id: info for info in model_infos if info.model_id.strip()
+            info.model_id: info for info in model_infos if info.model_id.strip() != ""
         }
         self._model_infos_by_provider[provider_id] = clean_infos
 
@@ -56,7 +56,7 @@ class ProviderModelCache:
         """Evict one provider and stop accepting its discovered metadata."""
 
         self._available_provider_ids = self._available_provider_ids - {provider_id}
-        self._model_infos_by_provider.pop(provider_id, None)
+        _ = self._model_infos_by_provider.pop(provider_id, None)
 
     def cached_model_ids(self) -> dict[str, frozenset[str]]:
         """Return cached raw provider model ids by provider."""

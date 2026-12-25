@@ -60,9 +60,9 @@ def build_hermes_managed_config(
 ) -> HermesManagedConfig:
     """Translate an FCC catalog into one invocation-specific Hermes overlay."""
 
-    if not models:
+    if len(models) == 0:
         raise ValueError("Hermes requires at least one routable FCC model")
-    if not nonce or not nonce.isalnum():
+    if nonce == "" or not nonce.isalnum():
         raise ValueError("Hermes configuration nonce must be alphanumeric")
 
     wire_slugs = tuple(model.wire_slug for model in models)
@@ -77,7 +77,7 @@ def build_hermes_managed_config(
     model_overrides = {
         model.wire_slug: override
         for model in models
-        if (override := _model_override(model))
+        if (len(override := _model_override(model)) > 0)
     }
     config: JsonObject = {
         "providers": {
@@ -107,7 +107,7 @@ def build_hermes_managed_config(
         "gateway": {"unmanaged_idle_exit_seconds": _GATEWAY_IDLE_EXIT_SECONDS},
         "auxiliary": auxiliary,
     }
-    if model_overrides:
+    if len(model_overrides) > 0:
         config["model_overrides"] = {"custom": model_overrides}
     return HermesManagedConfig(
         config=config,

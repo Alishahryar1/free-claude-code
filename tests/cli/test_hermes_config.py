@@ -158,7 +158,7 @@ def test_hermes_config_uses_explicit_default() -> None:
 
 def test_hermes_config_rejects_empty_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_hermes_managed_config(
+        _ = build_hermes_managed_config(
             (),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",
@@ -169,7 +169,7 @@ def test_hermes_config_rejects_empty_catalog() -> None:
 @pytest.mark.parametrize("nonce", ["", "not-valid", "spaces here"])
 def test_hermes_config_rejects_unsafe_nonce(nonce: str) -> None:
     with pytest.raises(ValueError, match="alphanumeric"):
-        build_hermes_managed_config(
+        _ = build_hermes_managed_config(
             _models(),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",

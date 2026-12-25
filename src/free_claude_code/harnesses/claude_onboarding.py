@@ -2,10 +2,9 @@
 
 import json
 from pathlib import Path
-from typing import cast
 
 from free_claude_code.core.json_types import JsonObject
-from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
+from free_claude_code.harnesses.config_file import atomic_write_text, read_json
 
 _ONBOARDING = "hasCompletedOnboarding"
 
@@ -16,13 +15,12 @@ def state_path() -> Path:
 
 def _read(path: Path) -> JsonObject:
     try:
-        source = path.read_text(encoding="utf-8-sig")
+        document = read_json(path)
     except FileNotFoundError:
         return {}
-    document = decode_json(source)
     if not isinstance(document, dict):
         raise ValueError("Claude state must be an object")
-    return cast(JsonObject, document)
+    return document
 
 
 def status(path: Path) -> JsonObject:

@@ -168,9 +168,9 @@ def _log_response_cleanup_failure(operation: str, exc: BaseException) -> None:
 
 
 async def bind_response_lifetime(
-    response: object,
+    response: Response,
     release: ReleaseResponseResource,
-) -> object:
+) -> Response:
     """Retain a runtime resource until a response body is fully consumed."""
     if isinstance(response, ManagedStreamingResponse):
         response.bind_release(release)
@@ -224,7 +224,7 @@ def trace_terminal_execution_error(
     }
     failure = find_execution_failure(error) if error is not None else None
     if error is not None:
-        fields["exc_type"] = type(failure or error).__name__
+        fields["exc_type"] = type(failure if failure is not None else error).__name__
     if failure is not None:
         fields["failure_kind"] = failure.kind.value
         fields["provider_retryable"] = failure.retryable
@@ -412,8 +412,8 @@ async def gemini_sse_streaming_response(
         failure = find_execution_failure(error)
         return gemini_frame(
             gemini_error_payload(
-                failure.status_code if failure else 500,
-                safe_exception_message(failure or error),
+                failure.status_code if failure is not None else 500,
+                safe_exception_message(failure if failure is not None else error),
             )
         )
 
@@ -422,8 +422,8 @@ async def gemini_sse_streaming_response(
         trace_terminal_execution_error(
             wire_api="gemini",
             request_id=request_id,
-            status_code=failure.status_code if failure else 500,
-            error_type=failure.kind.value if failure else "api_error",
+            status_code=failure.status_code if failure is not None else 500,
+            error_type=failure.kind.value if failure is not None else "api_error",
             error=error,
         )
 
@@ -447,9 +447,11 @@ async def chat_sse_streaming_response(
         failure = find_execution_failure(error)
         return chat_frame(
             openai_error_payload(
-                message=safe_exception_message(failure or error),
+                message=safe_exception_message(
+                    failure if failure is not None else error
+                ),
                 error_type=openai_error_type_for_failure(failure)
-                if failure
+                if failure is not None
                 else "api_error",
             )
         )
@@ -459,9 +461,9 @@ async def chat_sse_streaming_response(
         trace_terminal_execution_error(
             wire_api="chat",
             request_id=request_id,
-            status_code=failure.status_code if failure else 500,
+            status_code=failure.status_code if failure is not None else 500,
             error_type=openai_error_type_for_failure(failure)
-            if failure
+            if failure is not None
             else "api_error",
             error=error,
         )

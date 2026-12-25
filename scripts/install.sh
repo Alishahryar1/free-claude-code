@@ -880,6 +880,8 @@ ensure_claude() {
     if command -v claude >/dev/null 2>&1; then
         install_step_outcome=Reused
         printf 'Claude Code already found on PATH; verifying it.\n'
+        existing_agent_works claude "Claude Code" || install_claude=0
+        return 0
     else
         download_and_run "$CLAUDE_INSTALL_URL" bash "Claude Code"
         add_known_bin_directories
@@ -892,6 +894,8 @@ ensure_codex() {
     if command -v codex >/dev/null 2>&1; then
         install_step_outcome=Reused
         printf 'Codex already found on PATH; verifying it.\n'
+        existing_agent_works codex "Codex" || install_codex=0
+        return 0
     else
         download_and_run "$CODEX_INSTALL_URL" sh "Codex" 1
         add_known_bin_directories
@@ -911,6 +915,8 @@ ensure_pi() {
     elif pi_command_is_compatible; then
         install_step_outcome=Reused
         printf 'Pi already found on PATH; verifying it.\n'
+        if existing_agent_works pi "Pi"; then pi_available=1; fi
+        return 0
     else
         if [ -n "$existing_pi_path" ]; then
             printf "The existing 'pi' command at %s is not Pi Coding Agent; installing Pi.\n" "$existing_pi_path"
@@ -1027,12 +1033,14 @@ check_opencode_install() {
     opencode_path=${original_opencode_path:-$(command -v opencode || true)}
     opencode_action=install
     if [ -n "$opencode_path" ]; then
-        opencode_current=$(opencode_version "$opencode_path") ||
-            fail "Could not read OpenCode version at $opencode_path. Correct that installation, then rerun the installer."
+        opencode_current=$(opencode_version "$opencode_path") || opencode_current=""
         case "$opencode_current" in
             2.*) opencode_action=reuse ;;
             1.*) opencode_action=upgrade ;;
-            *) fail "OpenCode at $opencode_path is not a recognized stable v1 or v2. Correct that installation, then rerun the installer. See https://opencode.ai/v2/docs/migrate-v1/" ;;
+            *)
+                opencode_action=broken
+                return 0
+                ;;
         esac
     fi
     opencode_plugin=$(opencode_rtk_plugin) || return $?
@@ -1063,6 +1071,11 @@ ensure_opencode() {
     fi
 
     check_opencode_install
+    if [ "$opencode_action" = broken ]; then
+        install_opencode=0
+        skip_broken_agent "OpenCode" "$opencode_path" "It is not a recognized stable v1 or v2. See https://opencode.ai/v2/docs/migrate-v1/"
+        return 0
+    fi
     if [ "$opencode_action" = install ]; then
         download_and_run "$OPENCODE_INSTALL_URL" run_opencode_installer "OpenCode"
         add_known_bin_directories
@@ -1120,6 +1133,8 @@ ensure_cline() {
     if command -v cline >/dev/null 2>&1; then
         install_step_outcome=Reused
         printf 'Cline already found on PATH; verifying it.\n'
+        existing_agent_works cline "Cline" || install_cline=0
+        return 0
     else
         command -v npm >/dev/null 2>&1 || fail "Cline installation requires npm. Install Node.js from https://nodejs.org/en/download, then rerun the installer."
         run npm install -g cline
@@ -1301,9 +1316,18 @@ ensure_dsh() {
         return 0
     fi
 
-    require_dsh_toolchain
-    if command -v dsh >/dev/null 2>&1; then
-        version=$(current_dsh_version) || fail "DeepSeek Harness is present, but 'dsh --version' did not return a semantic version."
+    if dsh_path=$(command -v dsh 2>/dev/null); then
+        dsh_problem=""
+        if ! dsh_toolchain_is_supported; then
+            dsh_problem="It requires npm and Node.js ^22.19.0 or >=24.0.0."
+        elif ! version=$(current_dsh_version); then
+            dsh_problem="'dsh --version' did not return a semantic version."
+        fi
+        if [ -n "$dsh_problem" ]; then
+            install_dsh=0
+            skip_broken_agent "DeepSeek Harness" "$dsh_path" "$dsh_problem"
+            return 0
+        fi
         if dsh_version_is_supported "$version"; then
             install_step_outcome=Reused
             printf 'DeepSeek Harness %s already satisfies >=%s; leaving it unchanged.\n' "$version" "$MIN_DSH_VERSION"
@@ -1325,6 +1349,8 @@ ensure_grok() {
     if command -v grok >/dev/null 2>&1; then
         install_step_outcome=Reused
         printf 'Grok Build already found on PATH; verifying it.\n'
+        existing_agent_works grok "Grok Build" || install_grok=0
+        return 0
     else
         install_grok_build
     fi
@@ -1345,6 +1371,8 @@ ensure_muse() {
     if command -v muse >/dev/null 2>&1; then
         install_step_outcome=Reused
         printf 'Muse Code already found on PATH; verifying it.\n'
+        existing_agent_works muse "Muse Code" || install_muse=0
+        return 0
     else
         install_muse_code
     fi
@@ -1364,6 +1392,8 @@ ensure_aider() {
     if command -v aider >/dev/null 2>&1; then
         install_step_outcome=Reused
         printf 'Aider already found on PATH; verifying it.\n'
+        existing_agent_works aider "Aider" || install_aider=0
+        return 0
     else
         install_aider_cli
     fi
@@ -1393,8 +1423,12 @@ ensure_agy() {
         fi
         return 0
     fi
-    if command -v agy >/dev/null 2>&1; then
-        version=$(current_agy_version) || fail "Antigravity CLI is present, but 'agy --version' did not return a stable semantic version."
+    if agy_path=$(command -v agy 2>/dev/null); then
+        if ! version=$(current_agy_version); then
+            install_agy=0
+            skip_broken_agent "Antigravity CLI" "$agy_path" "'agy --version' did not return a stable semantic version."
+            return 0
+        fi
         if stable_version_is_supported "$version" "$MIN_AGY_VERSION"; then
             install_step_outcome=Reused
             printf 'Antigravity CLI %s already satisfies >=%s; leaving it unchanged.\n' "$version" "$MIN_AGY_VERSION"
@@ -1810,6 +1844,9 @@ show_installer_next_steps() {
     if [ "$install_agy" -eq 1 ]; then
         printf 'Run Antigravity CLI with: fcc-agy\n'
     fi
+    if [ -n "$broken_agents" ]; then
+        printf 'Skipped after failed verification: %s. Repair or reinstall, then rerun the installer.\n' "$broken_agents"
+    fi
 }
 
 installed_fcc_version() {
@@ -2024,7 +2061,7 @@ fi
 if [ "$dry_run" -eq 0 ]; then
     # Pi can bootstrap Node/npm before the dependent agents are installed.
     if [ "$install_pi" -eq 0 ] || find_installed_coding_agent pi >/dev/null; then
-        if [ "$install_dsh" -eq 1 ]; then require_dsh_toolchain; fi
+        if [ "$install_dsh" -eq 1 ] && ! find_installed_coding_agent dsh >/dev/null; then require_dsh_toolchain; fi
         if [ "$install_cline" -eq 1 ] && ! command -v cline >/dev/null 2>&1; then
             command -v npm >/dev/null 2>&1 || fail "Cline installation requires npm. Install Node.js from https://nodejs.org/en/download, then rerun the installer."
         fi
