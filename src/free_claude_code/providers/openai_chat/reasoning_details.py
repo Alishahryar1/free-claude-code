@@ -353,6 +353,22 @@ def _native_record(group: _ReasoningGroup) -> JsonObject:
     return native
 
 
+def hide_readable_reasoning(delta: JsonObject) -> None:
+    """Drop reasoning text from a native delta, keeping opaque replay records."""
+    for key in ("reasoning_content", "reasoning"):
+        _ = delta.pop(key, None)
+    details = delta.pop("reasoning_details", None)
+    if not isinstance(details, list):
+        return
+    opaque = [
+        detail
+        for detail in details
+        if isinstance(detail, dict) and _is_opaque_detail(detail)
+    ]
+    if len(opaque) > 0:
+        delta["reasoning_details"] = opaque
+
+
 def _reasoning_details(
     delta: Mapping[str, JsonValue],
 ) -> Sequence[Mapping[str, JsonValue]]:
@@ -375,8 +391,7 @@ def _reasoning_detail_text(detail: Mapping[str, JsonValue]) -> str | None:
             ),
             None,
         )
-    kind = str(detail.get("type", "")).lower()
-    if "encrypted" in kind or "redacted" in kind:
+    if _is_opaque_detail(detail):
         return None
     for key in ("text", "content", "reasoning"):
         value = detail.get(key)
@@ -385,11 +400,16 @@ def _reasoning_detail_text(detail: Mapping[str, JsonValue]) -> str | None:
     return None
 
 
+def _is_opaque_detail(detail: Mapping[str, JsonValue]) -> bool:
+    kind = str(detail.get("type", "")).lower()
+    return "encrypted" in kind or "redacted" in kind
+
+
 def _reasoning_detail_opaque(detail: Mapping[str, JsonValue]) -> list[str]:
     kind = str(detail.get("type", "")).lower()
     keys = (
         ("data", "signature")
-        if "encrypted" in kind or "redacted" in kind
+        if _is_opaque_detail(detail)
         else ("signature",)
         if kind.startswith("reasoning.")
         else ()

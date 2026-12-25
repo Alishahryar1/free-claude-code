@@ -1,10 +1,12 @@
 """Tests for the Sidehop OpenAI-chat profile and catalog."""
 
+import json
 from types import SimpleNamespace
 
 import httpx2
 import pytest
 
+from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import (
@@ -12,10 +14,15 @@ from free_claude_code.config.provider_catalog import (
     SIDEHOP_DEFAULT_BASE,
 )
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
+from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.providers.history_support import history_harness
 from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
@@ -27,19 +34,24 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    stream_provider_request,
 )
-from tests.wire_payload import array_payload, object_payload
+from tests.wire_payload import array_payload, decode_object, object_payload
 
 _MODEL = "deepseek-v4.1-flash-1214-uncensored"
 
 
-@pytest.fixture
-def sidehop_provider() -> OpenAIChatProvider:
+def _provider() -> OpenAIChatProvider:
     return profiled_provider(
         "sidehop",
         make_provider_config(api_key="test-sidehop-key", base_url=SIDEHOP_DEFAULT_BASE),
         admission=immediate_admission(provider_name="sidehop", max_attempts=1),
     )
+
+
+@pytest.fixture
+def sidehop_provider() -> OpenAIChatProvider:
+    return _provider()
 
 
 def _request() -> MessagesRequest:
@@ -129,6 +141,177 @@ def test_thinking_off_uses_lowest_effort_where_none_is_rejected(
 
     assert off["reasoning_effort"] == "low"
     assert on["reasoning_effort"] == "medium"
+
+
+_Request = ChatRequest | MessagesRequest | OpenAIResponsesRequest | GeminiRequest
+_PARAMETERS: JsonObject = {"type": "object", "properties": {}}
+
+
+def _tool_request(wire: str, model: str, *, forced: str | None) -> _Request:
+    """Offer one tool, optionally requiring any tool or that exact tool."""
+    if wire == "messages":
+        choice: JsonObject = {"type": {None: "auto", "any": "any"}.get(forced, "tool")}
+        if choice["type"] == "tool":
+            choice["name"] = "look"
+        return MessagesRequest.model_validate(
+            {
+                "model": model,
+                "messages": [{"role": "user", "content": "go"}],
+                "tools": [{"name": "look", "input_schema": _PARAMETERS}],
+                "tool_choice": choice,
+            }
+        )
+    if wire == "gemini":
+        config: JsonObject = {"mode": "AUTO" if forced is None else "ANY"}
+        if forced == "named":
+            config["allowedFunctionNames"] = ["look"]
+        return GeminiRequest.model_validate(
+            {
+                "model": model,
+                "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+                "tools": [{"functionDeclarations": [{"name": "look"}]}],
+                "toolConfig": {"functionCallingConfig": config},
+            }
+        )
+    function: JsonObject = {"name": "look", "parameters": _PARAMETERS}
+    if wire == "responses":
+        named: JsonObject = {"type": "function", "name": "look"}
+        return OpenAIResponsesRequest.model_validate(
+            {
+                "model": model,
+                "input": "go",
+                "tools": [{"type": "function", **function}],
+                "tool_choice": {None: "auto", "any": "required"}.get(forced, named),
+            }
+        )
+    named = {"type": "function", "function": {"name": "look"}}
+    return ChatRequest.model_validate(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": "go"}],
+            "tools": [{"type": "function", "function": function}],
+            "tool_choice": {None: "auto", "any": "required"}.get(forced, named),
+        }
+    )
+
+
+def _chat_events(*deltas: JsonObject) -> list[JsonObject]:
+    return [
+        {
+            "id": "chatcmpl-1",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "upstream",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": delta,
+                    "finish_reason": "stop" if delta is deltas[-1] else None,
+                }
+            ],
+        }
+        for delta in deltas
+    ]
+
+
+async def _run(
+    wire: str,
+    request: _Request,
+    *deltas: JsonObject,
+    reasoning: ReasoningPolicy = REASONING_DEFAULT,
+) -> tuple[list[JsonObject], list[str]]:
+    """Return the bodies Sidehop received and the frames the client received."""
+    async with history_harness(
+        "chat",
+        lambda _bodies: (200, _chat_events(*deltas)),
+        chat_provider_factory=_provider,
+    ) as (_, bodies, provider):
+        stream = stream_provider_request(provider, wire, request, reasoning=reasoning)
+        frames = [frame async for output in stream for frame in output.frames]
+        return bodies, frames
+
+
+_WIRES = ["messages", "responses", "chat", "gemini"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", _WIRES)
+@pytest.mark.parametrize("forced", ["any", "named"])
+@pytest.mark.parametrize(
+    "model", ["glm-5.4", "glm-4.7-flash-heretic", "qwen3.6-plus-uncensored"]
+)
+async def test_rejects_forced_tool_call_the_model_treats_as_optional(
+    wire: str, forced: str, model: str
+) -> None:
+    with pytest.raises(InvalidRequestError, match=f"{model} cannot be forced"):
+        _ = await _run(
+            wire, _tool_request(wire, model, forced=forced), {"content": "No tool."}
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", _WIRES)
+@pytest.mark.parametrize(
+    ("model", "forced"), [("glm-5.4", None), ("glm-5.3", "any"), ("glm-5.3", "named")]
+)
+async def test_sends_tool_choices_the_model_honors(
+    wire: str, model: str, forced: str | None
+) -> None:
+    bodies, _ = await _run(
+        wire, _tool_request(wire, model, forced=forced), {"content": "Done."}
+    )
+
+    choice = bodies[0].get("tool_choice")
+    if forced is None:
+        assert choice in (None, "auto")
+    else:
+        assert choice == "required" or object_payload(choice)["type"] == "function"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["auto", "required"])
+async def test_allowed_tools_is_rejected_only_when_required(mode: str) -> None:
+    request = _tool_request("chat", "glm-5.4", forced=None)
+    choice: JsonObject = {
+        "type": "allowed_tools",
+        "allowed_tools": {
+            "mode": mode,
+            "tools": [{"type": "function", "function": {"name": "look"}}],
+        },
+    }
+    request = request.model_copy(update={"tool_choice": choice})
+
+    if mode == "required":
+        with pytest.raises(InvalidRequestError, match="cannot be forced"):
+            _ = await _run("chat", request, {"content": "No tool."})
+        return
+    bodies, _ = await _run("chat", request, {"content": "Done."})
+    assert bodies[0]["tool_choice"] == choice
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reasoning", [REASONING_OFF, REASONING_ON])
+async def test_native_chat_shows_reasoning_only_when_enabled(
+    reasoning: ReasoningPolicy,
+) -> None:
+    bodies, frames = await _run(
+        "chat",
+        _tool_request("chat", "mistral-5-flash", forced=None),
+        {"role": "assistant", "reasoning_content": "Private thought."},
+        {"content": "Answer."},
+        reasoning=reasoning,
+    )
+    response = ChatResponseAccumulator()
+    for frame in frames[:-1]:
+        response.feed(decode_object(frame.removeprefix("data: ")))
+    response.finish()
+    message = json.dumps(response.result()["choices"])
+
+    off = reasoning is REASONING_OFF
+    assert bodies[0]["reasoning_effort"] == ("low" if off else "medium")
+    assert ("Private thought." in "".join(frames)) is not off
+    assert ("reasoning_content" in message) is not off
+    assert "Answer." in message
 
 
 def test_reads_reasoning_content(sidehop_provider: OpenAIChatProvider) -> None:

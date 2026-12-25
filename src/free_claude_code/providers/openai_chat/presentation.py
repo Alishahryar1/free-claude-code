@@ -38,7 +38,7 @@ from free_claude_code.providers.stream_recovery import TruncatedProviderStreamEr
 
 from .native_output import NativeChatStreamOutput
 from .profiles import OpenAIChatProfile
-from .reasoning_details import StructuredReasoningStream
+from .reasoning_details import StructuredReasoningStream, hide_readable_reasoning
 from .stream_output import (
     ORDINARY_REASONING_SOURCE,
     AnthropicChatStreamOutput,
@@ -374,8 +374,15 @@ def native_chunk_payload(chunk: ChatCompletionChunk) -> JsonObject:
 class NativeChatStreamPresenter(_ChatPresentation):
     """Relay native Chat chunks without building translation state."""
 
-    def __init__(self, *, output: NativeChatStreamOutput, choices: int) -> None:
+    def __init__(
+        self,
+        *,
+        output: NativeChatStreamOutput,
+        choices: int,
+        output_reasoning: bool = True,
+    ) -> None:
         super().__init__(output, native=True)
+        self._output_reasoning = output_reasoning
         self._relay = NativeChatRelay(output.chat.model, choices=choices)
         self._generated = False
 
@@ -402,6 +409,8 @@ class NativeChatStreamPresenter(_ChatPresentation):
             if isinstance(finish_reason, str):
                 self._finish_reason = finish_reason
             delta = chat_delta(choice)
+            if not self._output_reasoning:
+                hide_readable_reasoning(delta)
             self._generated |= any(
                 value for key, value in delta.items() if key != "role"
             )

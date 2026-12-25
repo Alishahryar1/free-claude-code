@@ -64,7 +64,9 @@ class OpenAIChatBehavior:
             postprocessors=self.profile.request_postprocessors,
             structured_reasoning_details=self.profile.structured_reasoning_details,
         )
-        return self.finalize_chat_body(body, reasoning=reasoning)
+        body = self.finalize_chat_body(body, reasoning=reasoning)
+        self.profile.reject_unenforceable_tool_choice(body)
+        return body
 
     def build_responses_body(
         self,
@@ -88,6 +90,7 @@ class OpenAIChatBehavior:
         apply_openai_chat_body_policy(body, self.profile.request_policy)
         self.profile.apply_reasoning_to_body(body, reasoning)
         body = self.finalize_chat_body(body, reasoning=reasoning)
+        self.profile.reject_unenforceable_tool_choice(body)
         encode_openai_chat_tool_names(body, translated.tool_names)
         return replace(translated, body=body)
 

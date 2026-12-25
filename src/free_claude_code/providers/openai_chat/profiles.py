@@ -128,6 +128,8 @@ class OpenAIChatProfile:
     )
     structured_reasoning_details: bool = False
     user_agent: str | None = None
+    # Models that accept a forced ``tool_choice`` but treat it as ``auto``.
+    auto_only_tool_choice_models: frozenset[str] = frozenset()
 
     @property
     def provider_name(self) -> str:
@@ -145,6 +147,23 @@ class OpenAIChatProfile:
         if isinstance(fallback_value, str):
             return fallback, fallback_value
         return self.reasoning_delta_field, value if isinstance(value, str) else None
+
+    def reject_unenforceable_tool_choice(self, body: JsonObject) -> None:
+        """Fail a forced tool call the model would silently treat as optional."""
+        model = body.get("model")
+        if model not in self.auto_only_tool_choice_models:
+            return
+        choice = body.get("tool_choice")
+        if isinstance(choice, dict):
+            allowed = choice.get("allowed_tools")
+            forced = not isinstance(allowed, dict) or allowed.get("mode") != "auto"
+        else:
+            forced = choice == "required"
+        if forced:
+            raise InvalidRequestError(
+                f"{self.provider_name} model {model} cannot be forced to call a "
+                "tool. Use an automatic tool_choice or another model."
+            )
 
     def apply_reasoning(
         self,
@@ -762,6 +781,10 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
                 (("capabilities", "tool_calls"), (True,)),
             ),
             context_window_tokens_path=("context_length",),
+        ),
+        # https://sidehop.com/docs/models/ lists these as ``auto`` only.
+        auto_only_tool_choice_models=frozenset(
+            {"glm-5.4", "glm-4.7-flash-heretic", "qwen3.6-plus-uncensored"}
         ),
     ),
     # Measured against api.atlascloud.ai/v1 across DeepSeek, GLM, Kimi, Qwen, MiniMax,
