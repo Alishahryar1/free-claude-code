@@ -131,6 +131,15 @@ async def test_uvicorn_readiness_and_early_exit_close_runtime(failure: str) -> N
         pass
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows socket error codes")
+def test_port_held_on_every_interface_is_reported_as_in_use() -> None:
+    with ServerSockets.reserve("0.0.0.0", 0) as owner:
+        address: tuple[str, int] = owner.sockets[0].getsockname()
+        with pytest.raises(OSError) as raised:
+            _ = ServerSockets.reserve("127.0.0.1", address[1])
+    assert raised.value.errno == errno.EADDRINUSE
+
+
 def _server_status(settings: Settings, status: str = "running") -> JsonObject:
     return {
         "instance_id": "a" * 32,

@@ -2,7 +2,9 @@
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from typing import Any, Literal, cast
+from typing import Literal
+
+import simplejson
 
 from .anthropic.content import streamed_tool_arguments
 from .anthropic.conversion import AnthropicToOpenAIConverter, ReasoningReplayMode
@@ -16,7 +18,6 @@ from .gemini.models import Content, GeminiRequest
 from .gemini.request import build_gemini_history
 from .history_replay import HistoryPath
 from .json_types import (
-    DecimalJsonValue,
     JsonObject,
     JsonValue,
     json_array,
@@ -47,8 +48,8 @@ class ContinuationRequest:
         self._injected_rows = 0
 
     def build(
-        self, body: Mapping[str, DecimalJsonValue], seed: ContinuationSeed
-    ) -> dict[str, Any]:
+        self, body: Mapping[str, JsonValue], seed: ContinuationSeed
+    ) -> JsonObject:
         result = deepcopy(dict(body))
         field = (
             "input"
@@ -57,7 +58,7 @@ class ContinuationRequest:
             if self.protocol == "gemini"
             else "messages"
         )
-        history: DecimalJsonValue = result.get(field, [])
+        history: JsonValue = result.get(field, [])
         if isinstance(history, str):
             history = [{"role": "user", "content": history}]
         elif isinstance(history, dict):
@@ -94,15 +95,13 @@ class ContinuationRequest:
         self._injected_rows = len(tail)
         return result
 
-    def _history(
-        self, seed: ContinuationSeed, model: str
-    ) -> Sequence[DecimalJsonValue]:
+    def _history(self, seed: ContinuationSeed, model: str) -> Sequence[JsonValue]:
         """Project the delivered prefix into this upstream's history format."""
         if self.protocol == "gemini":
             return gemini_continuation(seed, model, allow_pending_calls=False)
         if len(seed.items) == 0:
             return ()
-        items = [deepcopy(dict(item)) for item in seed.items]
+        items = _request_items(seed)
         if seed.wire_api == "chat":
             if self.protocol == "chat":
                 return items
@@ -166,7 +165,7 @@ class ContinuationRequest:
                         structured_reasoning_details=True,
                     ).body["messages"]
                 )
-            return build_responses_messages_suffix(cast(list[JsonValue], items))
+            return build_responses_messages_suffix(items)
         request = GeminiRequest.model_validate(
             {"model": model, "contents": [{"role": "model", "parts": items}]}
         )
@@ -188,6 +187,12 @@ class ContinuationRequest:
             for index, content in enumerate(json_objects(body["contents"]))
             if json_index(source_paths[("contents", index)][1]) >= start
         )
+
+
+def _request_items(seed: ContinuationSeed) -> list[JsonObject]:
+    """Copy delivered output with the plain numbers an upstream request can encode."""
+    encoded = simplejson.dumps([dict(item) for item in seed.items], use_decimal=True)
+    return list(json_objects(load_json_value(encoded)))
 
 
 def gemini_continuation(

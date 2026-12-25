@@ -1,6 +1,6 @@
 """OpenRouter-format structured reasoning replay and stream conversion."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -50,12 +50,12 @@ class StructuredReasoningStream:
         if self._group is not None and self._group.after_content:
             yield from self.finish(output)
 
-    def before_content(self, output: ChatStreamOutput) -> Iterator[str]:
+    def before_content(self, output: ChatStreamOutput) -> Iterable[str]:
         if not self._structured_details:
             return self.finish(output)
         if self._group is not None and not self._group.after_content:
             self._group.after_content = True
-        return iter(())
+        return ()
 
     def events(
         self,

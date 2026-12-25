@@ -1,5 +1,6 @@
 import pytest
 from pydantic import BaseModel, ValidationError
+from pydantic.json_schema import JsonSchemaMode
 
 from free_claude_code.core.anthropic.conversion import (
     OpenAIConversionError,
@@ -11,6 +12,7 @@ from free_claude_code.core.anthropic.models import (
     Message,
     MessagesRequest,
     TokenCountRequest,
+    Tool,
 )
 from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import object_payload
@@ -232,6 +234,12 @@ def test_document_and_web_fetch_blocks_preserve_protocol_extensions() -> None:
     assert content[1].model_dump()["provider_extension"] is True
 
 
+@pytest.mark.parametrize("mode", ["validation", "serialization"])
+def test_tool_schema_can_be_generated_on_its_own(mode: JsonSchemaMode) -> None:
+    schema: JsonObject = Tool.model_json_schema(mode=mode)
+    assert "input_schema" in object_payload(schema["properties"])
+
+
 def test_content_block_descriptions_remain_in_the_public_schema() -> None:
     schema: JsonObject = MessagesRequest.model_json_schema()
     definitions = object_payload(schema["$defs"])
@@ -301,3 +309,25 @@ def test_openai_conversion_rejects_unknown_top_level_anthropic_extensions() -> N
 
     with pytest.raises(OpenAIConversionError, match="client_extension"):
         _ = build_base_request_body(request)
+
+
+# Each property adds two objects. 49 still fits the JSON serializer's depth limit.
+@pytest.mark.parametrize(("depth", "mode"), [(150, "python"), (49, "json")])
+def test_nested_request_objects_survive_validation_and_dumping(
+    depth: int, mode: str
+) -> None:
+    schema: JsonObject = {"type": "object"}
+    for _ in range(depth):
+        schema = {"type": "object", "properties": {"child": schema}}
+
+    body: JsonObject = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "hello"}],
+        "tools": [{"name": "nested", "input_schema": schema}],
+        "metadata": schema,
+        "extra_body": schema,
+    }
+    request = MessagesRequest.model_validate(body)
+
+    assert request.listed_tools[0].input_schema == schema
+    assert request.model_dump(mode=mode, exclude_unset=True) == body

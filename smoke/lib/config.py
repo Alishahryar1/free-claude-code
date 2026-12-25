@@ -7,7 +7,11 @@ from pathlib import Path
 
 from free_claude_code.config.api_keys import api_key_values, normalize_api_keys
 from free_claude_code.config.loader import clear_settings_cache, get_settings
-from free_claude_code.config.model_refs import parse_model_name, parse_provider_type
+from free_claude_code.config.model_refs import (
+    parse_model_name,
+    parse_provider_type,
+    replace_retired_model_ref,
+)
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     SUPPORTED_PROVIDER_IDS,
@@ -50,7 +54,7 @@ TARGET_ALIASES = {
 SECRET_KEY_PARTS = ("KEY", "TOKEN", "SECRET", "WEBHOOK", "AUTH")
 
 PROVIDER_SMOKE_DEFAULT_MODELS: dict[str, str] = {
-    "nvidia_nim": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "nvidia_nim": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "azure_openai": "azure_openai/gpt-5.1",
     "open_router": "open_router/nvidia/nemotron-3-super-120b-a12b:free",
     "mistral": "mistral/devstral-small-latest",
@@ -113,7 +117,7 @@ NVIDIA_NIM_CLI_DEFAULT_MODELS: tuple[str, ...] = (
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "moonshotai/kimi-k3",
     "minimaxai/minimax-m3.1-flash",
-    "nvidia/nemotron-3-ultra-550b-a55b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
 )
 
 OPENROUTER_FREE_CLI_DEFAULT_MODELS: tuple[str, ...] = (
@@ -365,8 +369,8 @@ def _normalize_provider_model(provider: str, raw_model: str) -> str:
         msg = f"FCC_SMOKE_MODEL_{provider.upper()} must not be empty"
         raise ValueError(msg)
     if "/" in model and parse_provider_type(model) == provider:
-        return model
-    return f"{provider}/{model}"
+        return replace_retired_model_ref(model)
+    return replace_retired_model_ref(f"{provider}/{model}")
 
 
 def nvidia_nim_cli_model_refs(

@@ -116,6 +116,7 @@ dev = [
     "types-pyperclip>=1.11.0.20260508",
     "types-pyyaml>=6.0.12.20261113",
     "types-simplejson>=4.3.0.20261112",
+    "prek>=0.6.1",
 ]
 
 [tool.ruff]

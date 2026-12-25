@@ -124,7 +124,7 @@ def _arguments(value: JsonValue) -> JsonObject:
 
 
 class _ToolScope:
-    def __init__(self, tools: Sequence[JsonObject], items: list[JsonValue]) -> None:
+    def __init__(self, tools: Sequence[JsonObject], items: Sequence[JsonValue]) -> None:
         self._flat: dict[str, ResponsesToolIdentity] = {}
         self._declared: set[ResponsesToolIdentity] = set()
         definitions: list[tuple[ResponsesToolIdentity, JsonObject]] = []
@@ -514,7 +514,7 @@ class _MessagesInput:
             )
 
 
-def build_responses_messages_suffix(items: list[JsonValue]) -> list[JsonObject]:
+def build_responses_messages_suffix(items: Sequence[JsonValue]) -> list[JsonObject]:
     """Convert delivered assistant fragments, which may contain only a summary."""
     builder = _MessagesInput(_ToolScope((), items), assistant_fragment=True)
     for item in items:
