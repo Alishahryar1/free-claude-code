@@ -748,6 +748,12 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             _ALL_EFFORTS,
             disabled_value="none",
             enabled_value="medium",
+            # These always think and return a 400 for ``none``.
+            disabled_value_by_model=(
+                ("mistral-5-flash", "low"),
+                ("muse-glimmer-1.5", "low"),
+                ("muse-ember-1.1", "low"),
+            ),
         ),
         model_listing=OpenAIModelListing(
             path="/models",

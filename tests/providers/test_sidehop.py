@@ -116,6 +116,21 @@ def test_encodes_documented_reasoning_efforts(
     assert "extra_body" not in body
 
 
+@pytest.mark.parametrize(
+    "model", ["mistral-5-flash", "muse-glimmer-1.5", "muse-ember-1.1"]
+)
+def test_thinking_off_uses_lowest_effort_where_none_is_rejected(
+    sidehop_provider: OpenAIChatProvider, model: str
+) -> None:
+    request = _request().model_copy(update={"model": model})
+
+    off = messages_chat_body(sidehop_provider, request, reasoning=REASONING_OFF)
+    on = messages_chat_body(sidehop_provider, request, reasoning=REASONING_ON)
+
+    assert off["reasoning_effort"] == "low"
+    assert on["reasoning_effort"] == "medium"
+
+
 def test_reads_reasoning_content(sidehop_provider: OpenAIChatProvider) -> None:
     delta = SimpleNamespace(reasoning_content="next thought")
     assert sidehop_provider.profile.native_reasoning_delta(delta)[1] == "next thought"

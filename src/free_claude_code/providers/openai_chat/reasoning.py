@@ -44,6 +44,9 @@ class NamedEffortReasoning:
     field: str = "reasoning_effort"
     budget_field: str | None = None
     use_extra_body: bool = False
+    # Values sent instead of ``disabled_value`` to models that always think and
+    # reject it, keyed by model ID.
+    disabled_value_by_model: tuple[tuple[str, str], ...] = ()
 
     @property
     def off_field(self) -> tuple[str, ...] | None:
@@ -55,7 +58,10 @@ class NamedEffortReasoning:
         target = _extra_body(body) if self.use_extra_body else body
         if policy.control is ReasoningControl.OFF:
             if self.disabled_value is not None:
-                target[self.field] = self.disabled_value
+                by_model = dict(self.disabled_value_by_model)
+                target[self.field] = by_model.get(
+                    str(body.get("model")), self.disabled_value
+                )
             return
 
         if policy.budget_tokens is not None and self.budget_field is not None:
