@@ -187,11 +187,13 @@ class OpenAICodexProvider(BaseProvider):
     def stream_messages(
         self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        session_id = _messages_session_id(call)
+        session_id = _stable_session_id(
+            call, ("x-claude-code-session-id",), scope="messages"
+        )
         return self._responses.stream_messages(
             request,
             call,
-            endpoint_context=self._endpoint(session_id=session_id),
+            endpoint_context=self._endpoint(session_id=session_id or str(uuid.uuid4())),
             prompt_cache_key=session_id,
         )
 
@@ -214,29 +216,38 @@ class OpenAICodexProvider(BaseProvider):
     def stream_responses(
         self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
+        # The client's own prompt_cache_key already travels in the request body.
+        session_id = _stable_session_id(
+            call, ("session-id", "session_id"), scope="responses"
+        )
         return self._responses.stream_responses(
-            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+            request,
+            call,
+            endpoint_context=self._endpoint(session_id=session_id or str(uuid.uuid4())),
         )
 
 
-def _messages_session_id(call: ProviderCall) -> str:
-    """Keep Codex routing affinity within a Claude Code conversation."""
-    values = [
-        value
+def _stable_session_id(
+    call: ProviderCall, header_names: tuple[str, ...], *, scope: str
+) -> str | None:
+    """Derive a Codex session ID from the client's conversation header."""
+    values = {
+        value.lower()
         for key, value in call.request_headers.items()
-        if key.lower() == "x-claude-code-session-id"
-    ]
-    if len(values) == 1 and len(values[0]) == 36:
-        try:
-            session = uuid.UUID(values[0])
-        except ValueError:
-            pass
-        else:
-            if session.int and str(session) == values[0].lower():
-                return str(
-                    uuid.uuid5(uuid.NAMESPACE_URL, f"fcc:codex:messages:{session}")
-                )
-    return str(uuid.uuid4())
+        if key.lower() in header_names
+    }
+    if len(values) != 1:
+        return None
+    value = values.pop()
+    if len(value) != 36:
+        return None
+    try:
+        session = uuid.UUID(value)
+    except ValueError:
+        return None
+    if not session.int or str(session) != value:
+        return None
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"fcc:codex:{scope}:{session}"))
 
 
 def _model_list_client_version() -> str:
