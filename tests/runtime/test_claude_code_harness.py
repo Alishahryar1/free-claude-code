@@ -1,10 +1,12 @@
 import asyncio
 import json
 import os
+import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -17,6 +19,24 @@ from free_claude_code.application.code_sessions.ports import (
     HarnessConnection,
 )
 from free_claude_code.runtime.claude_code_harness import ClaudeCodeConnection
+
+
+def _patch_fake_cli_spawn(monkeypatch: pytest.MonkeyPatch, executable: Path) -> None:
+    if os.name != "nt":
+        return
+    subprocess_exec = cast(
+        Callable[..., Awaitable[asyncio.subprocess.Process]],
+        asyncio.create_subprocess_exec,
+    )
+
+    async def spawn(*args: object, **kwargs: object) -> asyncio.subprocess.Process:
+        if len(args) > 0 and args[0] == str(executable):
+            return await subprocess_exec(
+                sys.executable, str(executable), *args[1:], **kwargs
+            )
+        return await subprocess_exec(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
 
 
 @dataclass(frozen=True)
@@ -33,7 +53,7 @@ class Selection:
 
 @pytest.mark.asyncio
 async def test_cli_streams_prompt_on_stdin_and_resumes_native_session(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     arguments = tmp_path / "arguments.jsonl"
     inputs = tmp_path / "inputs.jsonl"
@@ -48,6 +68,11 @@ with open(os.environ["FCC_TEST_ARGUMENTS"], "a") as output:
     output.write(json.dumps(sys.argv[1:]) + chr(10))
 with open(os.environ["FCC_TEST_INPUTS"], "a") as output:
     output.write(sys.stdin.readline())
+session_arg = "--session-id" if "--session-id" in sys.argv else "--resume"
+session_id = sys.argv[sys.argv.index(session_arg) + 1]
+history = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", "work")
+os.makedirs(history, exist_ok=True)
+open(os.path.join(history, session_id + ".jsonl"), "a").close()
 print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}}), flush=True)
 print(json.dumps({"type":"stream_event","event":{"type":"content_block_stop","index":0}}), flush=True)
 print(json.dumps({"type":"result","is_error":False,"result":"Hello"}), flush=True)
@@ -59,6 +84,7 @@ print(json.dumps({"type":"result","is_error":False,"result":"Hello"}), flush=Tru
         **os.environ,
         "FCC_TEST_ARGUMENTS": str(arguments),
         "FCC_TEST_INPUTS": str(inputs),
+        "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-config"),
     }
     events: list[HarnessEvent] = []
     completed = asyncio.Event()
@@ -71,6 +97,7 @@ print(json.dumps({"type":"result","is_error":False,"result":"Hello"}), flush=Tru
     connection = ClaudeCodeConnection(
         str(executable), str(tmp_path), env, sink, "config"
     )
+    _patch_fake_cli_spawn(monkeypatch, executable)
     native = await connection.create_thread()
     try:
         turn_id = await connection.start_turn(
@@ -111,12 +138,14 @@ print(json.dumps({"type":"result","is_error":False,"result":"Hello"}), flush=Tru
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interrupt_first", [False, True])
-async def test_first_unsuccessful_turn_resumes_existing_session(
+async def test_first_unsuccessful_turn_reuses_session_id_without_history(
     tmp_path: Path,
     interrupt_first: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     arguments = tmp_path / "arguments.jsonl"
     ready = tmp_path / "ready"
+    first_run = tmp_path / "first-run"
     executable = tmp_path / "fake-claude"
     _ = executable.write_text(
         """#!/usr/bin/env python3
@@ -128,12 +157,19 @@ import time
 with open(os.environ["FCC_TEST_ARGUMENTS"], "a") as output:
     output.write(json.dumps(sys.argv[1:]) + chr(10))
 open(os.environ["FCC_TEST_READY"], "w").close()
+first = not os.path.exists(os.environ["FCC_TEST_FIRST_RUN"])
+open(os.environ["FCC_TEST_FIRST_RUN"], "w").close()
 sys.stdin.readline()
-if "--session-id" in sys.argv:
+if first:
     if os.environ["FCC_TEST_INTERRUPT_FIRST"] == "1":
         time.sleep(30)
     print(json.dumps({"type":"result","is_error":True,"result":"failed"}), flush=True)
     sys.exit(1)
+session_arg = "--session-id" if "--session-id" in sys.argv else "--resume"
+session_id = sys.argv[sys.argv.index(session_arg) + 1]
+history = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", "work")
+os.makedirs(history, exist_ok=True)
+open(os.path.join(history, session_id + ".jsonl"), "a").close()
 print(json.dumps({"type":"stream_event","event":{"type":"message_start","message":{}}}), flush=True)
 print(json.dumps({"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}), flush=True)
 print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"recovered"}}}), flush=True)
@@ -148,6 +184,8 @@ print(json.dumps({"type":"result","is_error":False,"result":"recovered"}), flush
         "FCC_TEST_ARGUMENTS": str(arguments),
         "FCC_TEST_INTERRUPT_FIRST": "1" if interrupt_first else "0",
         "FCC_TEST_READY": str(ready),
+        "FCC_TEST_FIRST_RUN": str(first_run),
+        "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-config"),
     }
     events: list[HarnessEvent] = []
     turn_started = asyncio.Event()
@@ -163,6 +201,7 @@ print(json.dumps({"type":"result","is_error":False,"result":"recovered"}), flush
     connection = ClaudeCodeConnection(
         str(executable), str(tmp_path), env, sink, "config"
     )
+    _patch_fake_cli_spawn(monkeypatch, executable)
     native = await connection.create_thread()
     try:
         first_turn_id = await connection.start_turn("first", Selection(), "client", {})
@@ -185,7 +224,7 @@ print(json.dumps({"type":"result","is_error":False,"result":"recovered"}), flush
 
         calls = [json.loads(line) for line in arguments.read_text().splitlines()]
         assert "--session-id" in calls[0] and native.id in calls[0]
-        assert "--resume" in calls[1] and native.id in calls[1]
+        assert "--session-id" in calls[1] and native.id in calls[1]
         completions = [event for event in events if event.kind == "turn_completed"]
         assert [event.status for event in completions] == [
             "interrupted" if interrupt_first else "failed",
@@ -200,7 +239,9 @@ print(json.dumps({"type":"result","is_error":False,"result":"recovered"}), flush
 
 
 @pytest.mark.asyncio
-async def test_stream_reader_accepts_large_valid_jsonl_records(tmp_path: Path) -> None:
+async def test_stream_reader_accepts_large_valid_jsonl_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     large_text = "x" * (128 * 1024)
     executable = tmp_path / "fake-claude"
     _ = executable.write_text(
@@ -230,6 +271,7 @@ print(json.dumps({{"type":"result","is_error":False,"result":"completed"}}), flu
     connection = ClaudeCodeConnection(
         str(executable), str(tmp_path), os.environ, sink, "config"
     )
+    _patch_fake_cli_spawn(monkeypatch, executable)
     await connection.create_thread()
     try:
         await connection.start_turn("prompt", Selection(), "client", {})

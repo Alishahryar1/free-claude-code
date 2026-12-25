@@ -4,6 +4,7 @@ import asyncio
 import json
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from typing import override
 from unittest.mock import AsyncMock
 
 import pytest
@@ -36,6 +37,7 @@ from free_claude_code.core.anthropic.models import (
 )
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
 
 
@@ -135,6 +137,21 @@ def _assistant_text_frames(text: str) -> list[str]:
         'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
         'event: message_delta\ndata: {"type":"message_delta","delta":'
         '{"stop_reason":"end_turn","stop_sequence":null}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]
+
+
+def _assistant_tool_use_frames() -> list[str]:
+    return [
+        'event: message_start\ndata: {"type":"message_start","message":'
+        '{"id":"msg_tool","type":"message","role":"assistant","content":[],'
+        '"model":"provider-model","stop_reason":null,"stop_sequence":null}}\n\n',
+        'event: content_block_start\ndata: {"type":"content_block_start",'
+        '"index":0,"content_block":{"type":"tool_use","id":"toolu_read",'
+        '"name":"read_file","input":{"path":"src/main.py"}}}\n\n',
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":'
+        '{"stop_reason":"tool_use","stop_sequence":null}}\n\n',
         'event: message_stop\ndata: {"type":"message_stop"}\n\n',
     ]
 
@@ -781,6 +798,156 @@ async def test_executor_plan_continuation_appends_message(
     assert "first completed work" not in "".join(
         frame for chunk in chunks for frame in chunk.frames
     )
+
+
+@pytest.mark.asyncio
+async def test_plan_continuation_does_not_hide_client_tool_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        MODEL="anthropic/primary",
+        AUTO_PROMPTER_PLAN=True,
+        AUTO_PROMPTER_PLAN_MAX_ITERATIONS=0,
+    )
+    provider = ScriptedProvider([_assistant_tool_use_frames()])
+    executor = _executor(provider, settings)
+
+    async def fake_decide(
+        self: PlanSupervisor,
+        session_id: str,
+        *,
+        run_outcome: str,
+        discovery_input: PlanDiscoveryInput | None = None,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
+    ) -> PlanDecision:
+        del self, run_outcome, discovery_input, model_text
+        return PlanDecision(
+            session_id=session_id,
+            continue_=True,
+            complete=False,
+            message="continue after reading the file",
+        )
+
+    monkeypatch.setattr(PlanSupervisor, "decide_after_stop", fake_decide)
+    chunks = [
+        chunk
+        async for chunk in executor.stream_messages(
+            _routed_request(), raw_log_payload=dict, request_id="req_tool_use"
+        )
+    ]
+
+    output = "".join(frame for chunk in chunks for frame in chunk.frames)
+    assert len(provider.requests) == 1
+    assert '"type":"tool_use"' in output
+    assert '"stop_reason":"tool_use"' in output
+
+
+@pytest.mark.asyncio
+async def test_plan_buffers_only_the_current_provider_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class RevisionProvider(ScriptedProvider):
+        @override
+        async def stream_messages(
+            self, request: MessagesRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
+            self.requests.append(request)
+            if len(self.requests) == 1:
+                yield StreamOutput(tuple(_assistant_text_frames("abandoned")[:2]))
+                delivery = current_stream_delivery()
+                assert delivery is not None
+                delivery.begin_attempt()
+                frames = _assistant_text_frames("surviving revision")
+            else:
+                frames = _assistant_text_frames("final summary")
+            for frame in frames:
+                yield StreamOutput((frame,))
+
+    settings = Settings(
+        MODEL="anthropic/primary",
+        AUTO_PROMPTER_PLAN=True,
+        AUTO_PROMPTER_PLAN_MAX_ITERATIONS=1,
+    )
+    provider = RevisionProvider([[]])
+    executor = _executor(provider, settings)
+    outcomes: list[str] = []
+    decisions = iter((True, False))
+
+    async def fake_decide(
+        self: PlanSupervisor,
+        session_id: str,
+        *,
+        run_outcome: str,
+        discovery_input: PlanDiscoveryInput | None = None,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
+    ) -> PlanDecision:
+        del self, discovery_input, model_text
+        outcomes.append(run_outcome)
+        should_continue = next(decisions)
+        return PlanDecision(
+            session_id=session_id,
+            continue_=should_continue,
+            complete=not should_continue,
+            message="continue" if should_continue else None,
+        )
+
+    monkeypatch.setattr(PlanSupervisor, "decide_after_stop", fake_decide)
+    chunks = [
+        chunk
+        async for chunk in executor.stream_messages(
+            _routed_request(), raw_log_payload=dict, request_id="req_revision"
+        )
+    ]
+    output = "".join(frame for chunk in chunks for frame in chunk.frames)
+
+    assert len(provider.requests) == 2
+    assert "abandoned" not in outcomes[0]
+    assert "surviving revision" in outcomes[0]
+    assert "abandoned" not in output
+    assert "final summary" in output
+
+
+@pytest.mark.asyncio
+async def test_plan_attempt_cap_publishes_last_completed_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        MODEL="anthropic/primary",
+        AUTO_PROMPTER_PLAN=True,
+        AUTO_PROMPTER_PLAN_MAX_ITERATIONS=0,
+    )
+    provider = ScriptedProvider(
+        [_assistant_text_frames(f"turn {index}") for index in range(50)]
+    )
+    executor = _executor(provider, settings)
+
+    async def fake_decide(
+        self: PlanSupervisor,
+        session_id: str,
+        *,
+        run_outcome: str,
+        discovery_input: PlanDiscoveryInput | None = None,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
+    ) -> PlanDecision:
+        del self, run_outcome, discovery_input, model_text
+        return PlanDecision(
+            session_id=session_id,
+            continue_=True,
+            complete=False,
+            message="continue",
+        )
+
+    monkeypatch.setattr(PlanSupervisor, "decide_after_stop", fake_decide)
+    chunks = [
+        chunk
+        async for chunk in executor.stream_messages(
+            _routed_request(), raw_log_payload=dict, request_id="req_attempt_cap"
+        )
+    ]
+    output = "".join(frame for chunk in chunks for frame in chunk.frames)
+
+    assert len(provider.requests) == 50
+    assert "turn 49" in output
 
 
 @pytest.mark.asyncio

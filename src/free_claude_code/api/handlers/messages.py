@@ -149,7 +149,11 @@ class MessagesHandler:
                             "Safety-classifier request cannot be represented by the "
                             "configured classifier provider."
                         ) from error
-                    return await self.create(classifier_request, request_id=request_id)
+                    return await self.create(
+                        classifier_request,
+                        request_id=request_id,
+                        _classifier_policy_checked=True,
+                    )
                 routed = self._model_router.route_native_messages(request, resolved)
             else:
                 routed = replace(routed, request=request)
@@ -184,7 +188,11 @@ class MessagesHandler:
             )
 
     async def create(
-        self, request_data: MessagesRequest, *, request_id: str | None = None
+        self,
+        request_data: MessagesRequest,
+        *,
+        request_id: str | None = None,
+        _classifier_policy_checked: bool = False,
     ) -> Response:
         """Create an Anthropic-compatible message response."""
         if request_id in (None, ""):
@@ -196,20 +204,21 @@ class MessagesHandler:
 
             # Bypass gate: if enabled and classifier request detected, synth allow
             # immediately without contacting any upstream provider.
-            stop_seq = detect_safety_classifier_stop_sequence(request_data)
-            if self._settings.safety_classifier_bypass and stop_seq is not None:
-                logger.warning(
-                    "SAFETY_CLASSIFIER_BYPASS is on: synthesizing local allow verdict"
-                )
-                return await self._synthetic_classifier_allow_response(
+            if not _classifier_policy_checked:
+                stop_seq = detect_safety_classifier_stop_sequence(request_data)
+                if self._settings.safety_classifier_bypass and stop_seq is not None:
+                    logger.warning(
+                        "SAFETY_CLASSIFIER_BYPASS is on: synthesizing local allow verdict"
+                    )
+                    return await self._synthetic_classifier_allow_response(
+                        request_data, request_id
+                    )
+
+                classifier_block = self._enforce_safety_classifier_policy(
                     request_data, request_id
                 )
-
-            classifier_block = self._enforce_safety_classifier_policy(
-                request_data, request_id
-            )
-            if classifier_block is not None:
-                return classifier_block
+                if classifier_block is not None:
+                    return classifier_block
             routing_request = self._route_safety_classifier_request(request_data)
             routed = self._model_router.resolve_messages_request(routing_request)
             routed = self._apply_message_routing_policies(routed)

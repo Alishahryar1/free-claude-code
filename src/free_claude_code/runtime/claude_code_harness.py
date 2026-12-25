@@ -215,7 +215,6 @@ class ClaudeCodeConnection:
                 start_new_session=os.name != "nt",
                 limit=_STREAM_READER_LIMIT,
             )
-            self._has_run = True
             register_pid(self._process.pid)
             if self._closed:
                 self._stopping = True
@@ -259,6 +258,7 @@ class ClaudeCodeConnection:
                         result_error = new_result_error
             return_code = await self._process.wait()
             await stderr_task
+            self._has_run = self._has_saved_transcript()
             if self._stopping:
                 status = "interrupted"
             elif result_error is not None and result_error != "":
@@ -276,8 +276,6 @@ class ClaudeCodeConnection:
             elif not output.has_text and not output.has_tool:
                 status = "failed"
                 message = "Claude Code returned no response."
-            else:
-                self._has_run = True
             details = {"exit_code": return_code}
         except asyncio.CancelledError:
             status, message = "interrupted", "Claude Code turn was interrupted."
@@ -295,6 +293,13 @@ class ClaudeCodeConnection:
                 if process.returncode is None:
                     await _kill_process_tree(process)
                 unregister_pid(process.pid)
+            if self.thread_id is not None:
+                try:
+                    self._has_run = self._has_saved_transcript()
+                except CodeUnavailableError as error:
+                    self._has_run = False
+                    status = "failed"
+                    message = str(error)
             self._process = None
             self._task = None
             await self.emit(
@@ -351,6 +356,15 @@ class ClaudeCodeConnection:
         if len(matches) > 0:
             return matches[0]
         raise NativeHistoryMissing("Claude Code conversation was not found.")
+
+    def _has_saved_transcript(self) -> bool:
+        if self.thread_id is None:
+            return False
+        try:
+            _ = self._transcript_path(self.thread_id)
+        except NativeHistoryMissing:
+            return False
+        return True
 
 
 class _StreamOutput:

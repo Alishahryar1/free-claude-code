@@ -248,6 +248,30 @@ def test_install_ps1_bootstraps_git_for_fork_install(
     ).is_file()
 
 
+def test_install_ps1_reuses_git_from_standard_directory_with_stale_path(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.bin_dir / "git.cmd").unlink()
+    git_directory = Path(powershell_harness.env["LOCALAPPDATA"]) / "Programs/Git/cmd"
+    git_directory.mkdir(parents=True)
+    write_executable(
+        git_directory / "git.cmd",
+        r"""@echo off
+echo git:%*>>"%CALL_LOG%"
+if "%1"=="--version" echo git version 2.48.1.windows.1
+exit /b 0
+""",
+    )
+
+    result = powershell_harness.run_functions(
+        'Ensure-Git\n(Get-ApplicationCommand "git").Source'
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert str(git_directory).lower() in result.stdout.lower()
+    assert not any(call.startswith("winget:") for call in powershell_harness.calls())
+
+
 FCC_UPDATE_DECISIONS = [
     pytest.param(None, True, "", id="not-installed"),
     pytest.param("1.2.2", True, "FCC update available: 1.2.2 -> 1.2.3.", id="older"),
@@ -4933,7 +4957,7 @@ def test_install_ps1_voice_flags_only_change_fcc_spec(
     ]
     assert len(install_calls) == 1
     assert install_calls[0].endswith(
-        f"{package} @ git+https://github.com/hsxtheemperor/free-claude-code@main"
+        f"{package} @ git+https://github.com/hsxtheemperor/free-claude-code@v2.0.0"
     )
     assert ("--torch-backend cu130" in install_calls[0]) == ("cu130" in args)
 

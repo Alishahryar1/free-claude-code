@@ -757,6 +757,33 @@ async def test_native_classifier_uses_classifier_model_routing() -> None:
 
 
 @pytest.mark.asyncio
+async def test_native_classifier_keeps_allowlist_decision_after_model_override() -> (
+    None
+):
+    settings = Settings(
+        safety_classifier_policy="deny",
+        safety_classifier_allow_list="anthropic/test-model",
+        safety_classifier_routing=True,
+        safety_classifier_model="nvidia_nim/classifier-model",
+    )
+    provider = FakeProvider()
+    handler = MessagesHandler(
+        settings,
+        provider_resolver=AsyncMock(return_value=provider),
+        web_tools=StubWebToolsClient(),
+    )
+
+    response = await handler.create_native(
+        _native_classifier_route(settings, stream=True),
+        request_id="native-classifier-allowlist-override",
+    )
+
+    assert isinstance(response, StreamingResponse)
+    await _streaming_body_text(response)
+    assert provider.requests[0].model == "classifier-model"
+
+
+@pytest.mark.asyncio
 async def test_messages_handler_preserves_thinking_for_non_classifier() -> None:
     provider = FakeProvider()
 

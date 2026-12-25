@@ -1895,6 +1895,25 @@ function Ensure-Uv {
 function Ensure-Git {
     if (Get-ApplicationCommand "git") { return }
 
+    $directories = @()
+    if ($env:LOCALAPPDATA) {
+        $directories += Join-Path $env:LOCALAPPDATA "Programs\Git\cmd"
+    }
+    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432)) {
+        if ($root) {
+            $directories += Join-Path $root "Git\cmd"
+        }
+    }
+    foreach ($directory in $directories) {
+        foreach ($name in @("git.exe", "git.cmd", "git.bat")) {
+            if (Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf) {
+                Add-PathEntry $directory
+                break
+            }
+        }
+    }
+    if (Get-ApplicationCommand "git") { return }
+
     $winget = Get-ApplicationCommand "winget"
     if (-not $winget) {
         if ($DryRun) {
@@ -1917,15 +1936,6 @@ function Ensure-Git {
     )
     if ($DryRun) { return }
 
-    $directories = @()
-    if ($env:LOCALAPPDATA) {
-        $directories += Join-Path $env:LOCALAPPDATA "Programs\Git\cmd"
-    }
-    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432)) {
-        if ($root) {
-            $directories += Join-Path $root "Git\cmd"
-        }
-    }
     foreach ($directory in $directories) {
         Add-PathEntry $directory
     }

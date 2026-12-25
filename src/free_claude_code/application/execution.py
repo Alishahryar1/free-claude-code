@@ -80,7 +80,12 @@ async def _completed_assistant_message(
                 yield frame
 
     message, error, complete = await aggregate_anthropic_sse_to_message(frames())
-    if error is not None or not complete or not isinstance(message, dict):
+    if (
+        error is not None
+        or not complete
+        or not isinstance(message, dict)
+        or message.get("stop_reason") == "tool_use"
+    ):
         return None
     return Message.model_validate(
         {"role": "assistant", "content": message.get("content", [])}
@@ -304,13 +309,21 @@ class ProviderExecutor:
                 )
                 run_outcome = ""
                 attempt_chunks: list[StreamOutput] = []
+                attempt_revision = delivery_state.attempt_revision
                 try:
                     while True:
                         try:
                             with bind_stream_delivery(delivery_state):
                                 chunk = await anext(body)
                         except StopAsyncIteration:
+                            if attempt_revision != delivery_state.attempt_revision:
+                                attempt_chunks.clear()
+                                run_outcome = ""
                             break
+                        if attempt_revision != delivery_state.attempt_revision:
+                            attempt_revision = delivery_state.attempt_revision
+                            attempt_chunks.clear()
+                            run_outcome = ""
                         if buffer_plan_output:
                             attempt_chunks.append(chunk)
                         else:
@@ -363,14 +376,25 @@ class ProviderExecutor:
                             for completed_chunk in attempt_chunks:
                                 yield completed_chunk
                             return
+                        if attempt >= max_attempts:
+                            logger.info(
+                                "Plan supervisor: provider attempt cap {} reached "
+                                "for session {}; publishing the completed turn",
+                                max_attempts,
+                                session_id,
+                            )
+                            for completed_chunk in attempt_chunks:
+                                yield completed_chunk
+                            return
                         plan_continuations += 1
                         assistant_message = await _completed_assistant_message(
                             attempt_chunks
                         )
                         if assistant_message is None:
                             logger.warning(
-                                "Plan supervisor: incomplete assistant turn for "
-                                "session {}; stopping automatic continuation",
+                                "Plan supervisor: turn for session {} is incomplete "
+                                "or requires client tool results; stopping automatic "
+                                "continuation",
                                 session_id,
                             )
                             for completed_chunk in attempt_chunks:
