@@ -272,7 +272,7 @@ def test_invalid_settings_error_can_be_retried_and_does_not_break_admin(
     path.parent.mkdir()
     _ = path.write_text("{invalid}")
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
-    expect(page.locator("#claudeIntegrationMessage")).to_contain_text("Check the JSON")
+    expect(page.locator("#claudeIntegrationMessage")).to_contain_text("are invalid")
     expect(page.locator("#openClaudeIntegration")).to_have_text("Retry")
     expect(page.locator("#openClaudeIntegration")).to_have_attribute(
         "aria-busy", "false"

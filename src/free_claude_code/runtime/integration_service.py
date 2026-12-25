@@ -681,14 +681,14 @@ class IntegrationService:
             return await self._run_integration(
                 self._claude_update, action, operate, mask_when_unready=True
             )
-        except ValueError:
+        except ValueError as exc:
             files = (
                 "VS Code settings.json and .claude.json"
                 if action == "connect"
                 else "VS Code settings.json"
             )
             raise InvalidRequestError(
-                f"Could not read Claude integration settings. Check the JSON in {files}."
+                f"Claude integration settings in {files} are invalid: {exc}"
             ) from None
         except OSError:
             files = (

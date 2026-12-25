@@ -219,6 +219,19 @@ def test_invalid_vscode_preflight_does_not_complete_onboarding(
     assert state.read_text() == '{"hasCompletedOnboarding":false}'
 
 
+def test_invalid_vscode_environment_shape_reports_the_setting(
+    integration: tuple[TestClient, Path, ApplicationRuntime],
+) -> None:
+    client, path, _ = integration
+    source = '{"claudeCode.environmentVariables": {}}'
+    _ = path.write_text(source)
+    response = client.post(f"{ROOT}/connect")
+    assert response.status_code == 400
+    assert "claudeCode.environmentVariables" in response.json()["detail"]
+    assert "array" in response.json()["detail"]
+    assert path.read_text() == source
+
+
 def test_connection_status_does_not_resolve_global_state(
     integration: tuple[TestClient, Path, ApplicationRuntime],
     monkeypatch: pytest.MonkeyPatch,
