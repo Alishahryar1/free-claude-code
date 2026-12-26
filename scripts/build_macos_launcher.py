@@ -53,6 +53,4 @@ def build() -> None:
         _ = subprocess.run(["/usr/bin/otool", "-L", str(output)], check=True)
         _ = subprocess.run(["/usr/bin/otool", "-l", str(output)], check=True)
 
-
-if __name__ == "__main__":
     build()
