@@ -71,7 +71,7 @@ def runtime() -> ApplicationRuntime:
         _api_key_number: int,
         _history_cache: HistoryModeCache,
     ) -> MagicMock:
-        if _id in {"lmstudio", "llamacpp", "ollama"}:
+        if _id in {"lmstudio", "llamacpp", "ollama", "rapid_mlx"}:
             raise ConnectionError("Local fixture is offline")
         return provider
 

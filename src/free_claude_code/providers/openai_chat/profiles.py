@@ -819,6 +819,13 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         NO_REASONING,
     ),
+    "rapid_mlx": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "Rapid-MLX",
+            ReasoningReplayMode.REASONING_CONTENT,
+        ),
+        NO_REASONING,
+    ),
     "llamacpp": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "LLAMACPP",
