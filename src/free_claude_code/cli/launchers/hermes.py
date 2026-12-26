@@ -21,7 +21,7 @@ _INSTALL_HINT = (
 )
 _VERSION_PATTERN = re.compile(
     r"(?im)^\s*(?:Hermes Agent\s+)?v?(\d+)\.(\d+)\.(\d+)"
-    r"(?:\+[0-9A-Za-z.-]+)?(?:\s+\([^\r\n]*\))?\s*$"
+    r"(?:\+[0-9A-Za-z.-]+)?(?=$|[\s(])"
 )
 _NON_GATEWAY_FLAGS = frozenset({"-h", "--help", "-V", "--version"})
 _VALUE_OPTIONS = frozenset(
@@ -50,19 +50,19 @@ _VALUE_OPTIONS = frozenset(
 )
 _MULTI_VALUE_OPTIONS = frozenset({"-r", "--resume", "-c", "--continue"})
 _GATEWAY_COMMANDS = frozenset({"chat", "gateway", "cron", "kanban", "acp"})
-_KNOWN_OPTIONS = _NON_GATEWAY_FLAGS | _VALUE_OPTIONS | _MULTI_VALUE_OPTIONS
-_LONG_OPTIONS = tuple(
-    sorted(option for option in _KNOWN_OPTIONS if option.startswith("--"))
+_SCAN_VALUE_OPTIONS = _VALUE_OPTIONS | _MULTI_VALUE_OPTIONS
+_LONG_VALUE_OPTIONS = tuple(
+    sorted(option for option in _SCAN_VALUE_OPTIONS if option.startswith("--"))
 )
 
 
 def _canonical_option(name: str) -> str:
-    """Resolve argparse's unambiguous long-option abbreviations (for example --mode)."""
+    """Resolve argparse's long-option abbreviations for value-taking options (--mode)."""
 
-    if name in _KNOWN_OPTIONS:
+    if name in _SCAN_VALUE_OPTIONS:
         return name
     if name.startswith("--"):
-        matches = [option for option in _LONG_OPTIONS if option.startswith(name)]
+        matches = [option for option in _LONG_VALUE_OPTIONS if option.startswith(name)]
         if len(matches) == 1:
             return matches[0]
     return name
@@ -76,9 +76,7 @@ def _may_start_gateway(args: list[str]) -> bool:
     ``doctor`` do not need the managed overlay after they exit.
     """
 
-    if any(
-        _canonical_option(arg.split("=", 1)[0]) in _NON_GATEWAY_FLAGS for arg in args
-    ):
+    if any(arg.split("=", 1)[0] in _NON_GATEWAY_FLAGS for arg in args):
         return False
     index = 0
     while index < len(args):

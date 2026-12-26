@@ -40,6 +40,12 @@ from tests.wire_payload import object_payload
         ("hermes", "Hermes Agent v0.22.3rc1", False),
         ("hermes", "Hermes Agent v0.22.3+vendor-build", True),
         ("hermes", "Hermes Agent v0.22.3 (test build)", True),
+        (
+            "hermes",
+            "Hermes Agent v0.22.5 (2026.9.24) · stable · local bf0203a794a0",
+            True,
+        ),
+        ("hermes", "Hermes Agent v0.22.5-rc.1 (2026.9.24) · stable", False),
         ("dsh", "dsh v0.2.0-rc.2", True),
         ("dsh", "0.1.0-rc.8", False),
         ("dsh", "0.2.0-rc.1", False),
