@@ -36,11 +36,8 @@ jobs:
               const doctor = sections.filter((section) => /^FCC doctor output\r?\n/.test(section));
               if (doctor.length) {
                 if (doctor.length !== 1) return { valid: false };
-                let text = doctor[0].replace(/^FCC doctor output\r?\n/, "").trim();
-                const details = text.match(/^<details>\s*<summary>[^<>\r\n]*<\/summary>\s*([\s\S]*?)\s*<\/details>$/);
-                if (details) text = details[1].trim();
-                const fence = text.match(/^```(?:json)?\r?\n([\s\S]*)\r?\n```$/);
-                if (fence) text = fence[1];
+                // People paste terminal text around the JSON; fcc-doctor's outer braces start their own lines.
+                const text = doctor[0].match(/^\{(?:.*\}$|[\s\S]*?^\})/m)?.[0];
                 let report;
                 try { report = JSON.parse(text); }
                 catch { return { valid: false }; }

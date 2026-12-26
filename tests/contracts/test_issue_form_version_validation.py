@@ -115,6 +115,21 @@ def test_bug_forms_require_description_and_post_install_diagnostics() -> None:
             True,
             "1.2.3",
         ),
+        (
+            '### FCC doctor output\n\n```json\nPS C:\\Users\\me> fcc-doctor\n{\n  "version": "1.2.3",\n  "system": {\n    "os": "Windows"\n  }\n}\nFCC diagnostics copied to the clipboard.\nPS C:\\Users\\me> fcc-version\n    + CategoryInfo : {fcc-version}\n```',
+            True,
+            "1.2.3",
+        ),
+        (
+            '### FCC doctor output\r\n\r\n$ fcc-doctor\r\n{\r\n  "version": "1.2.3"\r\n}\r\nClipboard unavailable. Copy the JSON above manually.',
+            True,
+            "1.2.3",
+        ),
+        (
+            '### FCC doctor output\n\n```json\n  "version": "1.2.3"\n}\n```',
+            False,
+            None,
+        ),
         ("### FCC doctor output\n\n{invalid}", False, None),
         ('### FCC doctor output\n\n{"version":123}', False, None),
         ('### FCC doctor output\n\n{"version":"hello 1.2.3"}', False, None),
