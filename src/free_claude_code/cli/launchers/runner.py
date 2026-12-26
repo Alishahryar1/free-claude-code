@@ -142,6 +142,7 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
                 binary_name=spec.binary_name,
                 display_name=spec.display_name,
                 install_hint=spec.install_hint,
+                on_started=prepared.on_started,
             )
     except (LaunchError, OSError, ValueError) as exc:
         message = (

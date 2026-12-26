@@ -19,3 +19,4 @@ class PreparedLaunch:
     command: list[str] = field(repr=False)
     env: Mapping[str, str] = field(repr=False)
     activation_check: NativeCheck | None = None
+    on_started: Callable[[], None] | None = None

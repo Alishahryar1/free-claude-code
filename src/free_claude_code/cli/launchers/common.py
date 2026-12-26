@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass
 from enum import StrEnum
@@ -388,6 +388,7 @@ def run_client_process(
     binary_name: str,
     display_name: str,
     install_hint: str,
+    on_started: Callable[[], None] | None = None,
 ) -> None:
     """Run a client CLI command and mirror its exit code."""
 
@@ -396,6 +397,8 @@ def run_client_process(
         process = subprocess.Popen(command, env=dict(env))
         if process.pid != 0:
             register_pid(process.pid)
+        if on_started is not None:
+            on_started()
         return_code = process.wait()
     except FileNotFoundError:
         print(

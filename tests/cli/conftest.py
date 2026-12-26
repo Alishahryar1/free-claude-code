@@ -50,7 +50,7 @@ class LaunchCapture:
             "pi": "0.80.4",
             "opencode": "opencode v2.1.4",
             "cline": "3.0.55",
-            "hermes": "Hermes Agent 0.20.4",
+            "hermes": "Hermes Agent 0.22.3",
             "dsh": "0.2.0-rc.2",
             "grok": '{"currentVersion":"1.0.5"}',
             "muse": "Muse Code 1.0.3 (1.0.3-R2198.1)",

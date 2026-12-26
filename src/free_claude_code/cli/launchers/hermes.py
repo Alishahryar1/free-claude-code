@@ -19,7 +19,167 @@ from .runner import HarnessSpec, LaunchContext, launch_harness, version_at_least
 _INSTALL_HINT = (
     "Install Hermes Agent from: https://hermes-agent.nousresearch.com/docs/installation"
 )
-_VERSION_PATTERN = re.compile(r"(?i)\b(?:Hermes Agent\s+)?v?(\d+)\.(\d+)\.(\d+)\b")
+_VERSION_PATTERN = re.compile(
+    r"(?im)^\s*(?:Hermes Agent\s+)?v?(\d+)\.(\d+)\.(\d+)"
+    r"(?:\+[0-9A-Za-z.-]+)?(?=$|[\s(])"
+)
+_NON_GATEWAY_FLAGS = frozenset({"-h", "--help", "-V", "--version"})
+_VALUE_OPTIONS = frozenset(
+    {
+        "-p",
+        "--profile",
+        "-m",
+        "--model",
+        "--provider",
+        "--reasoning",
+        "-t",
+        "--toolsets",
+        "--in",
+        "-s",
+        "--skills",
+        "--image",
+        "--usage-file",
+        "-z",
+        "--oneshot",
+        "-q",
+        "--query",
+        "--query-file",
+        "-Q",
+        "--cpu-profile",
+    }
+)
+_MULTI_VALUE_OPTIONS = frozenset({"-r", "--resume", "-c", "--continue"})
+_GATEWAY_COMMANDS = frozenset({"chat", "gateway", "cron", "kanban", "acp", "webapp"})
+_SESSION_TITLE_STOP_WORDS = frozenset(
+    {
+        "chat",
+        "model",
+        "gateway",
+        "setup",
+        "whatsapp",
+        "whatsapp-cloud",
+        "login",
+        "logout",
+        "auth",
+        "status",
+        "cron",
+        "doctor",
+        "config",
+        "pairing",
+        "skills",
+        "tools",
+        "mcp",
+        "sessions",
+        "insights",
+        "update",
+        "uninstall",
+        "profile",
+        "dashboard",
+        "serve",
+        "desktop",
+        "gui",
+        "claw",
+        "plugins",
+        "security",
+        "acp",
+        "webhook",
+        "peer",
+        "memory",
+        "dump",
+        "debug",
+        "backup",
+        "import",
+        "completion",
+        "logs",
+        "usage",
+    }
+)
+_KNOWN_OPTIONS = _NON_GATEWAY_FLAGS | _VALUE_OPTIONS | _MULTI_VALUE_OPTIONS
+_LONG_OPTIONS = tuple(
+    sorted(option for option in _KNOWN_OPTIONS if option.startswith("--"))
+)
+
+
+def _canonical_option(name: str) -> str:
+    """Resolve argparse's unambiguous long-option abbreviations (for example --mode)."""
+
+    if name in _KNOWN_OPTIONS:
+        return name
+    if name.startswith("--"):
+        matches = [option for option in _LONG_OPTIONS if option.startswith(name)]
+        if len(matches) == 1:
+            return matches[0]
+    return name
+
+
+def _requests_help(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            return False
+        name = arg.split("=", 1)[0]
+        if name in {"-h", "--help"} or (
+            name.startswith("--") and len(name) > 2 and "--help".startswith(name)
+        ):
+            return True
+    return False
+
+
+_WEBAPP_INFO_FLAGS = ("--status", "--sign-out", "--build-only")
+
+
+def _requests_webapp_info(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            return False
+        name = arg.split("=", 1)[0]
+        matches = [flag for flag in _WEBAPP_INFO_FLAGS if flag.startswith(name)]
+        if name in _WEBAPP_INFO_FLAGS or (len(name) > 2 and len(matches) == 1):
+            return True
+    return False
+
+
+def _may_start_gateway(args: list[str]) -> bool:
+    """Whether this invocation can start Hermes's detached gateway.
+
+    Hermes starts a gateway for default/chat sessions, one-shot prompts, resumed
+    sessions, and the cron/kanban/ACP clients. Commands such as ``config`` or
+    ``doctor`` do not need the managed overlay after they exit.
+    """
+
+    if any(arg.split("=", 1)[0] in _NON_GATEWAY_FLAGS for arg in args):
+        return False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            return True
+        name = _canonical_option(arg.split("=", 1)[0])
+        if name in _NON_GATEWAY_FLAGS:
+            return False
+        if name in _VALUE_OPTIONS:
+            index += 1 if "=" in arg else 2
+            continue
+        if name in _MULTI_VALUE_OPTIONS:
+            index += 1
+            if "=" in arg:
+                continue
+            while (
+                index < len(args)
+                and not args[index].startswith("-")
+                and args[index] not in _SESSION_TITLE_STOP_WORDS
+            ):
+                index += 1
+            continue
+        if arg.startswith("-"):
+            index += 1
+            continue
+        if arg not in _GATEWAY_COMMANDS:
+            return False
+        tail = args[index + 1 :]
+        if _requests_help(tail):
+            return False
+        return not (arg == "webapp" and _requests_webapp_info(tail))
+    return True
 
 
 def _overlay_loaded(output: str, expected_provider: str) -> bool:
@@ -64,6 +224,7 @@ def _configure(
             "Could not activate the FCC Hermes managed provider.",
             timeout_seconds=15.0,
         ),
+        on_started=files.retain if _may_start_gateway(args) else None,
     )
 
 
@@ -75,8 +236,8 @@ SPEC = HarnessSpec(
     catalog_view="responses",
     compatibility_check=NativeCheck(
         ("--version",),
-        lambda output: version_at_least(output, _VERSION_PATTERN, (0, 20, 4)),
-        "FCC requires Hermes 0.20.4 or newer.",
+        lambda output: version_at_least(output, _VERSION_PATTERN, (0, 22, 3)),
+        "FCC requires Hermes 0.22.3 or newer.",
     ),
 )
 

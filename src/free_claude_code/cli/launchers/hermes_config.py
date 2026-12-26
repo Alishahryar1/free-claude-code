@@ -13,6 +13,12 @@ from free_claude_code.core.model_capabilities import ModelInputModality
 HERMES_PROVIDER_PREFIX = "fcc-"
 HERMES_KEY_ENV_PREFIX = "FCC_HERMES_"
 
+# A TUI-started gateway exits only after this many idle seconds; the 600s default leaves it running
+# with this launch's provider after the TUI closes, so the next launch attaches and cannot resolve
+# its new provider. Hermes polls idle state every 0.5s, so half a second is the shortest useful
+# window. In-flight work still keeps the gateway alive before the idle check passes.
+_GATEWAY_IDLE_EXIT_SECONDS = 0.5
+
 _AUXILIARY_TASKS = (
     "vision",
     "web_extract",
@@ -98,6 +104,7 @@ def build_hermes_managed_config(
         },
         "fallback_providers": [],
         "fallback_model": [],
+        "gateway": {"unmanaged_idle_exit_seconds": _GATEWAY_IDLE_EXIT_SECONDS},
         "auxiliary": auxiliary,
     }
     if len(model_overrides) > 0:

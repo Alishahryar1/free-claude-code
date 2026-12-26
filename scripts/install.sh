@@ -9,6 +9,7 @@ CODEX_INSTALL_URL="https://chatgpt.com/codex/install.sh"
 PI_INSTALL_URL="https://pi.dev/install.sh"
 OPENCODE_INSTALL_URL="https://opencode.ai/v2/install"
 HERMES_INSTALL_URL="https://hermes-agent.nousresearch.com/install.sh"
+MIN_HERMES_VERSION="0.22.3"
 MIN_DSH_VERSION="0.2.0-rc.2"
 DSH_PACKAGE="@deepseek-ai/dsh@latest"
 GROK_INSTALL_URL="https://x.ai/cli/install.sh"
@@ -32,6 +33,7 @@ install_pi=1
 install_opencode=1
 install_cline=0
 install_hermes=1
+hermes_fresh_install=0
 install_dsh=1
 install_grok=1
 install_muse=1
@@ -1177,6 +1179,7 @@ ensure_hermes() {
         return 0
     else
         install_hermes
+        hermes_fresh_install=1
     fi
 
     verify_command hermes "Hermes Agent"
@@ -1476,6 +1479,7 @@ ensure_selected_coding_agents() {
     if [ "$install_hermes" -eq 1 ]; then
         start_install_step "Hermes" "Ensuring Hermes Agent is installed"
         ensure_hermes
+        verify_hermes_selection
     fi
 
     if [ "$install_dsh" -eq 1 ]; then
@@ -1527,13 +1531,53 @@ current_uv_version() {
     esac
 }
 
-stable_version_is_supported() {
-    case "$1" in
-        *-*) return 1 ;;
-    esac
+current_hermes_version() {
+    hermes_command=$1
+    if output=$("$hermes_command" --version 2>/dev/null); then
+        :
+    else
+        return 1
+    fi
 
+    version=$(printf '%s\n' "$output" | sed -nE 's/^[[:space:]]*(Hermes Agent[[:space:]]+)?v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)([[:space:]].*)?$/\2/p' | head -n 1)
+    [ -n "$version" ] || return 1
+    printf '%s\n' "$version"
+}
+
+hermes_version_is_supported() {
+    stable_version_is_supported "$1" "$MIN_HERMES_VERSION"
+}
+
+verify_hermes_selection() {
+    if [ "$dry_run" -eq 1 ] || [ "$install_hermes" -eq 0 ]; then
+        return 0
+    fi
+    if ! version=$(current_hermes_version hermes); then
+        if [ "$hermes_fresh_install" -eq 1 ]; then
+            fail "Hermes Agent was installed, but its version could not be verified as >=$MIN_HERMES_VERSION."
+        fi
+        skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent requires >=$MIN_HERMES_VERSION; version output could not be parsed."
+        install_hermes=0
+        return 0
+    fi
+    if ! hermes_version_is_supported "$version"; then
+        if [ "$hermes_fresh_install" -eq 1 ]; then
+            fail "Hermes Agent requires >=$MIN_HERMES_VERSION; found $version after installation."
+        fi
+        skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent requires >=$MIN_HERMES_VERSION; found $version."
+        install_hermes=0
+        return 0
+    fi
+    printf 'Verified Hermes Agent %s.\n' "$version"
+}
+
+stable_version_is_supported() {
     current=${1%%+*}
     minimum=${2%%+*}
+
+    case "$current" in
+        *-*) return 1 ;;
+    esac
 
     old_ifs=$IFS
     IFS=.
