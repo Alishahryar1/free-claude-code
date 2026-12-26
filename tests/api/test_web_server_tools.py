@@ -2,6 +2,7 @@ import asyncio
 import json
 import socket
 from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -59,6 +60,7 @@ from free_claude_code.providers.gemini.stream import GeminiStream
 from free_claude_code.providers.openai_chat.stream_output import (
     AnthropicChatStreamOutput,
 )
+from free_claude_code.runtime.web_tools import client as web_client
 from free_claude_code.runtime.web_tools import egress as web_egress
 from free_claude_code.runtime.web_tools.client import (
     HTTPWebToolsClient,
@@ -2430,6 +2432,71 @@ async def test_streams_web_fetch_error_summary_generic_by_default(
     assert secret not in log_blob
     assert "example.com" in log_blob
     assert "/sensitive-path" not in log_blob
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content_type", "shown_type"),
+    [
+        ("Application/PDF; qs=0.001", "application/pdf"),
+        ("application/pdf\udcff", "application/pdf?"),
+    ],
+)
+async def test_streams_web_fetch_unsupported_content_type(
+    monkeypatch: pytest.MonkeyPatch,
+    content_type: str,
+    shown_type: str,
+) -> None:
+    async def chunks(_size: int) -> AsyncIterator[bytes]:
+        yield b"%PDF-1.4\n\xff\xfe"
+
+    @asynccontextmanager
+    async def response(
+        url: str, *, allow_redirects: bool
+    ) -> AsyncGenerator[SimpleNamespace]:
+        assert allow_redirects is False
+        yield SimpleNamespace(
+            status=200,
+            url=url,
+            headers={"content-type": content_type},
+            charset=None,
+            raise_for_status=lambda: None,
+            content=SimpleNamespace(iter_chunked=chunks),
+        )
+
+    @asynccontextmanager
+    async def session(**_kwargs: object) -> AsyncGenerator[SimpleNamespace]:
+        yield SimpleNamespace(get=response)
+
+    monkeypatch.setattr(web_client, "ClientSession", session)
+    monkeypatch.setattr(
+        "tests.web_tools_support.StubWebToolsClient.fetch",
+        web_client.HTTPWebToolsClient.fetch,
+    )
+    request = MessagesRequest(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=100,
+        messages=[Message(role="user", content="Fetch https://8.8.8.8/paper.pdf")],
+        tools=[Tool(name="web_fetch", type="web_fetch_20250910")],
+        tool_choice={"type": "tool", "name": "web_fetch"},
+    )
+
+    raw = "".join(
+        [
+            event
+            async for event in _local_tool_body(
+                request, input_tokens=1, web_fetch_egress=_STRICT_EGRESS
+            )
+        ]
+    )
+
+    events = parse_sse_text(raw)
+    assert_anthropic_stream_contract(events)
+    starts = [e for e in events if e.event == "content_block_start"]
+    result = object_payload(object_payload(starts[1].data["content_block"])["content"])
+    assert result["error_code"] == "unsupported_content_type"
+    assert text_content(events) == f"Unsupported content type: {shown_type}"
+    assert "%PDF" not in raw
 
 
 @pytest.mark.asyncio

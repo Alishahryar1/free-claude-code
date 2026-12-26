@@ -2,6 +2,7 @@
 
 import codecs
 import re
+import sys
 from html.parser import HTMLParser
 from typing import override
 from urllib.parse import parse_qs, urlparse
@@ -113,6 +114,110 @@ class MetaCharsetParser(HTMLParser):
             match = _CONTENT_CHARSET.search(values.get("content", ""))
             if match is not None:
                 self.charset = match.group(1)
+
+
+_TEXT_APPLICATION_TYPES = frozenset(
+    {
+        "application/ecmascript",
+        "application/graphql",
+        "application/javascript",
+        "application/json",
+        "application/jsonl",
+        "application/ndjson",
+        "application/sql",
+        "application/toml",
+        "application/x-javascript",
+        "application/x-ndjson",
+        "application/x-sh",
+        "application/x-yaml",
+        "application/xml",
+        "application/yaml",
+    }
+)
+
+
+def is_text_media_type(media_type: str) -> bool:
+    """Return whether a lowercase media type without parameters is known to be text."""
+    return (
+        media_type == ""
+        or media_type.startswith("text/")
+        or media_type.endswith(("+json", "+xml", "+yaml"))
+        or media_type in _TEXT_APPLICATION_TYPES
+    )
+
+
+# PDF readers look for the header in the first 1024 bytes, not only at the start.
+# After the start it has to be a line of its own, because text can mention it.
+_PDF_HEADER = re.compile(
+    rb"\A(?:\xef\xbb\xbf)?\s*%PDF-\d(?:\.\d|[ \t]*[\r\n])"
+    rb"|[\r\n]%PDF-\d\.\d[ \t]*[\r\n]"
+)
+_PDF_HEADER_WINDOW_BYTES = 1024
+# Binary Netpbm images (PBM, PGM, PPM, PAM) have an ASCII header, and their
+# pixels can be bytes that decode as text. A comment runs to the end of its line,
+# so there is only one way to split a run of comments and no backtracking.
+_NETPBM_HEADER = re.compile(
+    rb"P[456]\s+(?:#[^\r\n]*[\r\n]\s*)*\d+\s+\d+\s"
+    rb"|P7\s+(?:#[^\r\n]*[\r\n]\s*)*WIDTH\s"
+)
+_SURROGATE = re.compile("[\ud800-\udfff]")
+_BYTE_ORDER_MARKS = {
+    "utf-16": (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE),
+    "utf-32": (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE),
+}
+
+
+def _has_pdf_header(body: bytes) -> bool:
+    # The header has to start in the window; the rest of its line may be past it.
+    match = _PDF_HEADER.search(body, 0, _PDF_HEADER_WINDOW_BYTES + 32)
+    return (
+        match is not None
+        and body.index(b"%PDF-", match.start()) < _PDF_HEADER_WINDOW_BYTES
+    )
+
+
+def is_binary_body(body: bytes, encoding: str, *, truncated: bool = False) -> bool:
+    """Return whether a body is a PDF or Netpbm image, or does not decode as text.
+
+    ``truncated`` says the body was cut at the size cap, so its last character
+    may be incomplete.
+    """
+    if _has_pdf_header(body):
+        return True
+    if _NETPBM_HEADER.match(body) is not None:
+        return True
+    marks = _BYTE_ORDER_MARKS.get(encoding)
+    if marks is not None and not body.startswith(marks):
+        # bytes.decode() assumes the native order without a byte order mark; the
+        # incremental decoder raises instead unless its name says the order.
+        encoding = f"{encoding}-{'le' if sys.byteorder == 'little' else 'be'}"
+    try:
+        text = codecs.getincrementaldecoder(encoding)().decode(
+            body, final=not truncated
+        )
+    except UnicodeError:
+        return True
+    return "\0" in text or _SURROGATE.search(_join_surrogate_pairs(text)) is not None
+
+
+def _join_surrogate_pairs(text: str) -> str:
+    """Turn surrogate pairs into the characters they stand for; lone ones stay."""
+    if _SURROGATE.search(text) is None:
+        return text
+    return text.encode("utf-16-le", "surrogatepass").decode(
+        "utf-16-le", "surrogatepass"
+    )
+
+
+def decode_text(body: bytes, encoding: str) -> str:
+    """Decode a body, with U+FFFD for whatever is not valid text.
+
+    Codecs such as utf-7 and unicode_escape can return surrogates even with
+    ``errors="replace"``. A pair is one character; a lone one cannot be encoded in
+    a JSON response.
+    """
+    text = _join_surrogate_pairs(body.decode(encoding, errors="replace"))
+    return _SURROGATE.sub("\ufffd", text)
 
 
 def text_encoding(charset: str | None) -> str:

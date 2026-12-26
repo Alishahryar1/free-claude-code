@@ -54,6 +54,7 @@ from free_claude_code.core.web_tools import WebSearchResult
 from .ports import (
     WebFetchEgressPolicy,
     WebFetchEgressViolation,
+    WebFetchUnsupportedContentType,
     WebToolsPort,
     web_fetch_allowed_scheme_set,
 )
@@ -407,6 +408,12 @@ class WebToolService:
                     context, fetched, retrieved_at=datetime.now(UTC).isoformat()
                 )
                 summary = fetched.data
+            except WebFetchUnsupportedContentType as error:
+                _log_web_tool_failure(tool_name, error, fetch_url=tool_input["url"])
+                result_block = web_tool_error_block(
+                    context, error_code="unsupported_content_type"
+                )
+                summary = str(error)
             except Exception as error:
                 _log_web_tool_failure(tool_name, error, fetch_url=tool_input["url"])
                 result_block = web_tool_error_block(context)

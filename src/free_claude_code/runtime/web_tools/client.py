@@ -12,6 +12,7 @@ from aiohttp.abc import AbstractResolver, ResolveResult
 from free_claude_code.application.web_tools.ports import (
     WebFetchEgressPolicy,
     WebFetchEgressViolation,
+    WebFetchUnsupportedContentType,
 )
 from free_claude_code.core.text import text_or
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
@@ -33,6 +34,9 @@ from .parsers import (
     HTMLTextParser,
     SearchResultParser,
     declared_html_charset,
+    decode_text,
+    is_binary_body,
+    is_text_media_type,
     text_encoding,
 )
 
@@ -207,12 +211,22 @@ class HTTPWebToolsClient:
                     if charset in (None, "") and "html" in content_type.lower():
                         charset = declared_html_charset(body_bytes)
                     encoding = text_encoding(charset)
+                    media_type = content_type.partition(";")[0].strip().lower()
+                    if not is_text_media_type(media_type) and is_binary_body(
+                        body_bytes,
+                        encoding,
+                        truncated=len(body_bytes)
+                        >= constants.MAX_WEB_FETCH_RESPONSE_BYTES,
+                    ):
+                        raise WebFetchUnsupportedContentType(
+                            media_type.encode("ascii", "replace").decode("ascii")
+                        )
             finally:
                 await connector.close()
 
             break
 
-        text = body_bytes.decode(encoding, errors="replace")
+        text = decode_text(body_bytes, encoding)
         title = final_url
         data = text
         if "html" in content_type.lower():

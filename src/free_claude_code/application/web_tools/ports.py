@@ -18,6 +18,13 @@ class WebFetchEgressViolation(ValueError):
     """Raised when a web_fetch URL is rejected by egress policy (SSRF guard)."""
 
 
+class WebFetchUnsupportedContentType(ValueError):
+    """Raised when a fetched body is not text the model can read."""
+
+    def __init__(self, media_type: str) -> None:
+        super().__init__(f"Unsupported content type: {media_type}")
+
+
 def web_fetch_allowed_scheme_set(raw_schemes: str) -> frozenset[str]:
     """Return normalized schemes allowed for web_fetch."""
     return frozenset(
