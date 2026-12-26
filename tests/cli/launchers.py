@@ -7,6 +7,7 @@ import pytest
 from free_claude_code.cli.launchers import (
     agy,
     aider,
+    atomcode,
     claude,
     cline,
     codex,
@@ -30,6 +31,7 @@ LAUNCHERS: dict[str, Callable[[list[str]], None]] = {
     "muse": muse.launch,
     "agy": agy.launch,
     "aider": aider.launch,
+    "atomcode": atomcode.launch,
 }
 
 

@@ -169,6 +169,21 @@ FEATURE_INVENTORY: tuple[FeatureCoverage, ...] = (
         "skip only when Aider is absent; configured providers must pass",
     ),
     FeatureCoverage(
+        "atomcode_cli_integration",
+        "AtomCode discovers FCC models and sends Chat Completions through the proxy",
+        (
+            "tests/cli/test_atomcode_launcher.py",
+            "tests/application/test_model_catalog.py",
+            "tests/cli/test_model_catalog_decoder.py",
+            "tests/cli/test_catalog_http.py",
+        ),
+        ("test_probe_and_models_routes",),
+        ("test_atomcode_cli_headless_e2e",),
+        ("clients",),
+        ("AtomCode 5.3.1+",),
+        "skip only when AtomCode is absent; the local fake upstream must pass",
+    ),
+    FeatureCoverage(
         "cline_cli_integration",
         "Cline discovers FCC models and sends Responses through the proxy",
         (

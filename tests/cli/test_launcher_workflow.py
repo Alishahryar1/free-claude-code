@@ -22,7 +22,8 @@ from tests.wire_payload import (
 
 
 @pytest.mark.parametrize(
-    "name", ["aider", "agy", "cline", "dsh", "grok", "hermes", "muse", "opencode"]
+    "name",
+    ["aider", "agy", "atomcode", "cline", "dsh", "grok", "hermes", "muse", "opencode"],
 )
 def test_launch_default_is_server_selection_not_first_row_or_local_settings(
     name: str,
@@ -44,6 +45,12 @@ def test_launch_default_is_server_selection_not_first_row_or_local_settings(
     def inspect(command: list[str], env: Mapping[str, str]) -> None:
         if name == "agy":
             assert command[command.index("--model") + 1] == selected
+        elif name == "atomcode":
+            config_path = Path(command[command.index("--config") + 1])
+            assert (
+                tomllib.loads(config_path.read_text())["default_model"]
+                == f"free-claude-code/{selected}"
+            )
         elif name in {"aider", "muse"}:
             assert env[f"{name.upper()}_MODEL"] == selected
         elif name == "grok":
