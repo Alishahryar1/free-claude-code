@@ -41,6 +41,20 @@ def test_disabled_tools_keep_only_historical_call_names_and_ids() -> None:
     assert translated.tool_names.encode("disabled tool") == "disabled tool"
 
 
+@pytest.mark.parametrize("parallel_tool_calls", [False, True])
+def test_disabled_tools_omit_parallel_tool_calls(parallel_tool_calls: bool) -> None:
+    translated = build_responses_chat_request(
+        _request(
+            tools=[{"type": "function", "name": "disabled tool"}],
+            tool_choice="none",
+            parallel_tool_calls=parallel_tool_calls,
+        ),
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
+    )
+    assert "tools" not in translated.body
+    assert "parallel_tool_calls" not in translated.body
+
+
 def test_build_responses_chat_request_preserves_rich_supported_semantics() -> None:
     translated = build_responses_chat_request(
         _request(

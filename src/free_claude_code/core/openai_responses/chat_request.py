@@ -421,7 +421,7 @@ def build_responses_chat_request(
         if choice is not None:
             body["tool_choice"] = choice
 
-    if request.parallel_tool_calls is not None and len(tools) > 0:
+    if request.parallel_tool_calls is not None and "tools" in body:
         body["parallel_tool_calls"] = request.parallel_tool_calls
     if request.max_output_tokens is not None:
         body["max_tokens"] = request.max_output_tokens
