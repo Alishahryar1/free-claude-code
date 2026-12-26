@@ -32,7 +32,10 @@ def _session_factory(
         session = MockCliSession()
 
         async def start_task(
-            prompt: str, session_id: str | None = None, fork_session: bool = False
+            prompt: str,
+            session_id: str | None = None,
+            fork_session: bool = False,
+            image_path: object = None,
         ) -> AsyncIterator[JsonObject]:
             calls.append((prompt, session_id, fork_session))
             yield {"type": "session_info", "session_id": f"sess_{prompt}"}

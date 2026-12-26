@@ -3,12 +3,14 @@ import contextlib
 import sys
 from collections.abc import Callable, Coroutine
 from contextvars import Context
+from pathlib import Path
 from types import ModuleType
 from unittest.mock import AsyncMock
 
 import pytest
 
 from free_claude_code.messaging.models import IncomingMessage, MessageScope
+from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
 from free_claude_code.messaging.trees import QueueEntry
 from free_claude_code.messaging.trees import manager as manager_module
 from free_claude_code.messaging.trees.manager import TreeQueueManager
@@ -22,6 +24,7 @@ from free_claude_code.messaging.trees.transitions import (
     MessageSubtreeRemovalResult,
     NodeClaim,
 )
+from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.assertions import cancel_pending
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
@@ -684,3 +687,99 @@ async def test_active_error_claim_can_be_cancelled_again(
     finally:
         release.set()
         await _wait_for_no_tasks(manager)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["stop_reply", "stop_all", "remove_subtree"])
+async def test_queued_photo_survives_handler_cancellation_and_failed_save(
+    operation: str,
+) -> None:
+    entered_commit = asyncio.Event()
+    release_commit = asyncio.Event()
+
+    async def wait_for_session(*_args: object, **_kwargs: object) -> None:
+        await asyncio.Event().wait()
+
+    async def pause_commit(*_args: object, **_kwargs: object) -> None:
+        entered_commit.set()
+        await release_commit.wait()
+
+    commit_trees = AsyncMock()
+    store = AsyncMock(commit_trees=commit_trees)
+    workflow = MessagingWorkflow(
+        AsyncMock(),
+        AsyncMock(get_or_create_session=AsyncMock(side_effect=wait_for_session)),
+        store,
+        platform_name="telegram",
+    )
+    manager = workflow.tree_queue
+    await manager.admit(_incoming("root"), "status-root")
+    commit_trees.side_effect = pause_commit
+    image_path: Path | None = None
+
+    async def download(path: Path) -> None:
+        nonlocal image_path
+        image_path = path
+        _ = path.write_bytes(b"photo")
+
+    async def cancel_photo() -> None:
+        if operation == "stop_reply":
+            await manager.cancel_node(_SCOPE, "photo")
+        elif operation == "stop_all":
+            await manager.cancel_all()
+        else:
+            await manager.remove_message_subtree(_SCOPE, "photo")
+
+    flow = ImageFlow(log_raw_messaging_content=False, log_api_error_tracebacks=False)
+    request = ImageRequest(
+        platform="telegram",
+        chat_id=_SCOPE.chat_id,
+        user_id="user",
+        message_id="photo",
+        raw_event=None,
+        file_id="photo-file",
+        mime_type="image/jpeg",
+        temp_suffix=".jpg",
+        status_text="Processing image",
+        reply_to_message_id="root",
+        download_to=download,
+        reply_text=AsyncMock(),
+    )
+    delete_status = AsyncMock()
+    handler = asyncio.create_task(
+        flow.handle(
+            request,
+            message_handler=workflow.handle_message,
+            queue_send_message=AsyncMock(return_value="status-photo"),
+            queue_delete_messages=delete_status,
+        )
+    )
+    try:
+        await asyncio.wait_for(entered_commit.wait(), timeout=5)
+        _ = handler.cancel()
+        release_commit.set()
+        with pytest.raises(asyncio.CancelledError):
+            await handler
+        delete_status.assert_not_awaited()
+        assert image_path is not None
+        assert image_path.read_bytes() == b"photo"
+
+        commit_trees.side_effect = RuntimeError("save failed")
+        with pytest.raises(RuntimeError, match="save failed"):
+            await cancel_photo()
+        assert image_path.read_bytes() == b"photo"
+
+        commit_trees.side_effect = None
+        await cancel_photo()
+        assert not image_path.exists()
+    finally:
+        release_commit.set()
+        commit_trees.side_effect = None
+        if not handler.done():
+            cancel_pending(handler)
+            with contextlib.suppress(asyncio.CancelledError):
+                await handler
+        await manager.shutdown()
+        await manager.wait_idle()
+        if image_path is not None:
+            image_path.unlink(missing_ok=True)

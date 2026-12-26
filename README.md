@@ -524,6 +524,10 @@ in **Admin UI → Messaging**, then click **Apply**.
    The bot ignores everyone until the user ID is set.
 5. Apply the settings and restart the server if requested.
 
+When using Claude Code, send an image as a Telegram photo. Add a caption to
+tell Claude what to look for, or reply to an earlier message with the photo to
+continue that conversation. Use a Claude Code model mapping that supports images.
+
 </details>
 
 ### Messaging commands

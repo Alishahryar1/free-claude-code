@@ -1,11 +1,12 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Message, Voice
+from telegram import Message, PhotoSize, Update, Voice
 from telegram.error import TelegramError
 
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.models import IncomingMessage
+from free_claude_code.messaging.platforms.image_flow import ImageFlow
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 from free_claude_code.messaging.platforms.voice_flow import VoiceNoteFlow
 from free_claude_code.messaging.voice import Transcriber
@@ -302,6 +303,148 @@ async def test_on_telegram_message_unauthorized(
     assert await dispatch(handlers, mock_update)
 
     handler.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_telegram_platform_send_photo_success(
+    telegram_platform: TelegramRuntime,
+) -> None:
+    send_photo = AsyncMock(return_value=MagicMock(message_id=42))
+    await start_telegram(
+        telegram_platform, MagicMock(bot=MagicMock(send_photo=send_photo), updater=None)
+    )
+
+    msg_id = await telegram_platform.outbound.send_photo(
+        "chat_1", "file_id_123", caption="Nice pic"
+    )
+
+    assert msg_id == "42"
+    send_photo.assert_awaited_once_with(
+        chat_id="chat_1",
+        photo="file_id_123",
+        reply_to_message_id=None,
+        caption="Nice pic",
+    )
+
+
+@pytest.mark.asyncio
+async def test_telegram_platform_queue_send_photo() -> None:
+    mock_enqueue = AsyncMock(return_value="photo_message")
+    limiter = MagicMock(spec=MessagingRateLimiter, enqueue=mock_enqueue)
+    telegram_platform = telegram_runtime("test_token", "12345", limiter=limiter)
+
+    await telegram_platform.outbound.queue_send_photo(
+        "chat_1", "file_id_123", fire_and_forget=False
+    )
+
+    mock_enqueue.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_on_telegram_photo_authorized(
+    telegram_platform: TelegramRuntime,
+) -> None:
+    handler = AsyncMock()
+    telegram_platform.on_message(handler)
+
+    update = telegram_update(12345, 6789, photo=[PhotoSize("file_1", "pf", 8, 8)])
+    handlers = await start_telegram(telegram_platform)
+    with patch.object(ImageFlow, "handle", new_callable=AsyncMock) as handle:
+        assert await dispatch(handlers, update)
+        handle.assert_awaited_once()
+    handler.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_on_telegram_photo_unauthorized(
+    telegram_platform: TelegramRuntime,
+) -> None:
+    handler = AsyncMock()
+    telegram_platform.on_message(handler)
+
+    update = telegram_update(99999, 6789, photo=[PhotoSize("file_1", "pf", 8, 8)])
+    handlers = await start_telegram(telegram_platform)
+    with patch.object(ImageFlow, "handle", new_callable=AsyncMock) as handle:
+        assert await dispatch(handlers, update)
+        handle.assert_not_awaited()
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_on_telegram_photo_no_message_ignored(
+    telegram_platform: TelegramRuntime,
+) -> None:
+    handler = AsyncMock()
+    telegram_platform.on_message(handler)
+
+    handlers = await start_telegram(telegram_platform)
+    assert not await dispatch(handlers, Update(update_id=1))
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_on_telegram_photo_with_caption(
+    telegram_platform: TelegramRuntime,
+) -> None:
+    update = telegram_update(
+        12345,
+        6789,
+        message_id=5,
+        photo=[PhotoSize("file_1", "pf", 8, 8)],
+        caption="What is in this photo?",
+    )
+    handler = AsyncMock()
+    telegram_platform.on_message(handler)
+    get_file = AsyncMock(return_value=MagicMock(download_to_drive=AsyncMock()))
+    context = MagicMock(bot=MagicMock(get_file=get_file))
+    handlers = await start_telegram(telegram_platform)
+
+    with patch.object(
+        telegram_platform.outbound,
+        "queue_send_message",
+        new=AsyncMock(return_value="status"),
+    ):
+        assert await dispatch(handlers, update, context)
+
+    handler.assert_awaited_once()
+    assert handler.await_args is not None
+    received: object = handler.await_args.args[0]
+    assert isinstance(received, IncomingMessage)
+    assert received.text == "What is in this photo?"
+    assert received.image_file_id == "file_1"
+
+
+@pytest.mark.asyncio
+async def test_on_telegram_photo_handler_error_sends_error_message(
+    telegram_platform: TelegramRuntime,
+) -> None:
+    update = telegram_update(12345, 6789, photo=[PhotoSize("file_1", "pf", 8, 8)])
+
+    async def boom(_incoming: IncomingMessage) -> None:
+        raise RuntimeError("boom")
+
+    telegram_platform.on_message(boom)
+    get_file = AsyncMock(return_value=MagicMock(download_to_drive=AsyncMock()))
+    context = MagicMock(bot=MagicMock(get_file=get_file))
+    handlers = await start_telegram(telegram_platform)
+    with (
+        patch.object(
+            telegram_platform.outbound,
+            "queue_send_message",
+            new=AsyncMock(return_value="status"),
+        ),
+        patch.object(
+            telegram_platform.outbound, "queue_delete_messages", new_callable=AsyncMock
+        ) as delete_status,
+        patch.object(
+            telegram_platform.outbound, "send_message", new_callable=AsyncMock
+        ) as send_error,
+    ):
+        assert await dispatch(handlers, update, context)
+
+    get_file.assert_awaited_once_with("file_1")
+    delete_status.assert_awaited_once_with("6789", ["status"])
+    send_error.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,7 @@
 """Run queued messaging nodes through a managed CLI session."""
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 
 from loguru import logger
@@ -71,6 +72,12 @@ class MessagingNodeRunner:
 
     async def _record_session(self, claim: NodeClaim, session_id: str) -> None:
         await self._get_tree_queue().record_session(claim, session_id)
+
+    async def _cleanup_claim_image(self, claim: NodeClaim) -> None:
+        """Remove a downloaded temp image when the turn won't reach start_task."""
+        if claim.image_path is not None:
+            with contextlib.suppress(OSError):
+                claim.image_path.unlink(missing_ok=True)
 
     async def _complete_claim(
         self,
@@ -209,6 +216,7 @@ class MessagingNodeRunner:
                     self._format_status("⏳", "Session limit reached", None),
                     force=True,
                 )
+                await self._cleanup_claim_image(claim)
                 await self._fail_claim(
                     claim,
                     propagate=False,
@@ -226,6 +234,7 @@ class MessagingNodeRunner:
                 claim.prompt,
                 session_id=parent_session_id,
                 fork_session=bool(parent_session_id),
+                image_path=claim.image_path,
             ):
                 (
                     captured_session_id,
@@ -342,12 +351,14 @@ class MessagingNodeRunner:
                     self._format_status("❌", "Cancelled", None), force=True
                 )
 
+            await self._cleanup_claim_image(claim)
             await self._fail_claim(
                 claim,
                 propagate=False,
             )
         except MessagingStorageError:
             # The processor owns interruption reporting, including queued turns.
+            await self._cleanup_claim_image(claim)
             raise
         except Exception as e:
             trace_event(
@@ -367,6 +378,7 @@ class MessagingNodeRunner:
             error_msg = format_user_error_preview(e)
             transcript.apply({"type": "error", "message": error_msg})
             await update_ui(self._format_status("💥", "Task Failed", None), force=True)
+            await self._cleanup_claim_image(claim)
             await self._fail_claim(
                 claim,
                 propagate=True,
