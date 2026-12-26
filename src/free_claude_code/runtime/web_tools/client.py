@@ -218,6 +218,7 @@ class HTTPWebToolsClient:
         if "html" in content_type.lower():
             parser = HTMLTextParser()
             parser.feed(text)
+            parser.close()
             title = text_or(parser.title, final_url)
             data = "\n".join(parser.text_parts)
         return WebFetchResult(

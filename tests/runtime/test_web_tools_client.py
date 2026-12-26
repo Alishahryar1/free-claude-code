@@ -260,6 +260,23 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             "Hello world",
         ),
         (
+            {"content-type": "text/html"},
+            None,
+            b"<body><p>See the <a href='/d'>docs</a>, or read H<sub>2</sub>O.</p>"
+            b"<p>Next <b>wor</b>ld</p><ul><li>one</li><li>two</li></ul>"
+            b"x<script>var a = 1;</script>y"
+            b"<select><option>A</option><option>B</option></select></body>",
+            "https://8.8.8.8/",
+            "See the docs, or read H2O.\nNext world\none\ntwo\nxy\nA\nB",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b"<p>First</p>Tom &amp; Jerry &amp",
+            "https://8.8.8.8/",
+            "First\nTom & Jerry &",
+        ),
+        (
             {},
             None,
             b"Plain utf-8 body",
