@@ -33,6 +33,7 @@ install_pi=1
 install_opencode=1
 install_cline=0
 install_hermes=1
+hermes_fresh_install=0
 install_dsh=1
 install_grok=1
 install_muse=1
@@ -1178,6 +1179,7 @@ ensure_hermes() {
         return 0
     else
         install_hermes
+        hermes_fresh_install=1
     fi
 
     verify_command hermes "Hermes Agent"
@@ -1551,11 +1553,17 @@ verify_hermes_selection() {
         return 0
     fi
     if ! version=$(current_hermes_version hermes); then
+        if [ "$hermes_fresh_install" -eq 1 ]; then
+            fail "Hermes Agent was installed, but its version could not be verified as >=$MIN_HERMES_VERSION."
+        fi
         skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent requires >=$MIN_HERMES_VERSION; version output could not be parsed."
         install_hermes=0
         return 0
     fi
     if ! hermes_version_is_supported "$version"; then
+        if [ "$hermes_fresh_install" -eq 1 ]; then
+            fail "Hermes Agent requires >=$MIN_HERMES_VERSION; found $version after installation."
+        fi
         skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent requires >=$MIN_HERMES_VERSION; found $version."
         install_hermes=0
         return 0
@@ -1564,12 +1572,12 @@ verify_hermes_selection() {
 }
 
 stable_version_is_supported() {
-    case "$1" in
-        *-*) return 1 ;;
-    esac
-
     current=${1%%+*}
     minimum=${2%%+*}
+
+    case "$current" in
+        *-*) return 1 ;;
+    esac
 
     old_ifs=$IFS
     IFS=.

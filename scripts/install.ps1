@@ -1057,12 +1057,11 @@ function Test-SupportedStableVersion {
     if ([string]::IsNullOrWhiteSpace($parsedVersion) -or [string]::IsNullOrWhiteSpace($parsedMinimum)) {
         throw "Unable to compare semantic versions."
     }
-    if ($parsedVersion.Contains("-")) {
-        return $false
-    }
-
     $normalizedVersion = $parsedVersion -replace '\+.*$', ''
     $normalizedMinimum = $parsedMinimum -replace '\+.*$', ''
+    if ($normalizedVersion.Contains("-")) {
+        return $false
+    }
     return ([version] $normalizedVersion) -ge ([version] $normalizedMinimum)
 }
 

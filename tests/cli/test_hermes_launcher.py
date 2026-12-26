@@ -99,6 +99,8 @@ def test_hermes_help_launch_cleans_configuration(
         (["chat", "--tui", "-q", "hello"], True),
         (["--tui", "--resume", "My", "Project"], True),
         (["--tui", "--cpu-profile", "startup.prof", "chat"], True),
+        (["--mode", "native-model", "--tui"], True),
+        (["--mode=native-model", "--tui"], True),
         (["gateway", "attach", "--start", "--json"], True),
         (["config", "get", "model.provider", "--json"], False),
         (["doctor"], False),

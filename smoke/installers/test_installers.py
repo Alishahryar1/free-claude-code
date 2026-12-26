@@ -1433,6 +1433,48 @@ def test_install_sh_skips_old_hermes(posix_harness: PosixHarness) -> None:
     assert "Hermes Agent requires >=0.22.3" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("version_output", "found"),
+    (
+        ("Hermes Agent v0.22.2 (test build)", "0.22.2"),
+        ("Hermes Agent v0.22.3-rc.1 (test build)", "0.22.3-rc.1"),
+    ),
+)
+def test_install_sh_fails_when_new_hermes_is_unsupported(
+    posix_harness: PosixHarness, version_output: str, found: str
+) -> None:
+    write_executable(
+        posix_harness.bin_dir / "hermes",
+        _posix_command("hermes", version_output=version_output),
+    )
+
+    result = posix_harness.run_functions(
+        "hermes_fresh_install=1\nverify_hermes_selection"
+    )
+
+    assert result.returncode != 0
+    assert (
+        f"Hermes Agent requires >=0.22.3; found {found} after installation."
+        in result.stderr
+    )
+
+
+def test_install_sh_accepts_stable_hermes_with_build_metadata(
+    posix_harness: PosixHarness,
+) -> None:
+    write_executable(
+        posix_harness.bin_dir / "hermes",
+        _posix_command(
+            "hermes", version_output="Hermes Agent v0.22.3+vendor-build (test build)"
+        ),
+    )
+
+    result = posix_harness.run_functions("verify_hermes_selection")
+
+    assert result.returncode == 0, result.stderr
+    assert "Verified Hermes Agent 0.22.3+vendor-build." in result.stdout
+
+
 def test_install_sh_installs_selected_hermes_without_setup(
     posix_harness: PosixHarness,
 ) -> None:
@@ -4255,6 +4297,17 @@ def test_install_ps1_skips_old_hermes(
     assert "hermes:--version" in calls
     assert "hermes-install:True" not in calls
     assert "Hermes Agent requires >=0.22.3" in result.stdout + result.stderr
+
+
+def test_install_ps1_handles_hermes_build_metadata_and_prerelease(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    result = powershell_harness.run_functions(
+        'if (-not (Test-SupportedStableVersion "0.22.3+vendor-build" "0.22.3")) { throw "stable build metadata rejected" }\n'
+        'if (Test-SupportedStableVersion "0.22.3-rc.1" "0.22.3") { throw "prerelease accepted" }'
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("layout", ("default", "custom", "legacy"))

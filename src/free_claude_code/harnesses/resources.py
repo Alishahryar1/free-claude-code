@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 import time
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack
 from pathlib import Path
 
 from free_claude_code.config.paths import launcher_temp_dir_path
@@ -43,10 +43,13 @@ class LaunchResources:
     def retain(self) -> None:
         """Keep the directory after this launch scope exits for a detached child process."""
 
+        if self._directory is None:
+            return
+        try:
+            (self._directory / _RETAINED_MARKER_NAME).touch(exist_ok=True)
+        except OSError:
+            return
         self._retain_directory = True
-        if self._directory is not None:
-            with suppress(OSError):
-                (self._directory / _RETAINED_MARKER_NAME).touch(exist_ok=True)
 
     def _cleanup_directory(self, directory: Path) -> None:
         if not self._retain_directory:

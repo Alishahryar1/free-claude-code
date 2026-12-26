@@ -2,6 +2,7 @@
 
 import os
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Never
 from unittest.mock import Mock, patch
@@ -85,6 +86,16 @@ def test_cleanup_after_directory_creation_error(launch_capture: LaunchCapture) -
     ):
         launch("codex", [], exit_code=1)
     assert launch_capture.commands == []
+
+
+def test_failed_retention_marker_cleans_directory() -> None:
+    with ExitStack() as stack:
+        launch_resources = LaunchResources(stack)
+        directory = launch_resources.directory
+        with patch.object(Path, "touch", side_effect=PermissionError("out of inodes")):
+            launch_resources.retain()
+        assert directory.exists()
+    assert not directory.exists()
 
 
 def test_stale_launch_directories_are_pruned(launch_capture: LaunchCapture) -> None:
