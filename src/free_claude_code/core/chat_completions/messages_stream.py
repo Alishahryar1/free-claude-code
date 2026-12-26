@@ -18,11 +18,19 @@ from .response import ChatOutput, chat_failure
 
 
 def _token_count(value: JsonValue) -> int | float:
+    if isinstance(value, bool):
+        raise chat_failure("Messages usage token count must be a number")
     if isinstance(value, int):
         return value
     if isinstance(value, float):
         return int(value) if value.is_integer() else value
     raise chat_failure("Messages usage token count must be a number")
+
+
+def _merge_usage(target: JsonObject, raw: JsonValue) -> None:
+    for key, value in json_object_or_empty(raw).items():
+        if value is not None:
+            target[key] = value
 
 
 class ChatMessagesStream:
@@ -53,11 +61,11 @@ class ChatMessagesStream:
         if event_type == "message_start":
             if self._output.include_usage:
                 message = json_object(data["message"])
-                self._usage.update(json_object_or_empty(message.get("usage")))
+                _merge_usage(self._usage, message.get("usage"))
             return self._output.start()
         if event_type == "message_delta":
             if self._output.include_usage:
-                self._usage.update(json_object_or_empty(data.get("usage")))
+                _merge_usage(self._usage, data.get("usage"))
         elif event_type == "content_block_start":
             content = json_object(data["content_block"])
             kind = json_text(content["type"])
