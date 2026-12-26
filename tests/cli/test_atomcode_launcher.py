@@ -35,6 +35,11 @@ model = "big"
 [modes.plan]
 model = "big"
 
+[cue]
+enabled = true
+model = "big"
+timeout_secs = 20
+
 [telemetry]
 enabled = false
 
@@ -79,6 +84,7 @@ def test_atomcode_keeps_user_settings_and_replaces_model_routing(
     selection = "free-claude-code/nvidia_nim/catalog-model:variant"
     assert config == {
         "init_prompt_file": str(home / "prompts/init.md"),
+        "cue": {"enabled": True, "timeout_secs": 20},
         "telemetry": {"enabled": False},
         "permissions": {"deny": ["Bash(rm *)"]},
         "default_model": selection,
@@ -108,6 +114,21 @@ def test_atomcode_keeps_user_settings_and_replaces_model_routing(
     assert env["FCC_ATOMCODE_API_KEY"] == "launcher-test-token"
     assert "FCC_ATOMCODE_STALE" not in env
     assert native.read_text(encoding="utf-8") == NATIVE_CONFIG
+
+
+def test_atomcode_home_is_used_as_is_and_may_be_relative(
+    launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ATOMCODE_HOME", " state")
+    home = Path.cwd() / " state"
+    home.mkdir()
+    _ = (home / "config.toml").write_text(NATIVE_CONFIG, encoding="utf-8")
+
+    config, _ = _launched_config(launch_capture)
+
+    assert config["init_prompt_file"] == str(home / "prompts/init.md")
+    assert config["permissions"] == {"deny": ["Bash(rm *)"]}
 
 
 def test_atomcode_offers_effort_and_thinking_replay_unless_reasoning_is_off() -> None:

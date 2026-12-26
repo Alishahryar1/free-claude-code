@@ -15,7 +15,8 @@ _VERSION_PATTERN = re.compile(r"(?m)^\s*atomcode\s+v?(\d+)\.(\d+)\.(\d+)\b")
 
 
 def _native_config_path(ctx: LaunchContext) -> Path:
-    home = ctx.base_env.get("ATOMCODE_HOME", "").strip()
+    # Not trimmed: AtomCode uses any non-empty value as it is.
+    home = ctx.base_env.get("ATOMCODE_HOME", "")
     return (Path(home) if home != "" else Path.home() / ".atomcode") / "config.toml"
 
 

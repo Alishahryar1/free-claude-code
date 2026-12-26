@@ -10,7 +10,7 @@ from free_claude_code.application.model_catalog import (
     context_window_for_client,
 )
 from free_claude_code.config.server_urls import proxy_v1_url
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_wire_mapping
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.harnesses.model_policy import reasoning_levels
 
@@ -19,7 +19,6 @@ ATOMCODE_ACCOUNT_ID = "free-claude-code"
 # Settings that select a model or hold a provider credential. FCC replaces them;
 # every other user setting (permissions, telemetry, network, UI) is kept.
 _ROUTING_KEYS = (
-    "cue",
     "default_model",
     "default_provider",
     "evaluator_provider",
@@ -78,7 +77,10 @@ def _read_native_config(path: Path) -> dict[str, object]:
         raise ValueError(f"Invalid TOML in {path}") from None
     # AtomCode resolves this path against the directory of the file it loads.
     if isinstance(prompt := config.get("init_prompt_file"), str):
-        config["init_prompt_file"] = str(path.parent / prompt)
+        config["init_prompt_file"] = str(path.parent.absolute() / prompt)
+    # Without its own model, inline completion follows the default model.
+    if is_wire_mapping(cue := config.get("cue")):
+        config["cue"] = {key: cue[key] for key in cue if key != "model"}
     return config
 
 
