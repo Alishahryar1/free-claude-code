@@ -71,6 +71,11 @@ def _model_token_limit(value: DecimalJsonValue) -> int | None:
     return int(value) if -(2**31) <= value < 2**31 else None
 
 
+def _takes_budget(model: str) -> bool:
+    # Discovery reports only whether a model thinks, not which control it accepts.
+    return not model.removeprefix("models/").startswith("gemma-4")
+
+
 class GeminiProvider(BaseProvider):
     def __init__(
         self,
@@ -183,7 +188,12 @@ class GeminiProvider(BaseProvider):
         )
         try:
             body = messages_to_gemini(prepared)
-            apply_reasoning(body, wire_reasoning, native=False)
+            apply_reasoning(
+                body,
+                wire_reasoning,
+                native=False,
+                takes_budget=_takes_budget(request.model),
+            )
         except ValueError as error:
             raise InvalidRequestError(str(error)) from error
         correction = (
@@ -217,7 +227,12 @@ class GeminiProvider(BaseProvider):
     ) -> AsyncIterator[StreamOutput]:
         try:
             body = responses_to_gemini(request)
-            apply_reasoning(body, call.reasoning, native=False)
+            apply_reasoning(
+                body,
+                call.reasoning,
+                native=False,
+                takes_budget=_takes_budget(request.model),
+            )
         except ValueError as error:
             raise InvalidRequestError(str(error)) from error
         adapter = ResponsesToolAdapter(request, ResponsesToolPolicy())
@@ -240,7 +255,12 @@ class GeminiProvider(BaseProvider):
     ) -> AsyncIterator[StreamOutput]:
         try:
             body = chat_to_gemini(request)
-            apply_reasoning(body, call.reasoning, native=False)
+            apply_reasoning(
+                body,
+                call.reasoning,
+                native=False,
+                takes_budget=_takes_budget(request.model),
+            )
         except ValueError as error:
             raise InvalidRequestError(str(error)) from error
         return self._gemini.stream(
@@ -262,7 +282,12 @@ class GeminiProvider(BaseProvider):
     ) -> AsyncIterator[StreamOutput]:
         try:
             body = native_gemini_body(request)
-            apply_reasoning(body, call.reasoning, native=True)
+            apply_reasoning(
+                body,
+                call.reasoning,
+                native=True,
+                takes_budget=_takes_budget(request.model),
+            )
         except ValueError as error:
             raise InvalidRequestError(str(error)) from error
 

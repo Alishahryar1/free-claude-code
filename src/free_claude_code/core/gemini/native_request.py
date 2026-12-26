@@ -36,7 +36,7 @@ from ..json_types import (
 )
 from ..openai_request_hints import OPENAI_REQUEST_HINTS
 from ..openai_responses import OpenAIResponsesRequest
-from ..reasoning import ReasoningControl, ReasoningPolicy
+from ..reasoning import ReasoningControl, ReasoningEffort, ReasoningPolicy
 from .errors import GeminiConversionError
 from .models import GeminiRequest, InlineData, ThinkingConfig
 from .web_search_replay import restore_web_search_history
@@ -120,7 +120,11 @@ def _reasoning(item: Mapping[str, JsonValue]) -> list[JsonObject]:
 
 
 def apply_reasoning(
-    body: JsonObject, policy: ReasoningPolicy, *, native: bool = False
+    body: JsonObject,
+    policy: ReasoningPolicy,
+    *,
+    native: bool = False,
+    takes_budget: bool = True,
 ) -> None:
     config = json_object(body.setdefault("generationConfig", {}))
     if native and policy == ReasoningPolicy.provider_default():
@@ -142,6 +146,18 @@ def apply_reasoning(
     elif (budget := policy.numeric_budget_tokens) is not None:
         _ = thinking.pop("thinkingLevel", None)
         thinking["thinkingBudget"] = budget
+    if "thinkingBudget" in thinking and not takes_budget:
+        # These models only turn thinking on (HIGH) or off (MINIMAL).
+        del thinking["thinkingBudget"]
+        thinking["thinkingLevel"] = (
+            "MINIMAL"
+            if policy.control is ReasoningControl.OFF
+            or (
+                policy.effort is ReasoningEffort.MINIMAL
+                and policy.budget_tokens is None
+            )
+            else "HIGH"
+        )
 
 
 def _tool_config(choice: JsonValue, *, responses: bool = False) -> JsonObject:
