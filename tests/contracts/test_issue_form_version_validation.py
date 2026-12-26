@@ -126,6 +126,12 @@ def test_bug_forms_require_description_and_post_install_diagnostics() -> None:
             "1.2.3",
         ),
         (
+            '### FCC doctor output\n\n```json\n  {\n    "version": "1.2.3",\n    "system": {\n      "os": "Windows"\n    }\n  }\n```',
+            True,
+            "1.2.3",
+        ),
+        ('### FCC doctor output\n\n```json\n{"version":"1.2.3"} \n```', True, "1.2.3"),
+        (
             '### FCC doctor output\n\n```json\n  "version": "1.2.3"\n}\n```',
             False,
             None,
@@ -212,6 +218,13 @@ def test_collapsing_only_changes_doctor_section_and_is_idempotent(
     assert report in collapsed
     assert _collapse_report(collapsed) == collapsed
     assert _parse_report(collapsed) == {"valid": True, "reportedVersion": "1.2.3"}
+
+
+def test_collapsing_keeps_a_code_block_that_follows_a_terminal_prompt() -> None:
+    text = '$ fcc-doctor\n```json\n{"version":"1.2.3"}\n```'
+    collapsed = _collapse_report("### FCC doctor output\n\n" + text)
+    assert collapsed.count("```") == 2
+    assert text in collapsed
 
 
 @pytest.mark.parametrize(

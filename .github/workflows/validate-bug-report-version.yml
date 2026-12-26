@@ -36,8 +36,8 @@ jobs:
               const doctor = sections.filter((section) => /^FCC doctor output\r?\n/.test(section));
               if (doctor.length) {
                 if (doctor.length !== 1) return { valid: false };
-                // People paste terminal text around the JSON; fcc-doctor's outer braces start their own lines.
-                const text = doctor[0].match(/^\{(?:.*\}$|[\s\S]*?^\})/m)?.[0];
+                // People paste terminal text around the JSON; fcc-doctor's outer braces start their own lines at one indent.
+                const text = doctor[0].match(/^([ \t]*)\{(?:.*\}[ \t]*$|[\s\S]*?^\1\})/m)?.[0];
                 let report;
                 try { report = JSON.parse(text); }
                 catch { return { valid: false }; }
@@ -65,7 +65,7 @@ jobs:
               const text = section.replace(/^### FCC doctor output\r?\n/, "").trim();
               if (text.startsWith("<details>")) return body;
               const newline = section.includes("\r\n") ? "\r\n" : "\n";
-              const content = text.startsWith("```") ? text : `\`\`\`json${newline}${text}${newline}\`\`\``;
+              const content = /^```/m.test(text) ? text : `\`\`\`json${newline}${text}${newline}\`\`\``;
               const wrapped = ["<details>", "<summary>FCC doctor output</summary>", "", content, "", "</details>"].join(newline);
               const start = section.indexOf(text);
               sections[index] = section.slice(0, start) + wrapped + section.slice(start + text.length);
