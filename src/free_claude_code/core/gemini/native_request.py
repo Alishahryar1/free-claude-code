@@ -120,7 +120,11 @@ def _reasoning(item: Mapping[str, JsonValue]) -> list[JsonObject]:
 
 
 def apply_reasoning(
-    body: JsonObject, policy: ReasoningPolicy, *, native: bool = False
+    body: JsonObject,
+    policy: ReasoningPolicy,
+    *,
+    native: bool = False,
+    takes_budget: bool = True,
 ) -> None:
     config = json_object(body.setdefault("generationConfig", {}))
     if native and policy == ReasoningPolicy.provider_default():
@@ -142,10 +146,8 @@ def apply_reasoning(
     elif (budget := policy.numeric_budget_tokens) is not None:
         _ = thinking.pop("thinkingLevel", None)
         thinking["thinkingBudget"] = budget
-    if "thinkingBudget" in thinking and str(body["model"]).removeprefix(
-        "models/"
-    ).startswith("gemma-4"):
-        # Gemma 4 rejects budgets. Its thinking is only on (HIGH) or off (MINIMAL).
+    if "thinkingBudget" in thinking and not takes_budget:
+        # These models only turn thinking on (HIGH) or off (MINIMAL).
         del thinking["thinkingBudget"]
         thinking["thinkingLevel"] = (
             "MINIMAL"
