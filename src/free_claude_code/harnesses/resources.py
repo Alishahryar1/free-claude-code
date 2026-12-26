@@ -37,7 +37,7 @@ class LaunchResources:
             if os.name != "nt":
                 directory.chmod(0o700)
             self._directory = directory
-            self._stack.callback(self._cleanup_directory, directory)
+            _ = self._stack.callback(self._cleanup_directory, directory)
         return self._directory
 
     def retain(self) -> None:

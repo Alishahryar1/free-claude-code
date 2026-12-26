@@ -75,7 +75,7 @@ def test_hermes_managed_config_survives_tui_exit_for_gateway(
 ) -> None:
     managed_dirs: list[Path] = []
 
-    def inspect(command: object, env: Mapping[str, str]):
+    def inspect(command: object, env: Mapping[str, str]) -> None:
         managed_dirs.append(Path(env["HERMES_MANAGED_DIR"]))
 
     launch_capture.on_start = inspect
