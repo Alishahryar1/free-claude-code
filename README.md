@@ -203,6 +203,8 @@ Other clients and SDKs can call FCC directly. See [Use The API Directly](#use-th
    models, enter `<provider-id>/<exact-provider-model-id>` manually.
 4. Click **Apply**.
 
+For requests routed through an OpenAI / ChatGPT subscription, FCC keeps the upstream session ID stable within a conversation when the client identifies it: `x-claude-code-session-id` on Messages (also sent as `prompt_cache_key`) and `session-id` on Responses. Requests without a valid session ID use a random ID and no added cache key.
+
 Optional: add an ordered **Fallback Models** list under **Model Config**. It
 applies to every connected client. A failed request may reach and consume usage
 from more than one provider before succeeding.
