@@ -43,6 +43,7 @@ def test_live_discovery_report_projects_only_safe_current_errors(
             json={
                 "status": "running",
                 "token": "private-canary",
+                "last_fallback": {"request_id": "private-canary"},
                 "startup": {
                     "providers": {
                         "nvidia_nim": "failed",

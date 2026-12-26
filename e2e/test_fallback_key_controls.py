@@ -3,12 +3,14 @@
 import json
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from e2e.form_support import select_value
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import fallbacks, open_models, open_provider
 from e2e.test_api_key_lists import add_key
+from free_claude_code.core.json_types import JsonObject
+from tests.wire_payload import response_object
 
 CUSTOM_ID = "custom_" + "a" * 32
 
@@ -211,4 +213,56 @@ def test_provider_reload_keeps_draft_and_marks_removed_number_unavailable(
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
+    expect(page.locator("#dirtyState")).to_have_text("No changes")
+
+
+def test_last_fallback_line_follows_status(page: Page, admin_base_url: str) -> None:
+    last: JsonObject | None = None
+    custom = f"{CUSTOM_ID}/model"
+
+    def status(route: Route) -> None:
+        route.fulfill(json=response_object(route.fetch()) | {"last_fallback": last})
+
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    def reopen() -> None:
+        page.get_by_role("button", name="Providers", exact=True).click()
+        with page.expect_response("**/admin/api/status"):
+            page.get_by_role("button", name="Model Config", exact=True).click()
+
+    _ = page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/models", hold)
+    open_models(page, admin_base_url)
+    line = page.locator('.field[data-key="MODEL_FALLBACKS"] #lastFallback')
+    expect(line).to_be_hidden()
+
+    last = {
+        "time": "2026-01-02T03:04:05+00:00",
+        "from": {"model": custom, "api_key_number": 1},
+        "to": {"model": "groq/<b>other</b>", "api_key_number": 2},
+        "request_id": "req_example",
+    }
+    reopen()
+    expect(line).to_contain_text(f"{custom} → groq/<b>other</b> · request req_example")
+    # Startup polling also redraws the line; let it end so only the labels can.
+    page.wait_for_function(
+        "state.startupRequest === null && state.startupTimer === null"
+    ).dispose()
+    for route in held:
+        payload = response_object(route.fetch())
+        route.fulfill(json=payload | {"model_labels": {custom: "Gateway/model"}})
+    expect(line).to_contain_text("Gateway/model → groq/<b>other</b>")
+    expect(line).to_contain_text("2026")
+
+    # A custom provider can have the same display name as a built-in one.
+    last = last | {"to": {"model": "Gateway/model", "api_key_number": 1}}
+    reopen()
+    expect(line).to_contain_text(f"{custom} → Gateway/model · request")
+
+    last = last | {"to": {"model": custom, "api_key_number": 2}}
+    reopen()
+    expect(line).to_contain_text("Gateway/model (Key 1) → Gateway/model (Key 2)")
     expect(page.locator("#dirtyState")).to_have_text("No changes")

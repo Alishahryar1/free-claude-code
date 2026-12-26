@@ -119,7 +119,24 @@ function startupButton(button, loading) {
   button.setAttribute("aria-busy", String(loading));
 }
 
+function renderLastFallback() {
+  const line = byId("lastFallback");
+  if (!line) return;
+  const last = state.startup?.last_fallback;
+  line.hidden = !last;
+  if (!last) return;
+  const { from, to } = last;
+  const name = ({ model }) => state.modelLabels.get(model) || model;
+  const label = (side) => {
+    if (from.model === to.model) return `${name(side)} (Key ${side.api_key_number})`;
+    // Different providers can share a display name; only the model refs tell them apart.
+    return name(from) === name(to) ? side.model : name(side);
+  };
+  line.textContent = `Last fallback: ${new Date(last.time).toLocaleString()} · ${label(from)} → ${label(to)} · request ${last.request_id}`;
+}
+
 function renderStartup() {
+  renderLastFallback();
   const startup = state.startup?.startup;
   const message = byId("startupMessage");
   if (message) {
@@ -1014,6 +1031,13 @@ function renderField(field) {
     description.textContent = field.description;
     wrapper.appendChild(description);
   }
+  if (field.key === "MODEL_FALLBACKS") {
+    const line = document.createElement("div");
+    line.id = "lastFallback";
+    line.className = "field-description";
+    line.hidden = true;
+    wrapper.appendChild(line);
+  }
   return wrapper;
 }
 
@@ -1757,7 +1781,7 @@ async function loadModelOptions(refresh = false) {
   const result = await api("/admin/api/models" + (refresh ? "/refresh" : ""), {
     method: refresh ? "POST" : "GET",
   });
-  if (request === state.modelOptionsRequest && config === state.config) { state.modelLabels = new Map(Object.entries(result.model_labels || {})); setModelOptions(result.models); }
+  if (request === state.modelOptionsRequest && config === state.config) { state.modelLabels = new Map(Object.entries(result.model_labels || {})); setModelOptions(result.models); renderLastFallback(); }
   if (refresh && window.CodeSessions) void window.CodeSessions.refresh();
   return result;
 }

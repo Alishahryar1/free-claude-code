@@ -1,6 +1,8 @@
 """Numbered fallback credentials reach actual HTTP requests across transports."""
 
 import json
+import time
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
@@ -15,12 +17,17 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.admission_capacity import ProviderCapacityLimiter
-from tests.api.support import create_test_app
+from tests.api.support import create_test_app, local_admin_client
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.fixture_parameters import fixture_parameter
 from tests.providers.http_support import mock_provider_http
 from tests.providers.messages_support import messages_sse
-from tests.wire_payload import decode_object
+from tests.wire_payload import (
+    decode_object,
+    object_payload,
+    response_object,
+    string_payload,
+)
 
 KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
 CUSTOM_ID = "custom_" + "d" * 32
@@ -191,3 +198,75 @@ def test_fallback_sequence_uses_each_rows_selected_key(
         for key in KEYS:
             assert key not in logged
             assert sha256(key.encode()).hexdigest() not in logged
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/v1/messages",
+            {
+                "model": "groq/same-model",
+                "messages": [{"role": "user", "content": "private prompt"}],
+                "max_tokens": 64,
+                "stream": True,
+            },
+        ),
+        (
+            "/v1/responses",
+            {"model": "groq/same-model", "input": "private prompt", "stream": True},
+        ),
+        (
+            "/v1/chat/completions",
+            {
+                "model": "groq/same-model",
+                "messages": [{"role": "user", "content": "private prompt"}],
+                "stream": True,
+            },
+        ),
+        (
+            "/v1beta/models/groq/same-model:streamGenerateContent?alt=sse",
+            {"contents": [{"role": "user", "parts": [{"text": "private prompt"}]}]},
+        ),
+    ],
+    ids=["messages", "responses", "chat", "gemini"],
+)
+def test_admin_status_names_last_fallback_without_private_values(
+    upstream: tuple[list[tuple[str, JsonObject]], list[str], int],
+    path: str,
+    body: JsonObject,
+) -> None:
+    model = "groq/same-model"
+    app = create_test_app(
+        settings_from_env(
+            {
+                "MODEL": model,
+                "GROQ_API_KEY": KEYS,
+                "PROVIDER_RATE_LIMIT": 1000,
+                "PROVIDER_RATE_WINDOW": 1,
+                "MODEL_FALLBACKS": [
+                    {"model": model, "api_key_number": 2},
+                    {"model": model, "api_key_number": 3},
+                ],
+            }
+        )
+    )
+    before = time.time()
+    with TestClient(app) as client:
+        result = client.post(path, json=body)
+    assert result.status_code == 200, result.text
+    assert "selected key worked" in result.text
+
+    status = response_object(local_admin_client(app).get("/admin/api/status"))
+    last = object_payload(status["last_fallback"])
+    assert last == {
+        "time": last["time"],
+        "from": {"model": model, "api_key_number": 2},
+        "to": {"model": model, "api_key_number": 3},
+        "request_id": result.headers["request-id"],
+    }
+    recorded = datetime.fromisoformat(string_payload(last["time"]))
+    assert recorded.utcoffset() == timedelta(0)
+    assert int(before) <= recorded.timestamp() <= time.time()
+    for private in (*KEYS, "private prompt", "No quota"):
+        assert private not in json.dumps(status)
