@@ -97,6 +97,8 @@ ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
 OPPER_DEFAULT_BASE = "https://api.opper.ai/v3/compat"
+# OpenLux OpenAI-compatible multi-provider gateway.
+OPENLUX_DEFAULT_BASE = "https://api.openlux.ai/v1"
 # Agnes AI OpenAI-compatible Chat Completions API.
 AGNES_DEFAULT_BASE = "https://apihub.agnes-ai.com/v1"
 # ZenMux OpenAI-compatible Chat Completions gateway.
@@ -785,6 +787,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://platform.opper.ai/",
         default_base_url=OPPER_DEFAULT_BASE,
         proxy_env="OPPER_PROXY",
+    ),
+    "openlux": ProviderDescriptor(
+        provider_id="openlux",
+        display_name="OpenLux",
+        website_url="https://www.openlux.ai/?channel=c_3shqqut2&utm_source=free-claude-code",
+        logo_filename="openlux.svg",
+        credential_env="OPENLUX_API_KEY",
+        credential_url="https://www.openlux.ai/console/token?channel=c_3shqqut2&utm_source=free-claude-code",
+        default_base_url=OPENLUX_DEFAULT_BASE,
+        proxy_env="OPENLUX_PROXY",
     ),
     "ollama_cloud": ProviderDescriptor(
         provider_id="ollama_cloud",

@@ -60,6 +60,17 @@ _LOW_TO_MAX = (
     (ReasoningEffort.XHIGH, "max"),
     (ReasoningEffort.MAX, "max"),
 )
+# Measured 2026-12-24: gpt-4o*, gpt-4.1* and gpt-3.5* reject the field.
+_OPENLUX_NON_REASONING_PREFIXES = ("gpt-3.5", "gpt-4o", "gpt-4.1")
+
+_OPENLUX_EFFORTS = (
+    (ReasoningEffort.MINIMAL, "low"),
+    (ReasoningEffort.LOW, "low"),
+    (ReasoningEffort.MEDIUM, "medium"),
+    (ReasoningEffort.HIGH, "high"),
+    (ReasoningEffort.XHIGH, "xhigh"),
+    (ReasoningEffort.MAX, "xhigh"),
+)
 _KIMI_CODE_EFFORTS = (
     (ReasoningEffort.MINIMAL, "low"),
     (ReasoningEffort.LOW, "low"),
@@ -96,6 +107,7 @@ class OpenAIModelListing:
     required_null_field: str | None = None
     required_sequence_items: tuple[tuple[str, str], ...] = ()
     exclude_missing_sequence_fields: bool = False
+    excluded_model_id_prefixes: tuple[str, ...] = ()
     optional_sequence_items: tuple[tuple[str, str], ...] = ()
     tags_field: str | None = None
     thinking_tag: str = "reasoning"
@@ -798,6 +810,37 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             enabled_value="medium",
         ),
         model_listing=OpenAIModelListing(path="/models"),
+    ),
+    # Measured against api.openlux.ai/v1 (2026-12-24): ``none``, ``low``,
+    # ``medium``, ``high`` and ``xhigh`` return 200 for deepseek-v4.1-flash,
+    # claude-haiku-5-5, gpt-5.6-sol, glm-5.3, gemini-3.5-flash, qwen3.5-plus and
+    # kimi-k3; the gateway forwards the field to the serving provider. ``none``
+    # turns thinking off on deepseek-v4.1-flash, gemini-3.5-flash, qwen3.5-plus
+    # and kimi-k3. ``max`` is rejected by qwen3.5-plus (HTTP 400), so FCC's
+    # ``max`` is sent as ``xhigh``, which every measured model accepts.
+    # ``/models`` lists every model a key can call (image, video, audio,
+    # embedding too); ``supported_endpoint_types`` names the routes each model
+    # serves, and only models with the ``openai`` Chat Completions route are
+    # listed. OpenAI's non-reasoning families reject ``reasoning_effort`` with
+    # HTTP 400 ("Unrecognized request argument"), and ``/models`` carries no
+    # field that tells them apart from reasoning models, so they are left out.
+    "openlux": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "OPENLUX",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(
+            _OPENLUX_EFFORTS,
+            disabled_value="none",
+            enabled_value="medium",
+        ),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            required_sequence_items=(("supported_endpoint_types", "openai"),),
+            exclude_missing_sequence_fields=True,
+            excluded_model_id_prefixes=_OPENLUX_NON_REASONING_PREFIXES,
+        ),
     ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
