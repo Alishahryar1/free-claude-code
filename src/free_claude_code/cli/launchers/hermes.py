@@ -93,7 +93,11 @@ def _may_start_gateway(args: list[str]) -> bool:
             index += 1
             if "=" in arg:
                 continue
-            while index < len(args) and not args[index].startswith("-"):
+            while (
+                index < len(args)
+                and not args[index].startswith("-")
+                and args[index] not in _GATEWAY_COMMANDS
+            ):
                 index += 1
             continue
         if arg.startswith("-"):
