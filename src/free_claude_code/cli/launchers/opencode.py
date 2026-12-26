@@ -74,9 +74,9 @@ SPEC = HarnessSpec(
     catalog_view="responses",
     compatibility_check=NativeCheck(
         ("--version",),
-        # Older releases always keep 20K tokens free, more than a small model has.
-        lambda output: version_at_least(output, _VERSION_PATTERN, (2, 0, 19)),
-        "FCC requires OpenCode 2.0.19 or newer. If you have OpenCode 2, run: "
+        # Older releases can reserve more tokens than a small model has.
+        lambda output: version_at_least(output, _VERSION_PATTERN, (2, 1, 4)),
+        "FCC requires OpenCode 2.1.4 or newer. If you have OpenCode 2, run: "
         "opencode upgrade",
     ),
 )
