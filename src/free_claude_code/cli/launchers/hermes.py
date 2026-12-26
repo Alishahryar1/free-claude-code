@@ -76,7 +76,6 @@ _SESSION_TITLE_STOP_WORDS = frozenset(
         "profile",
         "dashboard",
         "serve",
-        "webapp",
         "desktop",
         "gui",
         "claw",
@@ -125,6 +124,20 @@ def _requests_help(args: list[str]) -> bool:
     return False
 
 
+_WEBAPP_INFO_FLAGS = ("--status", "--sign-out", "--build-only")
+
+
+def _requests_webapp_info(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            return False
+        name = arg.split("=", 1)[0]
+        matches = [flag for flag in _WEBAPP_INFO_FLAGS if flag.startswith(name)]
+        if name in _WEBAPP_INFO_FLAGS or (len(name) > 2 and len(matches) == 1):
+            return True
+    return False
+
+
 def _may_start_gateway(args: list[str]) -> bool:
     """Whether this invocation can start Hermes's detached gateway.
 
@@ -160,7 +173,12 @@ def _may_start_gateway(args: list[str]) -> bool:
         if arg.startswith("-"):
             index += 1
             continue
-        return arg in _GATEWAY_COMMANDS and not _requests_help(args[index + 1 :])
+        if arg not in _GATEWAY_COMMANDS:
+            return False
+        tail = args[index + 1 :]
+        if _requests_help(tail):
+            return False
+        return not (arg == "webapp" and _requests_webapp_info(tail))
     return True
 
 
