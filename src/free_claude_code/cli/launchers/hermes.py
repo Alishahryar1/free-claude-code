@@ -50,6 +50,45 @@ _VALUE_OPTIONS = frozenset(
 )
 _MULTI_VALUE_OPTIONS = frozenset({"-r", "--resume", "-c", "--continue"})
 _GATEWAY_COMMANDS = frozenset({"chat", "gateway", "cron", "kanban", "acp"})
+_SESSION_TITLE_STOP_WORDS = frozenset(
+    {
+        "chat",
+        "model",
+        "gateway",
+        "setup",
+        "whatsapp",
+        "login",
+        "logout",
+        "auth",
+        "status",
+        "cron",
+        "doctor",
+        "config",
+        "pairing",
+        "skills",
+        "tools",
+        "mcp",
+        "sessions",
+        "insights",
+        "version",
+        "update",
+        "uninstall",
+        "profile",
+        "dashboard",
+        "honcho",
+        "claw",
+        "plugins",
+        "acp",
+        "webhook",
+        "memory",
+        "dump",
+        "debug",
+        "backup",
+        "import",
+        "completion",
+        "logs",
+    }
+)
 _KNOWN_OPTIONS = _NON_GATEWAY_FLAGS | _VALUE_OPTIONS | _MULTI_VALUE_OPTIONS
 _LONG_OPTIONS = tuple(
     sorted(option for option in _KNOWN_OPTIONS if option.startswith("--"))
@@ -66,6 +105,18 @@ def _canonical_option(name: str) -> str:
         if len(matches) == 1:
             return matches[0]
     return name
+
+
+def _requests_help(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            return False
+        name = arg.split("=", 1)[0]
+        if name in {"-h", "--help"} or (
+            name.startswith("--") and len(name) > 2 and "--help".startswith(name)
+        ):
+            return True
+    return False
 
 
 def _may_start_gateway(args: list[str]) -> bool:
@@ -96,14 +147,14 @@ def _may_start_gateway(args: list[str]) -> bool:
             while (
                 index < len(args)
                 and not args[index].startswith("-")
-                and args[index] not in _GATEWAY_COMMANDS
+                and args[index] not in _SESSION_TITLE_STOP_WORDS
             ):
                 index += 1
             continue
         if arg.startswith("-"):
             index += 1
             continue
-        return arg in _GATEWAY_COMMANDS
+        return arg in _GATEWAY_COMMANDS and not _requests_help(args[index + 1 :])
     return True
 
 
