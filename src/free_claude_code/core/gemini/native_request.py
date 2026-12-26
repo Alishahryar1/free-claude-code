@@ -36,7 +36,7 @@ from ..json_types import (
 )
 from ..openai_request_hints import OPENAI_REQUEST_HINTS
 from ..openai_responses import OpenAIResponsesRequest
-from ..reasoning import ReasoningControl, ReasoningPolicy
+from ..reasoning import ReasoningControl, ReasoningEffort, ReasoningPolicy
 from .errors import GeminiConversionError
 from .models import GeminiRequest, InlineData, ThinkingConfig
 from .web_search_replay import restore_web_search_history
@@ -142,6 +142,17 @@ def apply_reasoning(
     elif (budget := policy.numeric_budget_tokens) is not None:
         _ = thinking.pop("thinkingLevel", None)
         thinking["thinkingBudget"] = budget
+    if "thinkingBudget" in thinking and str(body["model"]).removeprefix(
+        "models/"
+    ).startswith("gemma-4"):
+        # Gemma 4 rejects budgets. Its thinking is only on (HIGH) or off (MINIMAL).
+        del thinking["thinkingBudget"]
+        thinking["thinkingLevel"] = (
+            "MINIMAL"
+            if policy.control is ReasoningControl.OFF
+            or policy.effort is ReasoningEffort.MINIMAL
+            else "HIGH"
+        )
 
 
 def _tool_config(choice: JsonValue, *, responses: bool = False) -> JsonObject:

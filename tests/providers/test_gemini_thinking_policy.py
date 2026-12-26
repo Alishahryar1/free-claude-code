@@ -64,6 +64,46 @@ async def test_fcc_effort_uses_shared_budget_on_every_ingress(
         await provider.cleanup()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", ["messages", "responses", "chat", "gemini"])
+@pytest.mark.parametrize("model", ["models/gemma-4-26b-a4b-it", "gemma-4-31b-it"])
+@pytest.mark.parametrize(
+    "reasoning, level",
+    [
+        (ReasoningPolicy.off(), "MINIMAL"),
+        (ReasoningPolicy.on(effort=ReasoningEffort.MINIMAL), "MINIMAL"),
+        (ReasoningPolicy.on(effort=ReasoningEffort.MEDIUM), "HIGH"),
+        (ReasoningPolicy.on(budget_tokens=777), "HIGH"),
+    ],
+)
+async def test_gemma_4_gets_a_thinking_level_instead_of_a_budget(
+    wire: str, model: str, reasoning: ReasoningPolicy, level: str
+) -> None:
+    bodies = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        bodies.append(decode_object(request.content))
+        return gemini_sse([{"text": "answer"}])
+
+    provider = GeminiProvider(
+        make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
+        admission=immediate_admission(),
+        transport=httpx.MockTransport(reply),
+    )
+    request = ingress_request(wire).model_copy(update={"model": model}, deep=True)
+    try:
+        await collect_ingress(
+            wire,
+            stream_provider_request(provider, wire, request, reasoning=reasoning),
+        )
+        assert object_payload(bodies[0]["generationConfig"])["thinkingConfig"] == {
+            "includeThoughts": reasoning.output_enabled,
+            "thinkingLevel": level,
+        }
+    finally:
+        await provider.cleanup()
+
+
 @pytest.mark.parametrize(
     "model", ["models/gemini-2.5-pro", "models/gemini-3.5-flash-lite", "arbitrary"]
 )
