@@ -62,10 +62,10 @@ jobs:
               const index = sections.findIndex((section) => /^### FCC doctor output\r?\n/.test(section));
               if (index === -1 || !parseReport(body).valid) return body;
               const section = sections[index];
-              const text = section.replace(/^### FCC doctor output\r?\n/, "").trim();
-              if (text.startsWith("<details>")) return body;
+              const text = section.replace(/^### FCC doctor output(?:[ \t]*\r?\n)+/, "").trimEnd();
+              if (/^\s*<details>/.test(text)) return body;
               const newline = section.includes("\r\n") ? "\r\n" : "\n";
-              const content = /^```/m.test(text) ? text : `\`\`\`json${newline}${text}${newline}\`\`\``;
+              const content = /^```[\s\S]*^```/m.test(text) ? text : `\`\`\`json${newline}${text}${newline}\`\`\``;
               const wrapped = ["<details>", "<summary>FCC doctor output</summary>", "", content, "", "</details>"].join(newline);
               const start = section.indexOf(text);
               sections[index] = section.slice(0, start) + wrapped + section.slice(start + text.length);
