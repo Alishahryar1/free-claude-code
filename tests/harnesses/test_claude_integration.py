@@ -88,6 +88,25 @@ def test_invalid_vscode_settings_do_not_update_onboarding(tmp_path: Path) -> Non
     assert state_path.read_text() == '{"hasCompletedOnboarding":false}'
 
 
+def test_invalid_environment_shape_names_the_setting(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    _ = path.write_text('{"claudeCode.environmentVariables": {}}')
+    with pytest.raises(
+        ValueError, match=r"claudeCode\.environmentVariables must be an array"
+    ):
+        _ = operate(path, True)
+
+
+@pytest.mark.parametrize("entry", ['{"name":"A","value":true}', "42", '"A"'])
+def test_invalid_environment_entry_shape_names_the_problem(
+    tmp_path: Path, entry: str
+) -> None:
+    path = tmp_path / "settings.json"
+    _ = path.write_text('{"claudeCode.environmentVariables": [' + entry + "]}")
+    with pytest.raises(ValueError, match=r"string name and string value fields"):
+        _ = operate(path, True)
+
+
 def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
     tmp_path: Path,
 ) -> None:

@@ -46,18 +46,24 @@ def _read(path: Path, names: set[str]) -> tuple[JsonObject, list[JsonObject]]:
     document = _read_object(path)
     entries = document.get(_ENV, [])
     if not isinstance(entries, list):
-        raise ValueError("Environment settings must be an array")
+        raise ValueError(
+            f"{_ENV} must be an array of objects with string name and value entries"
+        )
     seen: set[str] = set()
     for entry in entries:
-        if (
-            not isinstance(entry, dict)
-            or not isinstance(entry.get("name"), str)
-            or not isinstance(entry.get("value"), str)
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"{_ENV} entries must be objects with string name and string value fields"
+            )
+        if not isinstance(entry.get("name"), str) or not isinstance(
+            entry.get("value"), str
         ):
-            raise ValueError("Environment entries require a name and value")
+            raise ValueError(
+                f"{_ENV} entries must use string name and string value fields"
+            )
         name = entry["name"]
         if name in names and name in seen:
-            raise ValueError("Duplicate integration environment entry")
+            raise ValueError(f"Duplicate integration environment entry in {_ENV}")
         seen.add(name)
     return document, cast(list[JsonObject], entries)
 
