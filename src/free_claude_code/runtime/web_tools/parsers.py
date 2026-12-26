@@ -166,13 +166,22 @@ _BYTE_ORDER_MARKS = {
 }
 
 
+def _has_pdf_header(body: bytes) -> bool:
+    # The header has to start in the window; the rest of its line may be past it.
+    match = _PDF_HEADER.search(body, 0, _PDF_HEADER_WINDOW_BYTES + 32)
+    return (
+        match is not None
+        and body.index(b"%PDF-", match.start()) < _PDF_HEADER_WINDOW_BYTES
+    )
+
+
 def is_binary_body(body: bytes, encoding: str, *, truncated: bool = False) -> bool:
     """Return whether a body is a PDF or Netpbm image, or does not decode as text.
 
     ``truncated`` says the body was cut at the size cap, so its last character
     may be incomplete.
     """
-    if _PDF_HEADER.search(body[:_PDF_HEADER_WINDOW_BYTES]) is not None:
+    if _has_pdf_header(body):
         return True
     if _NETPBM_HEADER.match(body) is not None:
         return True
