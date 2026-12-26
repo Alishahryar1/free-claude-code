@@ -485,6 +485,7 @@ def test_is_text_media_type(media_type: str, expected: bool) -> None:
         (b"# Notes\n\nA file starts with %PDF-1.4 and a comment.\n", "utf-8", False),
         (b"# Notes\n\n%PDF-1.4 is the header of a file.\n", "utf-8", False),
         (b" " * 1023 + b"%PDF-1.4\n", "utf-8", True),
+        (b" " * 1023 + b"%PDF-1", "utf-8", False),
         (b" " * 1024 + b"%PDF-1.4\n", "utf-8", False),
         (b"#" * 1022 + b"\n%PDF-1.4\n", "utf-8", True),
         (b"#" * 1023 + b"\n%PDF-1.4\n", "utf-8", False),
