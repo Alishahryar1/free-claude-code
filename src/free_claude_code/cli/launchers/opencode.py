@@ -66,7 +66,8 @@ SPEC = HarnessSpec(
     binary_name="opencode",
     display_name="OpenCode CLI",
     install_hint=(
-        "Install or upgrade by rerunning FCC's installer with OpenCode selected. "
+        "Install OpenCode, or move from OpenCode 1, by rerunning FCC's installer "
+        "with OpenCode selected. "
         "For external installations: https://opencode.ai/v2/docs/migrate-v1/"
     ),
     configure=_configure,
@@ -75,7 +76,8 @@ SPEC = HarnessSpec(
         ("--version",),
         # Older releases always keep 20K tokens free, more than a small model has.
         lambda output: version_at_least(output, _VERSION_PATTERN, (2, 0, 19)),
-        "FCC requires OpenCode 2.0.19 or newer. On OpenCode 2, run: opencode upgrade",
+        "FCC requires OpenCode 2.0.19 or newer. If you have OpenCode 2, run: "
+        "opencode upgrade",
     ),
 )
 
