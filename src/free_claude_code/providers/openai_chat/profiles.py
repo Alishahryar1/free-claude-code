@@ -9,6 +9,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue, wire_field
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
@@ -128,6 +129,8 @@ class OpenAIChatProfile:
     )
     structured_reasoning_details: bool = False
     user_agent: str | None = None
+    # Models that accept a forced ``tool_choice`` but treat it as ``auto``.
+    auto_only_tool_choice_models: frozenset[str] = frozenset()
 
     @property
     def provider_name(self) -> str:
@@ -145,6 +148,27 @@ class OpenAIChatProfile:
         if isinstance(fallback_value, str):
             return fallback, fallback_value
         return self.reasoning_delta_field, value if isinstance(value, str) else None
+
+    def reject_unenforceable_tool_choice(self, body: JsonObject) -> None:
+        """Fail a forced tool call the model would silently treat as optional."""
+        model = body.get("model")
+        if model not in self.auto_only_tool_choice_models:
+            return
+        choice = body.get("tool_choice")
+        if isinstance(choice, dict):
+            allowed = choice.get("allowed_tools")
+            forced = not isinstance(allowed, dict) or allowed.get("mode") != "auto"
+        else:
+            forced = choice == "required"
+        if forced:
+            # An ExecutionFailure lets a configured fallback model take over.
+            raise ExecutionFailure(
+                FailureKind.INVALID_REQUEST,
+                400,
+                f"{self.provider_name} model {model} cannot be forced to call a "
+                "tool. Use an automatic tool_choice or another model.",
+                False,
+            )
 
     def apply_reasoning(
         self,
@@ -734,6 +758,38 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         model_listing=OpenAIModelListing(
             path="/models",
             optional_sequence_items=(("supported_endpoint_types", "openai"),),
+        ),
+    ),
+    # Sidehop documents every effort level and rejects any other value. Its catalog
+    # also lists decision models, and chat models without tool calling.
+    "sidehop": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "SIDEHOP",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(
+            _ALL_EFFORTS,
+            disabled_value="none",
+            enabled_value="medium",
+            # These always think and return a 400 for ``none``.
+            disabled_value_by_model=(
+                ("mistral-5-flash", "low"),
+                ("muse-glimmer-1.5", "low"),
+                ("muse-ember-1.1", "low"),
+            ),
+        ),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            required_path_values=(
+                (("endpoint",), ("/v1/chat/completions",)),
+                (("capabilities", "tool_calls"), (True,)),
+            ),
+            context_window_tokens_path=("context_length",),
+        ),
+        # https://sidehop.com/docs/models/ lists these as ``auto`` only.
+        auto_only_tool_choice_models=frozenset(
+            {"glm-5.4", "glm-4.7-flash-heretic", "qwen3.6-plus-uncensored"}
         ),
     ),
     # Measured against api.atlascloud.ai/v1 across DeepSeek, GLM, Kimi, Qwen, MiniMax,

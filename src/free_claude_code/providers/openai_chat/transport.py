@@ -322,6 +322,7 @@ class OpenAIChatTransport:
         # exactly as supplied, including vendor extensions and explicit nulls.
         if reasoning != DEFAULT_REASONING_POLICY:
             self._behavior.profile.apply_reasoning_to_body(body, reasoning)
+        self._behavior.profile.reject_unenforceable_tool_choice(body)
         validate_history(body)
         options = body.get("stream_options")
         return self._run_stream(
@@ -410,6 +411,7 @@ class OpenAIChatTransport:
         apply_openai_chat_body_policy(body, policy)
         self._behavior.profile.apply_reasoning_to_body(body, reasoning)
         body = self._behavior.finalize_chat_body(body, reasoning=reasoning)
+        self._behavior.profile.reject_unenforceable_tool_choice(body)
         response_id = f"fcc_{uuid.uuid4().hex}"
         return self._run_stream(
             body,
@@ -480,7 +482,11 @@ class OpenAIChatTransport:
             output = output_factory()
             if native_choices is not None:
                 assert isinstance(output, NativeChatStreamOutput)
-                return NativeChatStreamPresenter(output=output, choices=native_choices)
+                return NativeChatStreamPresenter(
+                    output=output,
+                    choices=native_choices,
+                    output_reasoning=output_reasoning,
+                )
 
             def extra_reasoning_events(
                 delta: JsonObject, output: ChatStreamOutput

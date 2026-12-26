@@ -91,6 +91,8 @@ EXPERIENTIAL_DEFAULT_BASE = "https://api.experientiallabs.ai/v1"
 CHEAPERINFERENCE_DEFAULT_BASE = "https://api.cheaperinference.com/v1"
 # OrcaRouter OpenAI-compatible multi-provider gateway.
 ORCAROUTER_DEFAULT_BASE = "https://api.orcarouter.ai/v1"
+# Sidehop OpenAI-compatible Chat Completions API.
+SIDEHOP_DEFAULT_BASE = "https://api.sidehop.com/v1"
 # Atlas Cloud OpenAI-compatible multi-provider gateway.
 ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
 # xKiro OpenAI-compatible multi-provider gateway.
@@ -785,6 +787,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://platform.opper.ai/",
         default_base_url=OPPER_DEFAULT_BASE,
         proxy_env="OPPER_PROXY",
+    ),
+    "sidehop": ProviderDescriptor(
+        provider_id="sidehop",
+        display_name="Sidehop",
+        website_url="https://sidehop.com/",
+        logo_filename="sidehop.svg",
+        credential_env="SIDEHOP_API_KEY",
+        credential_url="https://sidehop.com/dashboard/keys/",
+        default_base_url=SIDEHOP_DEFAULT_BASE,
+        proxy_env="SIDEHOP_PROXY",
     ),
     "ollama_cloud": ProviderDescriptor(
         provider_id="ollama_cloud",

@@ -273,6 +273,7 @@ For another API endpoint, open **Providers → Custom providers → Add provider
 | [Atlas Cloud](https://console.atlascloud.ai/api-keys) | `ATLASCLOUD_API_KEY` | `atlascloud/deepseek-ai/deepseek-v4-flash` |
 | [xKiro](https://xkiro.com/) | `XKIRO_API_KEY` | `xkiro/qwen/qwen3.7-flash:free` |
 | [Opper](https://platform.opper.ai/) | `OPPER_API_KEY` | `opper/claude-sonnet-4-6` |
+| [Sidehop](https://sidehop.com/dashboard/keys/) | `SIDEHOP_API_KEY` | `sidehop/glm-5.3` |
 | [Ollama Cloud](https://ollama.com/settings/keys) | `OLLAMA_API_KEY` | `ollama_cloud/qwen3-coder:480b` |
 | [LM Studio](https://lmstudio.ai/) | `LM_STUDIO_BASE_URL` | `lmstudio/<model-id>` |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | `LLAMACPP_BASE_URL` | `llamacpp/<model-id>` |
@@ -324,6 +325,9 @@ For another API endpoint, open **Providers → Custom providers → Add provider
   files and attached service accounts also work. Set `VERTEX_PROJECT_ID`, and
   optionally change `VERTEX_LOCATION` from its `global` default.
 - Cloudflare requires both its API token and account ID.
+- Sidehop lists its tool-capable chat models, including uncensored ones such as
+  `sidehop/deepseek-v4.1-flash-1214-uncensored`. Its model list is public, so the
+  Admin UI cannot verify the key.
 - For Ollama Cloud, use the exact model IDs shown in the model picker. Local
   Ollama uses the separate `ollama/` prefix.
 - Prefer tool-capable models for coding agents. Local models also need enough context for the agent's system prompt and tool definitions.
