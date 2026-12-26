@@ -277,6 +277,26 @@ def test_admin_page_uses_installed_version(
     assert 'src="/admin/assets/admin.js"' not in response.text
 
 
+def test_admin_page_template_is_loaded_once() -> None:
+    import free_claude_code.api.admin_routes as admin_routes
+
+    admin_routes._admin_page_template.cache_clear()
+    original_asset_path = admin_routes._asset_path
+    calls = 0
+
+    def counted_asset_path(filename: str) -> Path:
+        nonlocal calls
+        calls += 1
+        return original_asset_path(filename)
+
+    with patch.object(admin_routes, "_asset_path", counted_asset_path):
+        assert admin_routes._admin_page_template()
+        assert admin_routes._admin_page_template()
+
+    assert calls == 1
+    admin_routes._admin_page_template.cache_clear()
+
+
 @pytest.mark.parametrize(
     ("filename", "media_type"),
     (

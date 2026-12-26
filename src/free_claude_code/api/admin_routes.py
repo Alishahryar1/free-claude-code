@@ -1,6 +1,7 @@
 """Local admin UI routes and APIs."""
 
 from collections.abc import Awaitable, Callable, Mapping
+from functools import cache
 from pathlib import Path
 from time import perf_counter
 
@@ -97,8 +98,13 @@ def _asset_response(filename: str) -> FileResponse:
     return FileResponse(path, media_type=_ADMIN_ASSET_MEDIA_TYPES[path.suffix])
 
 
+@cache
+def _admin_page_template() -> str:
+    return _asset_path("index.html").read_text(encoding="utf-8")
+
+
 def admin_page_response() -> HTMLResponse:
-    template = _asset_path("index.html").read_text(encoding="utf-8")
+    template = _admin_page_template()
     return HTMLResponse(
         template.replace(_ADMIN_ASSET_VERSION_PLACEHOLDER, package_version())
     )
