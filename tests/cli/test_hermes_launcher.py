@@ -106,6 +106,9 @@ def test_hermes_help_launch_cleans_configuration(
         (["config", "get", "model.provider", "--json"], False),
         (["doctor"], False),
         (["--version"], False),
+        (["--ver"], False),
+        (["--vers"], False),
+        (["--hel"], False),
     ],
 )
 def test_hermes_retains_managed_config_only_for_gateway_clients(

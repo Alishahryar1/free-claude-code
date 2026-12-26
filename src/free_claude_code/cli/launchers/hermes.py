@@ -50,19 +50,19 @@ _VALUE_OPTIONS = frozenset(
 )
 _MULTI_VALUE_OPTIONS = frozenset({"-r", "--resume", "-c", "--continue"})
 _GATEWAY_COMMANDS = frozenset({"chat", "gateway", "cron", "kanban", "acp"})
-_SCAN_VALUE_OPTIONS = _VALUE_OPTIONS | _MULTI_VALUE_OPTIONS
-_LONG_VALUE_OPTIONS = tuple(
-    sorted(option for option in _SCAN_VALUE_OPTIONS if option.startswith("--"))
+_KNOWN_OPTIONS = _NON_GATEWAY_FLAGS | _VALUE_OPTIONS | _MULTI_VALUE_OPTIONS
+_LONG_OPTIONS = tuple(
+    sorted(option for option in _KNOWN_OPTIONS if option.startswith("--"))
 )
 
 
 def _canonical_option(name: str) -> str:
-    """Resolve argparse's long-option abbreviations for value-taking options (--mode)."""
+    """Resolve argparse's unambiguous long-option abbreviations (for example --mode)."""
 
-    if name in _SCAN_VALUE_OPTIONS:
+    if name in _KNOWN_OPTIONS:
         return name
     if name.startswith("--"):
-        matches = [option for option in _LONG_VALUE_OPTIONS if option.startswith(name)]
+        matches = [option for option in _LONG_OPTIONS if option.startswith(name)]
         if len(matches) == 1:
             return matches[0]
     return name
@@ -84,6 +84,8 @@ def _may_start_gateway(args: list[str]) -> bool:
         if arg == "--":
             return True
         name = _canonical_option(arg.split("=", 1)[0])
+        if name in _NON_GATEWAY_FLAGS:
+            return False
         if name in _VALUE_OPTIONS:
             index += 1 if "=" in arg else 2
             continue
