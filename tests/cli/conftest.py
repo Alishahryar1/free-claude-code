@@ -48,7 +48,7 @@ class LaunchCapture:
     versions: dict[str, str] = field(
         default_factory=lambda: {
             "pi": "0.80.4",
-            "opencode": "opencode v2.0.10",
+            "opencode": "opencode v2.1.4",
             "cline": "3.0.55",
             "hermes": "Hermes Agent 0.20.4",
             "dsh": "0.2.0-rc.2",
