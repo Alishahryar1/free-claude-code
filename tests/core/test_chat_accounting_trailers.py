@@ -91,6 +91,15 @@ def test_empty_optional_fields_do_not_create_late_content(
 
 
 @pytest.mark.parametrize("native", [False, True])
+def test_accounting_may_omit_the_finish_reason(native: bool) -> None:
+    # Agnes repeats the finished choice in its usage trailer without finish_reason.
+    buffer = ChatToolCallBuffer(native=native)
+    assert buffer.feed(terminal()) != []
+    trailer: JsonObject = {**accounting(), "choices": [{"index": 0, "delta": {}}]}
+    assert frames(buffer.feed(trailer)) == [{**trailer, "choices": []}]
+
+
+@pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize(
     "change",
     [
