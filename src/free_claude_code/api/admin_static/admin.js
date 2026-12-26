@@ -1406,12 +1406,23 @@ function changedValues(root = byId("adminViews")) {
   return values;
 }
 
+function warnBeforeUnload(event) {
+  // A dismissed provider dialog can still be waiting for its close event.
+  if (byId("providerDialog").open || Object.keys(changedValues()).length) event.preventDefault();
+}
+
 function updateDirtyState() {
   const count = Object.keys(changedValues()).length;
+  const providerDirty = Object.keys(changedValues(byId("providerFields"))).length > 0;
+  if (!state.applying && !state.restart && (count > 0 || providerDirty)) {
+    window.addEventListener("beforeunload", warnBeforeUnload);
+  } else {
+    window.removeEventListener("beforeunload", warnBeforeUnload);
+  }
   byId("dirtyState").textContent =
     state.restart ? "Changes saved" : count === 0 ? "No changes" : `${count} unsaved change${count === 1 ? "" : "s"}`;
   byId("applyButton").disabled = state.applying || (!state.restart && count === 0);
-  byId("saveProvider").disabled = state.applying || !!state.restart || state.configRefreshRequired || !Object.keys(changedValues(byId("providerFields"))).length;
+  byId("saveProvider").disabled = state.applying || !!state.restart || state.configRefreshRequired || !providerDirty;
 }
 
 function clearCredentialError(input) {
