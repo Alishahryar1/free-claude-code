@@ -49,7 +49,7 @@ _VALUE_OPTIONS = frozenset(
     }
 )
 _MULTI_VALUE_OPTIONS = frozenset({"-r", "--resume", "-c", "--continue"})
-_GATEWAY_COMMANDS = frozenset({"chat", "gateway", "cron", "kanban", "acp"})
+_GATEWAY_COMMANDS = frozenset({"chat", "gateway", "cron", "kanban", "acp", "webapp"})
 _SESSION_TITLE_STOP_WORDS = frozenset(
     {
         "chat",

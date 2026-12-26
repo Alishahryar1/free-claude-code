@@ -106,6 +106,7 @@ def test_hermes_help_launch_cleans_configuration(
         (["--resume", "My", "Session", "chat", "--hel"], False),
         (["--resume", "My", "kanban", "--vers"], False),
         (["--tui", "--resume", "My", "version"], True),
+        (["--tui", "--resume", "My", "webapp", "notes"], True),
         (["gateway", "attach", "--start", "--json"], True),
         (["config", "get", "model.provider", "--json"], False),
         (["doctor"], False),
