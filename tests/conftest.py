@@ -101,6 +101,7 @@ def _isolate_managed_config(
         lambda: tmp_path / ".gemini/antigravity-cli/settings.json",
     )
     monkeypatch.setenv("DSH_HOME", str(tmp_path / ".dsh"))
+    monkeypatch.setenv("ATOMCODE_HOME", str(tmp_path / ".atomcode"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude"))
     monkeypatch.delenv("FCC_DSH_DESKTOP_API_KEY", raising=False)
     monkeypatch.setattr(

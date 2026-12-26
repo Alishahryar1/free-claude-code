@@ -53,6 +53,7 @@ def test_cli_scripts_are_registered() -> None:
         "fcc-muse": "free_claude_code.cli.launchers.muse:launch",
         "fcc-agy": "free_claude_code.cli.launchers.agy:launch",
         "fcc-aider": "free_claude_code.cli.launchers.aider:launch",
+        "fcc-atomcode": "free_claude_code.cli.launchers.atomcode:launch",
     }
     assert pyproject["project"]["gui-scripts"] == {
         "fcc-desktop": "free_claude_code.cli.desktop_entrypoint:launch",

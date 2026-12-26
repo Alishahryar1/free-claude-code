@@ -33,10 +33,16 @@ class LaunchResources:
     def write_json(self, filename: str, payload: JsonValue) -> Path:
         """Write JSON, also accepted by native YAML readers, without overwrites."""
 
+        return self.write_text(
+            filename, json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
+        )
+
+    def write_text(self, filename: str, content: str) -> Path:
+        """Write one private file without overwrites."""
+
         path = self.directory / filename
         path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(payload, output, ensure_ascii=True, indent=2)
-            _ = output.write("\n")
+            _ = output.write(content)
         return path

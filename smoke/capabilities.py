@@ -607,6 +607,22 @@ CAPABILITY_CONTRACTS: tuple[CapabilityContract, ...] = (
     ),
     CapabilityContract(
         "cli",
+        "atomcode_cli_integration",
+        "atomcode_cli_integration",
+        "free_claude_code.cli.launchers.atomcode",
+        "AtomCode 5.3.1+, live FCC model catalog, and a private config file",
+        "Chat Completions account scoped to FCC with bearer authentication",
+        "version, proxy, catalog, or native config failure exits before inference",
+        (
+            "tests/cli/test_atomcode_launcher.py",
+            "tests/application/test_model_catalog.py",
+            "tests/cli/test_model_catalog_decoder.py",
+            "tests/cli/test_catalog_http.py",
+        ),
+        ("test_atomcode_cli_headless_e2e",),
+    ),
+    CapabilityContract(
+        "cli",
         "cline_cli_integration",
         "cline_cli_integration",
         "free_claude_code.cli.launchers.cline",

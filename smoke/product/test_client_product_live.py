@@ -331,6 +331,82 @@ def test_aider_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
 
 
 @pytest.mark.smoke_target("clients")
+def test_atomcode_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
+    if shutil.which("atomcode") is None:
+        pytest.skip("missing_env: AtomCode not found")
+    uv_bin = _require_uv()
+
+    model_id = "fcc-smoke-atomcode"
+    full_model = f"lmstudio/{model_id}"
+    marker = "FCC_SMOKE_ATOMCODE"
+    auth_token = smoke_config.settings.proxy_auth_token
+    credential_env_keys = provider_credential_env_keys()
+
+    with (
+        _successful_openai_provider(model_id=model_id, marker=marker) as (
+            provider_base_url,
+            provider_requests,
+        ),
+        SmokeServerDriver(
+            smoke_config,
+            name="product-atomcode-cli-headless",
+            env_overrides=local_provider_overrides(full_model, provider_base_url),
+            env_unset=credential_env_keys,
+        ).run() as server,
+    ):
+        isolated_home = tmp_path / "atomcode-home"
+        isolated_home.mkdir()
+        seed_client_auth(isolated_home, auth_token)
+        env = os.environ.copy()
+        for key in credential_env_keys:
+            _ = env.pop(key, None)
+        env.update(
+            {
+                "HOST": "127.0.0.1",
+                "PORT": str(server.port),
+                "FCC_OPEN_BROWSER": "0",
+                "ANTHROPIC_AUTH_TOKEN": auth_token,
+                "HOME": str(isolated_home),
+                "USERPROFILE": str(isolated_home),
+                "ATOMCODE_HOME": str(isolated_home / ".atomcode"),
+            }
+        )
+        result = subprocess.run(
+            [
+                uv_bin,
+                "run",
+                "--project",
+                str(smoke_config.root),
+                "--no-sync",
+                "fcc-atomcode",
+                "--no-telemetry",
+                "--dev",
+                "--no-tools",
+                "--ephemeral",
+                "-p",
+                f"Reply with exactly {marker}",
+            ],
+            cwd=tmp_path,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=smoke_config.timeout_s + 30,
+        )
+        server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
+
+    combined = f"{result.stdout}\n{result.stderr}"
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
+    assert marker in result.stdout
+    assert auth_token not in combined
+    assert "GET /v1/models?view=responses" in server_log
+    assert "POST /v1/chat/completions" in server_log
+    assert "POST /v1/responses" not in server_log
+    assert len(provider_requests) > 0
+    assert not any((isolated_home / ".fcc" / "tmp" / "launchers").iterdir())
+
+
+@pytest.mark.smoke_target("clients")
 def test_cline_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
     if shutil.which("cline") is None:
         pytest.skip("missing_env: Cline CLI not found")
