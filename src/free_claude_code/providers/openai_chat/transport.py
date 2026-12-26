@@ -30,6 +30,7 @@ from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.diagnostics import (
     exception_cause_types,
     redacted_exception_traceback,
+    reported_http_status,
 )
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini import GeminiConversionError, GeminiRequest
@@ -198,6 +199,7 @@ class OpenAIChatTransport:
         history_cache: HistoryModeCache | None = None,
         behavior: OpenAIChatBehavior,
         read_timeout_s: float,
+        first_frame_timeout_s: float | None = None,
         log_raw_sse_events: bool,
         log_api_error_tracebacks: bool,
         endpoint_transport: httpx2.AsyncBaseTransport | None = None,
@@ -211,6 +213,7 @@ class OpenAIChatTransport:
         )
         self._behavior = behavior
         self._read_timeout_s = read_timeout_s
+        self._first_frame_timeout_s = first_frame_timeout_s
         self._log_raw_sse_events = log_raw_sse_events
         self._log_api_error_tracebacks = log_api_error_tracebacks
         self._endpoint_transport = endpoint_transport
@@ -231,10 +234,7 @@ class OpenAIChatTransport:
         request_id: str | None = None,
     ) -> None:
         """Log streaming transport failures (metadata-only unless verbose is enabled)."""
-        response: object = getattr(error, "response", None)
-        http_status: object = (
-            getattr(response, "status_code", None) if response is not None else None
-        )
+        http_status = reported_http_status(error)
         cause_types = exception_cause_types(error)
         trace_event(
             stage="provider",
@@ -537,12 +537,20 @@ class OpenAIChatTransport:
             body=resolved,
             admission=self._admission,
             request_id=call.request_id,
+            session_id=call.session_id,
+            fallback_available=call.fallback_available,
             continuation=call.continuation,
             corrector=partial(self._corrector, reasoning_correction),
             start=partial(_ChatAttempt, request=request),
             history_cache=self._history_cache,
             read_timeout_s=self._read_timeout_s,
             reporting=FailureReporting(
+                read_timeout_s=self._read_timeout_s,
+                first_frame_timeout_s=self._first_frame_timeout_s,
+                fallback_client_errors=self._behavior.fallback_client_errors,
+                fallback_zero_frame_timeouts=(
+                    self._behavior.fallback_zero_frame_timeouts
+                ),
                 failure_override=self._behavior.failure_override,
                 trace_error_message=self._log_api_error_tracebacks,
                 report_terminal_error=partial(
@@ -557,7 +565,11 @@ class OpenAIChatTransport:
             gateway_model=call.response_model,
             refreshable=endpoint,
             sent_fields=_sent_counts,
-            sent_payload=lambda sent: {"body": provider_chat_body_snapshot(sent)},
+            sent_payload=(
+                (lambda sent: {"body": provider_chat_body_snapshot(sent)})
+                if self._behavior.trace_request_payload
+                else None
+            ),
         )
         try:
             async with aclosing(run_attempts(plan)) as outputs:

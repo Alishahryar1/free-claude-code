@@ -6,7 +6,7 @@ the next mode after an HTTP 400. Deciding has no effects: what a rejection
 teaches is returned as a lesson for the attempt loop to apply.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from free_claude_code.core.history_replay import HistoryProtocol
 from free_claude_code.providers.history_replay import history_retry_body
@@ -38,20 +38,29 @@ class RequestCorrector:
         ) + tuple(steps)
         self._used: set[str] = set()
 
-    def correct(self, rejection: Rejection) -> CorrectionDecision | None:
+    def correct(
+        self,
+        rejection: Rejection,
+        *,
+        allowed_steps: Collection[str] | None = None,
+        allow_history: bool = True,
+    ) -> CorrectionDecision | None:
         """Return how to correct this rejection, or ``None`` when nothing can."""
-        repaired = history_retry_body(
-            rejection.error,
-            rejection.sent_body,
-            self._protocol,
-            source=rejection.history_source,
-            source_paths=rejection.history_paths,
-        )
-        if repaired is not None:
-            return Correction(
-                repaired, "history_record", "repaired a rejected history record"
+        if allow_history:
+            repaired = history_retry_body(
+                rejection.error,
+                rejection.sent_body,
+                self._protocol,
+                source=rejection.history_source,
+                source_paths=rejection.history_paths,
             )
+            if repaired is not None:
+                return Correction(
+                    repaired, "history_record", "repaired a rejected history record"
+                )
         for step in self._steps:
+            if allowed_steps is not None and step.name not in allowed_steps:
+                continue
             if step.once and step.name in self._used:
                 continue
             proposal = step.propose(rejection)
@@ -62,7 +71,8 @@ class RequestCorrector:
                     proposal.body, step.name, proposal.note, proposal.lesson
                 )
         if (
-            rejection.history_source is not None
+            allow_history
+            and rejection.history_source is not None
             and _http_response_status(rejection.error) == 400
         ):
             return NextHistoryMode()

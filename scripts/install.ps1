@@ -40,7 +40,7 @@ $HermesInstallUrl = "https://hermes-agent.nousresearch.com/install.ps1"
 $DshMinimumVersion = "0.2.0-rc.2"
 $DshPackage = "@deepseek-ai/dsh@latest"
 $GrokInstallUrl = "https://x.ai/cli/install.ps1"
-$MuseInstallUrl = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/main/scripts/install-muse.ps1"
+$MuseInstallUrl = "https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/main/scripts/install-muse.ps1"
 $AgyInstallUrl = "https://antigravity.google/cli/install.ps1"
 $AgyMinimumVersion = "1.5.9"
 $RtkVersion = "0.44.2"
@@ -190,7 +190,7 @@ function Get-InstallerRetryCommand {
     if ($script:InstallerPath -and (Test-Path -LiteralPath $script:InstallerPath -PathType Leaf)) {
         return $prefix + "& " + (Format-Command $script:InstallerPath $options)
     }
-    return $prefix + "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Alishahryar1/free-claude-code/$installerRef/scripts/install.ps1'))) " + (($options | ForEach-Object { Format-Argument $_ }) -join " ")
+    return $prefix + "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/$installerRef/scripts/install.ps1'))) " + (($options | ForEach-Object { Format-Argument $_ }) -join " ")
 }
 
 function Show-InstallReport {
@@ -1892,16 +1892,69 @@ function Ensure-Uv {
     Confirm-Uv
 }
 
+function Ensure-Git {
+    if (Get-ApplicationCommand "git") { return }
+
+    $directories = @()
+    if ($env:LOCALAPPDATA) {
+        $directories += Join-Path $env:LOCALAPPDATA "Programs\Git\cmd"
+    }
+    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432)) {
+        if ($root) {
+            $directories += Join-Path $root "Git\cmd"
+        }
+    }
+    foreach ($directory in $directories) {
+        foreach ($name in @("git.exe", "git.cmd", "git.bat")) {
+            if (Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf) {
+                Add-PathEntry $directory
+                break
+            }
+        }
+    }
+    if (Get-ApplicationCommand "git") { return }
+
+    $winget = Get-ApplicationCommand "winget"
+    if (-not $winget) {
+        if ($DryRun) {
+            Write-Host "Git is required for the FCC source. Install Git for Windows before continuing."
+            return
+        }
+        throw "Git is required to install Free Claude Code from the fork. Install Git for Windows and rerun the installer."
+    }
+
+    Invoke-NativeCommand -FilePath $winget.Source -Arguments @(
+        "install",
+        "--id",
+        "Git.Git",
+        "--exact",
+        "--scope",
+        "user",
+        "--silent",
+        "--accept-source-agreements",
+        "--accept-package-agreements"
+    )
+    if ($DryRun) { return }
+
+    foreach ($directory in $directories) {
+        Add-PathEntry $directory
+    }
+    if (-not (Get-ApplicationCommand "git")) {
+        throw "Git installation completed, but git was not found. Open a new terminal or install Git for Windows manually."
+    }
+}
+
 function Get-PackageSpec {
     $spec = if ($VoiceLocal) { "free-claude-code[voice_local]" } else { "free-claude-code" }
-    if ($FccInstallVersion) { $spec += "==$FccInstallVersion" }
-    elseif ($DryRun) { $spec += "==<selected-release>" }
     return $spec
 }
 
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
+    Ensure-Git
     $packageSpec = Get-PackageSpec
+    $installRef = if ($FccInstallVersion) { "v$FccInstallVersion" } else { "main" }
+    $packageRequirement = "$packageSpec @ git+https://github.com/hsxtheemperor/free-claude-code@$installRef"
     $arguments = @(
         "tool",
         "install",
@@ -1913,7 +1966,7 @@ function Install-FreeClaudeCode {
     if (-not [string]::IsNullOrWhiteSpace($TorchBackend)) {
         $arguments += @("--torch-backend", $TorchBackend)
     }
-    $arguments += $packageSpec
+    $arguments += $packageRequirement
 
     $uvPath = "uv"
     if (-not $DryRun) {
@@ -2189,9 +2242,13 @@ function Test-FccUpdateNeeded {
 function Invoke-SelectedReleaseInstaller {
     param([hashtable] $InstallerArguments)
 
+    # Releases are intentionally not published yet; fall back to the main
+    # branch of hsxtheemperor/free-claude-code instead of requiring a tag.
+    if (-not $FccInstallVersion) { return 0 }
+
     try {
         if (-not $FccInstallVersion) {
-            $releaseBase = "https://github.com/Alishahryar1/free-claude-code/releases"
+            $releaseBase = "https://github.com/hsxtheemperor/free-claude-code/releases"
             $response = Invoke-WebRequest -Uri "$releaseBase/latest" -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 5
             $selectedUrl = if ($response.BaseResponse.PSObject.Properties['ResponseUri']) {
                 $response.BaseResponse.ResponseUri.AbsoluteUri
@@ -2201,7 +2258,7 @@ function Invoke-SelectedReleaseInstaller {
             $FccInstallVersion = $selectedUrl.Substring($prefix.Length)
             if ($FccInstallVersion -cnotmatch $FccReleasePattern) { throw "GitHub did not return a canonical FCC release version." }
         }
-        $text = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$FccInstallVersion/scripts/install.ps1" -TimeoutSec 10 -MaximumRedirection 5
+        $text = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/v$FccInstallVersion/scripts/install.ps1" -TimeoutSec 10 -MaximumRedirection 5
         if ($text -isnot [string] -or [string]::IsNullOrWhiteSpace($text)) { throw "The installer for FCC $FccInstallVersion was empty or invalid." }
         $installer = [scriptblock]::Create($text)
     } catch {
@@ -2262,7 +2319,8 @@ function Read-ToolchainRequirements {
 }
 
 function Get-ReleaseToolchain {
-    $metadataUrl = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$FccInstallVersion/pyproject.toml"
+    $metadataRef = if ($FccInstallVersion) { "v$FccInstallVersion" } else { "main" }
+    $metadataUrl = "https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/$metadataRef/pyproject.toml"
     $text = Invoke-RestMethod -Uri $metadataUrl -TimeoutSec 10 -MaximumRedirection 5 -ErrorAction Stop
     if ($text -isnot [string]) { throw "Invalid pyproject.toml response for FCC $FccInstallVersion." }
     return Read-ToolchainRequirements -Text $text
@@ -2294,7 +2352,8 @@ if (-not $DryRun) {
     if (-not $installerRelease) {
         $installerParameters = @{} + $PSBoundParameters
         Invoke-SelectedReleaseInstaller -InstallerArguments $installerParameters
-        return
+        if ($FccInstallVersion) { return }
+        # Releases not published yet; continue installing from the main branch.
     }
     if ($Update -and -not (Test-FccUpdateNeeded)) {
         return
@@ -2342,6 +2401,7 @@ try {
     }
 
     $script:InstallSteps["uv"] = "Not attempted"
+    $script:InstallSteps["Git"] = "Not attempted"
     $selectedAgents = @()
     foreach ($choice in @(
         @("Claude Code", $script:InstallClaudeCode), @("Codex", $script:InstallCodex),
@@ -2378,6 +2438,9 @@ try {
 
     Start-InstallStep "uv" "Ensuring uv $MinUvVersion or newer is installed"
     Ensure-Uv
+
+    Start-InstallStep "Git" "Ensuring Git is installed for the FCC source"
+    Ensure-Git
 
     Ensure-SelectedCodingAgents
 

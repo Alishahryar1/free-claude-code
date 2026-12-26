@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from free_claude_code.application.errors import ApplicationError, InvalidRequestError
 from free_claude_code.application.ports import ProviderResolver, RequestRuntimeLease
 from free_claude_code.application.routing import ModelRouter, supports_native_messages
+from free_claude_code.config.editor_profiles import decode_editor_model_profiles
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
@@ -67,6 +68,35 @@ def _unique_json_fields(pairs: list[tuple[str, JsonValue]]) -> JsonObject:
     return result
 
 
+def editor_profile(
+    settings: Settings, headers: Mapping[str, str] | None
+) -> tuple[Settings, str | None]:
+    profile_id = headers.get("x-fcc-editor-profile") if headers is not None else None
+    if profile_id is None or profile_id == "":
+        return settings, None
+    profile = decode_editor_model_profiles(settings.editor_model_profiles).get(
+        profile_id
+    )
+    if profile is None:
+        raise InvalidRequestError("Unknown FCC editor model profile.")
+    return (
+        settings.model_copy(update={"reasoning_policy": profile.reasoning_effort}),
+        profile.model,
+    )
+
+
+def _without_editor_profile(
+    headers: Mapping[str, str] | None,
+) -> Mapping[str, str] | None:
+    if headers is None:
+        return None
+    return {
+        key: value
+        for key, value in headers.items()
+        if key.lower() != "x-fcc-editor-profile"
+    }
+
+
 @router.post("/v1beta/models/{resource:path}")
 @router.post("/v1/models/{resource:path}")
 async def create_gemini_response(
@@ -112,15 +142,24 @@ async def create_gemini_response(
         ) from error
     lease = await services.requests.acquire()
     try:
+        settings, profile_model = editor_profile(lease.settings, request.headers)
+        if profile_model is not None:
+            data = data.model_copy(update={"model": profile_model})
         await lease.wait_for_token_estimation()
         handler = GeminiHandler(
-            lease.settings,
+            settings,
             _provider_resolver(lease),
             generation_id=lease.generation_id,
             request_headers={
                 key: value
                 for key, value in request.headers.items()
-                if key.lower() not in {"authorization", "x-api-key", "x-goog-api-key"}
+                if key.lower()
+                not in {
+                    "authorization",
+                    "x-api-key",
+                    "x-goog-api-key",
+                    "x-fcc-editor-profile",
+                }
             },
             model_info_lookup=lease.model_info,
         )
@@ -148,12 +187,15 @@ async def create_chat_completion(
 ) -> Response:
     lease = await services.requests.acquire()
     try:
+        settings, profile_model = editor_profile(lease.settings, request.headers)
+        if profile_model is not None:
+            request_data = request_data.model_copy(update={"model": profile_model})
         await lease.wait_for_token_estimation()
         handler = ChatHandler(
-            lease.settings,
+            settings,
             _provider_resolver(lease),
             generation_id=lease.generation_id,
-            request_headers=request.headers,
+            request_headers=_without_editor_profile(request.headers),
             model_info_lookup=lease.model_info,
         )
         response = await handler.create(
@@ -180,15 +222,18 @@ async def _create_messages_response(
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
-        router = ModelRouter(lease.settings)
+        settings, profile_model = editor_profile(lease.settings, request_headers)
+        model_router = ModelRouter(settings)
         raw: JsonObject = (
             request_data.model_dump(mode="json", exclude_unset=True)
             if isinstance(request_data, MessagesRequest)
             else request_data
         )
+        if profile_model is not None:
+            raw["model"] = profile_model
         model = raw.get("model")
         resolved = (
-            router.resolve(model)
+            model_router.resolve(model)
             if isinstance(model, str) and model.strip() != ""
             else None
         )
@@ -216,18 +261,18 @@ async def _create_messages_response(
                     ) from error
             await lease.wait_for_token_estimation()
         handler = MessagesHandler(
-            lease.settings,
+            settings,
             web_tools=services.web_tools,
             provider_resolver=_provider_resolver(lease),
             token_counter=get_token_count,
             generation_id=lease.generation_id,
-            request_headers=request_headers,
+            request_headers=_without_editor_profile(request_headers),
             model_info_lookup=lease.model_info,
         )
         if native_request is not None:
             assert resolved is not None
             response = await handler.create_native(
-                router.route_native_messages(native_request, resolved),
+                model_router.route_native_messages(native_request, resolved),
                 request_id=request_id,
             )
         else:
@@ -259,12 +304,15 @@ async def _create_responses_response(
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
+        settings, profile_model = editor_profile(lease.settings, request_headers)
+        if profile_model is not None:
+            request_data = request_data.model_copy(update={"model": profile_model})
         await lease.wait_for_token_estimation()
         handler = ResponsesHandler(
-            lease.settings,
+            settings,
             provider_resolver=_provider_resolver(lease),
             generation_id=lease.generation_id,
-            request_headers=request_headers,
+            request_headers=_without_editor_profile(request_headers),
             model_info_lookup=lease.model_info,
         )
         response = await handler.create(request_data, request_id=request_id)
@@ -342,8 +390,11 @@ async def count_tokens(
     """Count tokens for a request."""
     lease = await services.requests.acquire()
     try:
-        model_router = ModelRouter(lease.settings)
+        settings, profile_model = editor_profile(lease.settings, request.headers)
+        model_router = ModelRouter(settings)
         model = request_data.get("model")
+        if profile_model is not None:
+            model = profile_model
         if isinstance(model, str) and model.strip() == "":
             raise InvalidRequestError("Messages model must not be empty.")
         resolved = (
@@ -369,7 +420,7 @@ async def count_tokens(
             ) from error
         await lease.wait_for_token_estimation()
         handler = TokenCountHandler(
-            lease.settings, model_router=model_router, token_counter=get_token_count
+            settings, model_router=model_router, token_counter=get_token_count
         )
         return handler.count(
             counted, request_id=get_request_id(request), resolved=resolved

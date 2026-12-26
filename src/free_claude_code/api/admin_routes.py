@@ -1,5 +1,7 @@
 """Local admin UI routes and APIs."""
 
+import os
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from time import perf_counter
@@ -9,6 +11,7 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Query,
     Request,
     Response,
 )
@@ -19,17 +22,25 @@ from pydantic import BaseModel, Field
 from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
 )
+from free_claude_code.application.editor_environment import (
+    discover_editor_sessions,
+    editor_session_by_id,
+    environment_snapshot,
+    read_project_artifact,
+    resolve_project_path,
+)
 from free_claude_code.application.errors import ApplicationError
 from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelRefreshResult
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
 from free_claude_code.config.admin.manifest import FIELD_BY_KEY
 from free_claude_code.config.errors import ConfigConflictError
+from free_claude_code.config.paths import server_log_path
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     ProviderAuthKind,
 )
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 
@@ -52,10 +63,15 @@ _ADMIN_ASSET_FILENAMES = frozenset(
     {
         "admin.css",
         "admin.js",
+        "appearance.css",
+        "appearance.js",
         "form_controls.js",
         "app-icon.svg",
         "code_sessions.css",
         "code_sessions.js",
+        "editor_history.js",
+        "environment.js",
+        "environment.css",
         "session_layout.css",
         "session_ui.js",
         "model_combobox.js",
@@ -68,6 +84,14 @@ _ADMIN_ASSET_FILENAMES = frozenset(
 )
 _LOCAL_PROVIDER_CHECK_FAILURE_MESSAGE = (
     "Could not connect. Verify the URL and that the local provider is running."
+)
+_LOG_SECRET_PATTERNS = (
+    re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,;\"']+"),
+    re.compile(
+        r"(?i)\b(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|token|password|secret)"
+        r"(\s*[:=]\s*)([^\s,;\"']+)"
+    ),
+    re.compile(r"(?i)([?&](?:api_key|access_token|token)=)[^&\s]+"),
 )
 
 
@@ -106,11 +130,81 @@ def admin_page_response() -> HTMLResponse:
 
 @router.get("/admin", include_in_schema=False)
 @router.get("/admin/model_config", include_in_schema=False)
+@router.get("/admin/auto_prompter", include_in_schema=False)
+@router.get("/admin/auto_restarter", include_in_schema=False)
+@router.get("/admin/classifier_settings", include_in_schema=False)
 @router.get("/admin/messaging", include_in_schema=False)
 @router.get("/admin/integrations", include_in_schema=False)
+@router.get("/admin/logs", include_in_schema=False)
+@router.get("/admin/environment", include_in_schema=False)
+@router.get("/admin/editor-history", include_in_schema=False)
+@router.get("/admin/editor-history/{session_id}", include_in_schema=False)
 def admin_page(request: Request) -> HTMLResponse:
     require_loopback_admin(request)
     return admin_page_response()
+
+
+@router.get("/admin/api/environment")
+def get_editor_environment(
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        normalized = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return environment_snapshot(normalized)
+
+
+@router.get("/admin/api/environment/sessions")
+def get_editor_sessions(
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        project_path = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {
+        "sessions": discover_editor_sessions(project_path),
+        "project_path": project_path,
+    }
+
+
+@router.get("/admin/api/environment/sessions/{session_id}")
+def get_editor_session(
+    session_id: str,
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        project_path = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    session = editor_session_by_id(session_id, project_path)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Editor session not found.")
+    return session
+
+
+@router.get("/admin/api/environment/plans/{artifact_id}")
+def get_project_plan(
+    artifact_id: str,
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        project_path = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    artifact = read_project_artifact(project_path, artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Project plan not found.")
+    return artifact
 
 
 @router.get("/admin/assets/{version}/{filename:path}", include_in_schema=False)
@@ -159,6 +253,118 @@ async def admin_status(
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
     return await services.admin.admin_status()
+
+
+@router.get("/admin/api/logs")
+def admin_logs(
+    request: Request,
+    limit: int = Query(default=250, ge=25, le=1000),
+) -> Response:
+    require_loopback_admin(request)
+    configured_path = os.environ.get("LOG_FILE")
+    log_path = (
+        Path(configured_path).expanduser()
+        if configured_path is not None and configured_path != ""
+        else server_log_path()
+    )
+    try:
+        entries = _tail_log_entries(log_path, limit)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=404, detail="FCC server log file was not found."
+        ) from None
+    except OSError as exc:
+        logger.error("Could not read FCC server log file ({})", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="FCC server log file could not be read."
+        ) from None
+    return _no_store({"entries": entries})
+
+
+def _tail_log_entries(path: Path, limit: int) -> list[JsonObject]:
+    max_bytes = 2 * 1024 * 1024
+    chunk_size = 64 * 1024
+    chunks: list[bytes] = []
+    with path.open("rb") as stream:
+        _ = stream.seek(0, os.SEEK_END)
+        position = stream.tell()
+        scanned = 0
+        newline_count = 0
+        while position > 0 and scanned < max_bytes and newline_count <= limit:
+            size = min(chunk_size, position, max_bytes - scanned)
+            position -= size
+            _ = stream.seek(position)
+            chunk = stream.read(size)
+            chunks.append(chunk)
+            scanned += len(chunk)
+            newline_count += chunk.count(b"\n")
+    content = b"".join(reversed(chunks))
+    if position > 0 and b"\n" in content:
+        content = content.split(b"\n", 1)[1]
+    lines = content.decode("utf-8", errors="replace").splitlines()[-limit:]
+    entries: list[JsonObject] = []
+    for line in lines:
+        entry = _parse_log_entry(line)
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
+def _parse_log_entry(line: str) -> JsonObject | None:
+    try:
+        payload = load_json_value(line)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    record = payload.get("record")
+    if not isinstance(record, dict):
+        return None
+    level = record.get("level")
+    level_name = level.get("name") if isinstance(level, dict) else None
+    timestamp = record.get("time")
+    timestamp_text = timestamp.get("repr") if isinstance(timestamp, dict) else None
+    name = record.get("name")
+    function = record.get("function")
+    source = ".".join(
+        value for value in (name, function) if isinstance(value, str) and len(value) > 0
+    )
+    message = record.get("message")
+    if not isinstance(level_name, str) or not isinstance(timestamp_text, str):
+        return None
+    if not isinstance(message, str):
+        return None
+    entry: JsonObject = {
+        "timestamp": timestamp_text,
+        "level": level_name,
+        "source": source,
+        "message": _redact_log_secrets(message),
+    }
+    exception = record.get("exception")
+    if isinstance(exception, dict):
+        error_type = exception.get("type")
+        error_value = exception.get("value")
+        if isinstance(error_type, str):
+            entry["error_type"] = error_type
+        if isinstance(error_value, str):
+            entry["error"] = _redact_log_secrets(error_value)
+        formatted = payload.get("text")
+        if isinstance(formatted, str) and "\n" in formatted:
+            entry["traceback"] = _redact_log_secrets(formatted.split("\n", 1)[1])[
+                :16_000
+            ]
+    return entry
+
+
+def _redact_log_secrets(value: str) -> str:
+    def replacement(match: re.Match[str]) -> str:
+        if match.lastindex is not None and match.lastindex >= 2:
+            return f"{match.group(1)}{match.group(2)}[REDACTED]"
+        return f"{match.group(1)}[REDACTED]"
+
+    for pattern in _LOG_SECRET_PATTERNS:
+        value = pattern.sub(replacement, value)
+    return value
 
 
 @router.get("/admin/api/providers/{provider_id}/local-status", response_model=None)

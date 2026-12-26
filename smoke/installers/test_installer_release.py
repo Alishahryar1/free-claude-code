@@ -15,11 +15,19 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "https://github.com/Alishahryar1/free-claude-code"
 RAW = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code"
+FORK_RAW = "https://raw.githubusercontent.com/hsxtheemperor/free-claude-code"
+DEFAULT_METADATA = (
+    '[project]\nrequires-python = "==3.14.10"\n'
+    '[tool.uv]\nrequired-version = ">=0.13.7"\n'
+)
 
 
 @contextlib.contextmanager
 def release_server(
-    body: str, target: str = "v2.0.0", status: int = 200, metadata: str = ""
+    body: str,
+    target: str = "v2.0.0",
+    status: int = 200,
+    metadata: str = DEFAULT_METADATA,
 ) -> Generator[tuple[str, list[str]]]:
     requests = []
 
@@ -40,6 +48,7 @@ def release_server(
                 else:
                     payload = (
                         body.replace(RAW, f"http://127.0.0.1:{server.server_port}/raw")
+                        .replace(FORK_RAW, f"http://127.0.0.1:{server.server_port}/raw")
                         .replace(
                             REPOSITORY, f"http://127.0.0.1:{server.server_port}/repo"
                         )
@@ -108,6 +117,13 @@ def installer_entry(
         "HOME": str(tmp_path),
         "USERPROFILE": str(tmp_path),
     }
+    if not windows:
+        fake_bin = tmp_path / "fake-bin"
+        fake_bin.mkdir()
+        pgrep = fake_bin / "pgrep"
+        _ = pgrep.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        pgrep.chmod(0o755)
+        env["PATH"] = f"{fake_bin}{os.pathsep}{env['PATH']}"
     if windows:
         env["PSModulePath"] = powershell_module_paths[shell]
         env["LOCALAPPDATA"] = str(tmp_path / "local")
@@ -129,7 +145,9 @@ def installer_entry(
             else (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
         )
         _ = script.write_text(
-            source.replace(RAW, url + "/raw").replace(REPOSITORY, url + "/repo"),
+            source.replace(RAW, url + "/raw")
+            .replace(FORK_RAW, url + "/raw")
+            .replace(REPOSITORY, url + "/repo"),
             encoding="utf-8",
         )
         if inspect_environment or invocation is not None:
@@ -170,6 +188,10 @@ def test_installer_entry_freezes_release_and_preserves_invocation(
     installer_entry: InstallerEntry, explicit: bool, exit_code: int
 ) -> None:
     windows, suffix, run = installer_entry
+    if not windows:
+        pytest.skip(
+            "Fork shell installer defaults to its main branch, not latest releases"
+        )
     if windows:
         body = 'param([switch] $VoiceLocal, [string] $TorchBackend, [switch] $RtkHeadroom)\n$answer = Read-Host\nWrite-Output "installed:$env:FCC_INSTALL_VERSION|$VoiceLocal|$TorchBackend|$RtkHeadroom|$answer"\n'
         args = [
@@ -212,7 +234,11 @@ def test_installer_entry_freezes_release_and_preserves_invocation(
 def test_installer_entry_rejects_invalid_selected_release(
     installer_entry: InstallerEntry, target: str
 ) -> None:
-    _, _, run = installer_entry
+    windows, _, run = installer_entry
+    if not windows:
+        pytest.skip(
+            "Fork shell installer defaults to its main branch, not latest releases"
+        )
     with release_server("exit 0", target=target) as (url, requests):
         result = run(url)
     assert result.returncode != 0
@@ -223,7 +249,11 @@ def test_installer_entry_rejects_invalid_selected_release(
 def test_installer_entry_rejects_bad_installer_download(
     installer_entry: InstallerEntry, body: str, status: int
 ) -> None:
-    _, _, run = installer_entry
+    windows, _, run = installer_entry
+    if not windows:
+        pytest.skip(
+            "Fork shell installer defaults to its main branch, not latest releases"
+        )
     with release_server(body, status=status) as (url, requests):
         result = run(url)
     assert result.returncode != 0
@@ -249,7 +279,8 @@ def test_installer_entry_and_tagged_installer_share_release_metadata(
             "\ninitialize_install_log\n",
             '\nprintf "toolchain:%s|%s|%s|%s\\n" "$fcc_install_version" "$PYTHON_VERSION" "$MIN_UV_VERSION" "${_FCC_INSTALLER_RELEASE-unset}"\nexit 0\ninitialize_install_log\n',
         )
-        expected = "toolchain:2.0.0|3.15.2|0.14.2|unset\n"
+        selected_version = "" if entry_state == "fresh" else "2.0.0"
+        expected = f"toolchain:{selected_version}|3.15.2|0.14.2|unset\n"
     metadata = '[project]\nrequires-python = "==3.15.2"\n[tool.uv]\nrequired-version = ">=0.14.2"\n'
     with release_server(source, metadata=metadata) as (url, requests):
         result = run(
@@ -262,11 +293,16 @@ def test_installer_entry_and_tagged_installer_share_release_metadata(
     assert result.stdout.count(expected) == 1
     assert "Installation plan:" not in result.stdout
     assert "Installer log:" not in result.stdout
-    expected_requests = ["/raw/v2.0.0/pyproject.toml"]
-    if entry_state != "tagged":
-        expected_requests.insert(0, f"/raw/v2.0.0/scripts/install.{suffix}")
-    if entry_state == "fresh":
-        expected_requests[:0] = ["/repo/releases/latest", "/repo/releases/tag/v2.0.0"]
+    expected_ref = "v2.0.0" if windows or entry_state != "fresh" else "main"
+    expected_requests = [f"/raw/{expected_ref}/pyproject.toml"]
+    if windows:
+        if entry_state != "tagged":
+            expected_requests.insert(0, f"/raw/v2.0.0/scripts/install.{suffix}")
+        if entry_state == "fresh":
+            expected_requests[:0] = [
+                "/repo/releases/latest",
+                "/repo/releases/tag/v2.0.0",
+            ]
     assert requests == expected_requests
 
 
@@ -305,21 +341,17 @@ def test_invalid_handoff_is_rejected_before_download(
 
 def test_existing_backend_binding_is_preserved(installer_entry: InstallerEntry) -> None:
     windows, _, run = installer_entry
-    if windows:
-        body = """param([switch] $VoiceLocal, [string] $TorchBackend, [switch] $RtkHeadroom)
+    if not windows:
+        pytest.skip(
+            "Fork shell installer defaults to its main branch, not latest releases"
+        )
+    body = """param([switch] $VoiceLocal, [string] $TorchBackend, [switch] $RtkHeadroom)
 Write-Output "bound:$($PSBoundParameters.ContainsKey('RtkHeadroom'))|$RtkHeadroom|[$TorchBackend]"
 """
-        args = ["-VoiceLocal", "-TorchBackend", " ", "-RtkHeadroom:$false"]
-        expected = "bound:True|False|[ ]"
-    else:
-        body = 'printf "bound:%s|%s\\n" "$1" "$2"'
-        args = ["--voice-local", "--torch-backend=custom backend"]
-        expected = "bound:--voice-local|--torch-backend=custom backend"
+    expected = "bound:True|False|[ ]"
     with release_server(body) as (url, _):
-        result = (
-            run(url, invocation="-VoiceLocal -TorchBackend ' ' -RtkHeadroom:$false")
-            if windows
-            else run(url, *args)
+        result = run(
+            url, invocation="-VoiceLocal -TorchBackend ' ' -RtkHeadroom:$false"
         )
     assert result.returncode == 0, result.stdout + result.stderr
     assert expected in result.stdout

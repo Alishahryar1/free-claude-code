@@ -367,6 +367,25 @@ Choose a model, effort, and API key number in the bottom row, then click **+**. 
 
 **Inherit** keeps the original request's resolved reasoning setting. **From client** uses the effort or token budget sent by your coding agent, bypassing the global or tier setting. You can select the same model with another key number.
 
+For editor-specific proxy routing, configure **Editor Model Profiles** in
+**Model Config** as JSON and send the matching `X-FCC-Editor-Profile` request
+header from that editor. For example:
+
+```json
+{
+  "opencode": {
+    "model": "nvidia_nim/provider/model-id",
+    "reasoning_effort": "high"
+  }
+}
+```
+
+The profile applies to FCC-proxied requests using Anthropic Messages, OpenAI
+Chat/Responses, and Gemini APIs. `reasoning_effort` accepts `client`, `off`,
+`low`, `medium`, `high`, `xhigh`, or `max`. Unprofiled clients keep the existing
+shared routing. FCC does not edit native editor configuration; only editors
+that can send custom request headers can select a profile.
+
 </details>
 
 <details>

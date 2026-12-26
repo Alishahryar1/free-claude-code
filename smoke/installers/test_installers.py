@@ -36,6 +36,8 @@ UV_NEWER = ".".join(
 )
 RELEASE_VERSION = "2.0.0"
 METADATA_URL = f"https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v{RELEASE_VERSION}/pyproject.toml"
+POSIX_METADATA_URL = f"https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/v{RELEASE_VERSION}/pyproject.toml"
+POSIX_GIT_SOURCE = "git+https://github.com/hsxtheemperor/free-claude-code"
 
 FCC_COMMANDS = (
     "fcc-desktop",
@@ -75,6 +77,16 @@ CODING_AGENTS = (
 type InstallerHarness = PosixHarness | PowerShellHarness
 
 
+def _toolchain_metadata_url(harness: InstallerHarness) -> str:
+    if isinstance(harness, PosixHarness):
+        return POSIX_METADATA_URL
+    return METADATA_URL
+
+
+def _is_posix_fcc_install(call: str) -> bool:
+    return "free-claude-code" in call and f"{POSIX_GIT_SOURCE}@" in call
+
+
 if os.name == "nt":
 
     @pytest.fixture
@@ -107,7 +119,9 @@ def test_selected_release_toolchain_is_read_from_metadata(
     result = release_harness.run_functions(body)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "selected:3.15.2|0.14.2" in result.stdout
-    assert release_harness.calls() == [f"download:{METADATA_URL}"]
+    assert release_harness.calls() == [
+        f"download:{_toolchain_metadata_url(release_harness)}"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -134,7 +148,9 @@ def test_invalid_toolchain_stops_before_installer_changes(
     _ = (release_harness.fixtures / "pyproject.toml").write_text(text, encoding="utf-8")
     result = release_harness.run()
     assert result.returncode != 0
-    assert release_harness.calls() == [f"download:{METADATA_URL}"]
+    assert release_harness.calls() == [
+        f"download:{_toolchain_metadata_url(release_harness)}"
+    ]
     assert not (release_harness.root / "home/.fcc/logs").exists()
 
 
@@ -153,7 +169,9 @@ def test_toolchain_download_failure_stops_before_changes(
 ) -> None:
     result = release_harness.run(fail_step="toolchain-download")
     assert result.returncode != 0
-    assert release_harness.calls() == [f"download:{METADATA_URL}"]
+    assert release_harness.calls() == [
+        f"download:{_toolchain_metadata_url(release_harness)}"
+    ]
     assert not (release_harness.root / "home/.fcc/logs").exists()
 
 
@@ -167,12 +185,31 @@ def test_install_sh_pins_selected_fcc_release(
         f"voice_local={int(voice)}\nvalidate_args\ninstall_free_claude_code\ninstaller_path=''\nprint_installer_retry"
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    spec = (
-        "free-claude-code[voice_local]==2.0.0" if voice else "free-claude-code==2.0.0"
+    extra = "[voice_local]" if voice else ""
+    assert any(
+        f"free-claude-code{extra} @ {POSIX_GIT_SOURCE}@v2.0.0" in call
+        for call in posix_harness.calls()
     )
-    assert any(call.endswith(spec) for call in posix_harness.calls())
     assert "/v2.0.0/scripts/install.sh" in result.stdout
     assert "FCC_INSTALL_VERSION=" in result.stdout
+
+
+def test_install_sh_uses_fork_main_for_metadata_and_package(
+    posix_harness: PosixHarness,
+) -> None:
+    posix_harness.add_uv(UV_MINIMUM)
+    result = posix_harness.run_functions(
+        "fcc_install_version=''\nload_toolchain\ninstall_free_claude_code"
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = posix_harness.calls()
+    assert (
+        "download:https://raw.githubusercontent.com/hsxtheemperor/"
+        "free-claude-code/main/pyproject.toml"
+    ) in calls
+    assert any(f"free-claude-code @ {POSIX_GIT_SOURCE}@main" in call for call in calls)
+    assert not any("--with-requirements" in call for call in calls)
 
 
 @pytest.mark.parametrize("voice", [False, True])
@@ -186,12 +223,53 @@ def test_install_ps1_pins_selected_fcc_release(
         *(["-VoiceLocal"] if voice else []),
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    spec = (
-        "free-claude-code[voice_local]==2.0.0" if voice else "free-claude-code==2.0.0"
-    )
+    package = "free-claude-code[voice_local]" if voice else "free-claude-code"
+    spec = f"{package} @ git+https://github.com/hsxtheemperor/free-claude-code@v2.0.0"
     assert any(call.endswith(spec) for call in powershell_harness.calls())
     assert "/v2.0.0/scripts/install.ps1" in result.stdout
     assert "$env:FCC_INSTALL_VERSION = '2.0.0'" in result.stdout
+
+
+def test_install_ps1_bootstraps_git_for_fork_install(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.bin_dir / "git.cmd").unlink()
+    powershell_harness.add_winget()
+
+    result = powershell_harness.run_functions("Ensure-Git")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert any(
+        call.startswith("winget:install --id Git.Git --exact --scope user")
+        for call in powershell_harness.calls()
+    )
+    assert (
+        Path(powershell_harness.env["LOCALAPPDATA"]) / "Programs/Git/cmd/git.cmd"
+    ).is_file()
+
+
+def test_install_ps1_reuses_git_from_standard_directory_with_stale_path(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.bin_dir / "git.cmd").unlink()
+    git_directory = Path(powershell_harness.env["LOCALAPPDATA"]) / "Programs/Git/cmd"
+    git_directory.mkdir(parents=True)
+    write_executable(
+        git_directory / "git.cmd",
+        r"""@echo off
+echo git:%*>>"%CALL_LOG%"
+if "%1"=="--version" echo git version 2.48.1.windows.1
+exit /b 0
+""",
+    )
+
+    result = powershell_harness.run_functions(
+        'Ensure-Git\n(Get-ApplicationCommand "git").Source'
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert str(git_directory).lower() in result.stdout.lower()
+    assert not any(call.startswith("winget:") for call in powershell_harness.calls())
 
 
 FCC_UPDATE_DECISIONS = [
@@ -500,7 +578,10 @@ def _repo_root() -> Path:
 
 def _assert_uv_ready_without_fcc_install(calls: list[str]) -> None:
     assert "uv:--version" in calls
-    assert not any("--refresh-package free-claude-code" in call for call in calls)
+    assert not any(
+        _is_posix_fcc_install(call) or "--refresh-package free-claude-code" in call
+        for call in calls
+    )
 
 
 def _braced_body(text: str, declaration: str) -> str:
@@ -848,9 +929,46 @@ def posix_harness(tmp_path: Path) -> PosixHarness:
     fixtures = tmp_path / "fixtures"
     tool_bin = tmp_path / "tool-bin"
     home = tmp_path / "home"
+    system_bin = tmp_path / "system-bin"
     log = tmp_path / "calls.log"
-    for path in (bin_dir, fixtures, tool_bin, home):
+    for path in (bin_dir, fixtures, tool_bin, home, system_bin):
         path.mkdir(parents=True)
+    for command_name in (
+        "awk",
+        "bash",
+        "basename",
+        "cat",
+        "chmod",
+        "cp",
+        "cut",
+        "date",
+        "dirname",
+        "env",
+        "find",
+        "grep",
+        "gzip",
+        "head",
+        "id",
+        "ln",
+        "mkdir",
+        "mktemp",
+        "mv",
+        "ps",
+        "rm",
+        "sed",
+        "sleep",
+        "sort",
+        "sh",
+        "tail",
+        "tar",
+        "tee",
+        "touch",
+        "tr",
+        "wc",
+    ):
+        executable = shutil.which(command_name, path="/usr/bin:/bin")
+        if executable is not None:
+            (system_bin / command_name).symlink_to(executable)
     _ = (fixtures / "pyproject.toml").write_text(
         (_repo_root() / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8"
     )
@@ -893,7 +1011,12 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 echo "download:$url" >> "$CALL_LOG"
-if [ "$url" = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v${FCC_INSTALL_VERSION}/pyproject.toml" ]; then
+if [ "$url" = "https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/v${FCC_INSTALL_VERSION}/pyproject.toml" ]; then
+    [ "$FAIL_STEP" != "toolchain-download" ] || exit 41
+    cat "$FAKE_FIXTURES/pyproject.toml"
+    exit 0
+fi
+if [ "$url" = "https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/main/pyproject.toml" ]; then
     [ "$FAIL_STEP" != "toolchain-download" ] || exit 41
     cat "$FAKE_FIXTURES/pyproject.toml"
     exit 0
@@ -1132,7 +1255,7 @@ printf '%s  %s\n' "$checksum" "$1"
     env = os.environ.copy()
     env.update(
         {
-            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "PATH": f"{bin_dir}:{system_bin}",
             "HOME": str(home),
             "CALL_LOG": str(log),
             "FAKE_FIXTURES": str(fixtures),
@@ -1353,8 +1476,8 @@ def test_install_sh_fresh_install_is_verified(posix_harness: PosixHarness) -> No
     assert calls.index(aider_install) < calls.index("aider:--version")
     assert any(
         call.startswith(
-            "uv:tool install --refresh-package free-claude-code "
-            f"--python {PYTHON_VERSION} free-claude-code=={RELEASE_VERSION}"
+            "uv:tool install free-claude-code @ "
+            f"{POSIX_GIT_SOURCE}@v{RELEASE_VERSION} --python {PYTHON_VERSION}"
         )
         for call in calls
     )
@@ -1511,7 +1634,7 @@ def test_install_sh_stops_when_aider_install_fails(
     )
     assert calls.index("uv:--version") < calls.index(aider_install)
     assert not any("aider.chat/install" in call for call in calls)
-    assert not any("--refresh-package free-claude-code" in call for call in calls)
+    assert not any(_is_posix_fcc_install(call) for call in calls)
 
 
 def test_install_sh_accepts_aider_as_the_only_selected_agent(
@@ -1627,7 +1750,7 @@ def test_install_sh_rejects_incompatible_node_for_selected_dsh(
     assert "Free Claude Code is installed and verified." not in result.stdout
     assert not any(
         call.startswith(("uv:", "download:", "npm:install"))
-        and call != f"download:{METADATA_URL}"
+        and call != f"download:{POSIX_METADATA_URL}"
         for call in posix_harness.calls()
     )
     assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE) is not None
@@ -1828,9 +1951,9 @@ def test_install_sh_installs_then_updates_only_selected_agent(
     update_calls = posix_harness.calls()[len(calls) :]
     assert "codex:--version" in update_calls
     assert [call for call in update_calls if call.startswith("download:")] == [
-        f"download:{METADATA_URL}"
+        f"download:{POSIX_METADATA_URL}"
     ]
-    assert any("--refresh-package free-claude-code" in call for call in update_calls)
+    assert any(_is_posix_fcc_install(call) for call in update_calls)
 
 
 def test_install_sh_rejects_uninstalled_only_selection(
@@ -1858,9 +1981,7 @@ def test_install_sh_delegates_macos_bundle_to_installed_helper(
     assert calls.index("fcc-server:--version") < calls.index(
         "fcc-desktop:--install-macos-app"
     )
-    install = next(
-        call for call in calls if "--refresh-package free-claude-code" in call
-    )
+    install = next(call for call in calls if _is_posix_fcc_install(call))
     assert "--managed-python" in install and "+gil" in install
 
 
@@ -1888,9 +2009,7 @@ def test_install_sh_macos_python_selection_overrides_only_its_preference(
     result = posix_harness.run_functions("install_free_claude_code")
     assert result.returncode == 0, result.stderr
     calls = posix_harness.calls()
-    install = next(
-        call for call in calls if "--refresh-package free-claude-code" in call
-    )
+    install = next(call for call in calls if _is_posix_fcc_install(call))
     expected = []
     if system == "Darwin":
         expected.append(
@@ -2296,10 +2415,13 @@ def test_install_sh_voice_flags_only_change_fcc_spec(
     install_calls = [
         call
         for call in posix_harness.calls()
-        if "tool install" in call and "--refresh-package free-claude-code" in call
+        if "tool install" in call and _is_posix_fcc_install(call)
     ]
     assert len(install_calls) == 1
-    assert install_calls[0].endswith(f"{package}=={RELEASE_VERSION}")
+    expected_extra = "[voice_local]" if "voice_local" in package else ""
+    assert (
+        f"free-claude-code{expected_extra} @ {POSIX_GIT_SOURCE}@v{RELEASE_VERSION}"
+    ) in install_calls[0]
     assert ("--torch-backend cu130" in install_calls[0]) == ("cu130" in args)
 
 
@@ -2333,7 +2455,7 @@ def test_install_sh_rejects_running_fcc_before_mutation(
     result = posix_harness.run()
 
     assert result.returncode != 0
-    assert posix_harness.calls() == [f"download:{METADATA_URL}"]
+    assert posix_harness.calls() == [f"download:{POSIX_METADATA_URL}"]
     assert f"{command_name} (PID 4242)" in result.stderr
 
 
@@ -2351,9 +2473,7 @@ def test_install_sh_rechecks_for_fcc_process_before_tool_replacement(
 
     assert result.returncode != 0
     assert "fcc-server (PID 4242)" in result.stderr
-    assert not any(
-        "--refresh-package free-claude-code" in call for call in posix_harness.calls()
-    )
+    assert not any(_is_posix_fcc_install(call) for call in posix_harness.calls())
 
 
 def test_install_sh_ignores_similarly_named_process(
@@ -2647,6 +2767,37 @@ class PowerShellHarness:
 
     def add_uv(self, version: str) -> None:
         write_executable(self.bin_dir / "uv.cmd", _batch_uv(version))
+
+    def add_git(self) -> None:
+        write_executable(
+            self.bin_dir / "git.cmd",
+            r"""@echo off
+echo git:%*>>"%CALL_LOG%"
+if "%1"=="--version" echo git version 2.48.1.windows.1
+exit /b 0
+""",
+        )
+
+    def add_winget(self) -> None:
+        write_executable(
+            self.fixtures / "git-command.cmd",
+            r"""@echo off
+echo git:%*>>"%CALL_LOG%"
+if "%1"=="--version" echo git version 2.48.1.windows.1
+exit /b 0
+""",
+        )
+        write_executable(
+            self.bin_dir / "winget.cmd",
+            r"""@echo off
+echo winget:%*>>"%CALL_LOG%"
+if "%1"=="install" (
+  mkdir "%LOCALAPPDATA%\Programs\Git\cmd" 2>nul
+  copy /y "%FAKE_FIXTURES%\git-command.cmd" "%LOCALAPPDATA%\Programs\Git\cmd\git.cmd" >nul
+)
+exit /b 0
+""",
+        )
 
     def add_rtk(self) -> None:
         write_executable(self.bin_dir / "rtk.cmd", _batch_rtk())
@@ -3174,9 +3325,11 @@ $installer = [scriptblock]::Create($installerSource)
     _ = env.pop("CARGO_HOME", None)
     _ = env.pop("GROK_BIN_DIR", None)
     _ = env.pop("HERMES_HOME", None)
-    return PowerShellHarness(
+    harness = PowerShellHarness(
         tmp_path, bin_dir, fixtures, tool_bin, log, env, powershell, wrapper
     )
+    harness.add_git()
+    return harness
 
 
 class TestPowerShellModuleIsolation:
@@ -3464,7 +3617,7 @@ def _assert_setup_preserves_other_commands(
         assert not any(call.startswith("stale-uv:tool") for call in calls)
     else:
         assert not any(call.startswith(f"stale-{other}:") for call in calls)
-    assert any("--refresh-package free-claude-code" in call for call in calls)
+    assert any(_is_posix_fcc_install(call) for call in calls)
 
 
 @pytest.mark.parametrize(
@@ -4803,7 +4956,9 @@ def test_install_ps1_voice_flags_only_change_fcc_spec(
         if "tool install" in call and "--refresh-package free-claude-code" in call
     ]
     assert len(install_calls) == 1
-    assert install_calls[0].endswith(f"{package}=={RELEASE_VERSION}")
+    assert install_calls[0].endswith(
+        f"{package} @ git+https://github.com/hsxtheemperor/free-claude-code@v2.0.0"
+    )
     assert ("--torch-backend cu130" in install_calls[0]) == ("cu130" in args)
 
 
@@ -4889,16 +5044,20 @@ def test_installers_use_native_clients_and_single_python_selection() -> None:
         assert "@anthropic-ai/claude-code" not in text
         assert "@openai/codex" not in text
         assert "@earendil-works/pi-coding-agent" not in text
-        assert "git+" not in text
         assert "git --version" not in text
         assert (
             "https://github.com/Alishahryar1/free-claude-code/archive/refs/heads/main.zip"
             not in text
         )
-        assert "--refresh-package" in text
         assert "tool update-shell" in text
         assert "--python" in text
 
+    assert '"$package_requirement @ git+$FCC_FORK_GIT_URL@$install_ref"' in shell
+    assert (
+        "$packageSpec @ git+https://github.com/hsxtheemperor/free-claude-code@$installRef"
+        in powershell
+    )
+    assert "--refresh-package" in powershell
     # macOS pre-installs the GIL build with `uv python install`; Windows never does.
     assert "python install" not in powershell
     assert "https://pi.dev/install.sh" in shell
@@ -4907,7 +5066,7 @@ def test_installers_use_native_clients_and_single_python_selection() -> None:
     assert "https://x.ai/cli/install.ps1" in powershell
     assert "https://dev.meta.ai/install.sh" in shell
     assert (
-        "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/"
+        "https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/"
         "main/scripts/install-muse.ps1"
     ) in powershell
 
@@ -6502,7 +6661,10 @@ def test_install_ps1_preview_creates_no_log_or_probe(
     assert powershell_harness.calls() == []
     assert not (Path(powershell_harness.env["USERPROFILE"]) / ".fcc/logs").exists()
     if option == "-DryRun":
-        assert "free-claude-code==<selected-release>" in result.stdout
+        assert (
+            "free-claude-code @ git+https://github.com/hsxtheemperor/"
+            "free-claude-code@main" in result.stdout
+        )
 
 
 @pytest.mark.parametrize("option", ["--help", "--dry-run"])
@@ -6516,7 +6678,7 @@ def test_install_sh_preview_creates_no_log_or_probe(
     assert posix_harness.calls() == []
     assert not (Path(posix_harness.env["HOME"]) / ".fcc/logs").exists()
     if option == "--dry-run":
-        assert "free-claude-code==<selected-release>" in result.stdout
+        assert f"free-claude-code @ {POSIX_GIT_SOURCE}@main" in result.stdout
 
 
 def _assert_pi_supplies_selected_agent_toolchain(
@@ -6596,7 +6758,7 @@ def test_install_sh_piped_failure_retries_downloaded_installer(
         line for line in result.stdout.splitlines() if line.startswith("Retry:")
     )
     assert (
-        f"https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v{RELEASE_VERSION}/scripts/install.sh"
+        f"https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/v{RELEASE_VERSION}/scripts/install.sh"
         in retry
     )
     assert f"| FCC_INSTALL_VERSION='{RELEASE_VERSION}' sh -s --" in retry

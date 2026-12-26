@@ -657,10 +657,16 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
         *,
         request_id: str | None = None,
         model: str | None = None,
+        session_id: str | None = None,
+        fallback_available: bool = False,
         api_key_number: int = 1,
     ) -> ProviderExecution:
         execution = start(
-            request_id=request_id, model=model, api_key_number=api_key_number
+            request_id=request_id,
+            model=model,
+            session_id=session_id,
+            fallback_available=fallback_available,
+            api_key_number=api_key_number,
         )
         executions.append(execution)
         return execution

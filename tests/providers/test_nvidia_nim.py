@@ -3,12 +3,12 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Literal
+from typing import Literal, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import openai
 import pytest
-from httpx2 import Request, Response, Timeout
+from httpx2 import AsyncClient, Request, Response, Timeout
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
@@ -135,6 +135,12 @@ async def test_argument_aliases_survive_request_corrections(
                 request, provider_call(request.model, reasoning=reasoning)
             )
         )
+        if correction == "reasoning_content":
+            with pytest.raises(ExecutionFailure):
+                await saved_reply(stream, wire)
+            assert len(bodies) == 1
+            assert request.model_dump() == original
+            return
         saved = await saved_reply(stream, wire)
     if wire == "messages":
         call = next(
@@ -153,9 +159,6 @@ async def test_argument_aliases_survive_request_corrections(
         assert call["call_id"] == "call_grep"
     assert len(bodies) == (2 if correction not in (None, "") else 1)
     assert all(NIM_TOOL_ARGUMENT_ALIASES_KEY not in body for body in bodies)
-    if correction == "reasoning_content":
-        assert "reasoning_content" not in object_array(bodies[-1]["messages"])[0]
-        assert "Need the tool." not in json.dumps(bodies[-1])
     assert request.model_dump() == original
 
 
@@ -203,17 +206,30 @@ async def test_argument_aliases_survive_shared_history_correction(
         bodies,
         provider,
     ):
-        saved = await saved_reply(
-            provider.stream_messages(request, provider_call(request.model)), "messages"
+        saved: list[JsonObject] | None = None
+        if early_sse:
+            saved = await saved_reply(
+                provider.stream_messages(request, provider_call(request.model)),
+                "messages",
+            )
+        else:
+            with pytest.raises(ExecutionFailure):
+                await saved_reply(
+                    provider.stream_messages(request, provider_call(request.model)),
+                    "messages",
+                )
+    if early_sse:
+        assert saved is not None
+        call = next(
+            block
+            for block in object_array(saved[0]["content"])
+            if block["type"] == "tool_use"
         )
-    call = next(
-        block
-        for block in object_array(saved[0]["content"])
-        if block["type"] == "tool_use"
-    )
-    assert call["input"] == {"pattern": "needle", "type": "py"}
-    assert len(bodies) == 2
-    assert "opaque-original" not in json.dumps(bodies[-1])
+        assert call["input"] == {"pattern": "needle", "type": "py"}
+        assert len(bodies) == 2
+        assert "opaque-original" not in json.dumps(bodies[-1])
+    else:
+        assert len(bodies) == 1
     assert all(NIM_TOOL_ARGUMENT_ALIASES_KEY not in body for body in bodies)
 
 
@@ -306,9 +322,15 @@ def _make_internal_server_error(message: str) -> openai.InternalServerError:
 @pytest.mark.asyncio
 async def test_init(provider_config: ProviderConfig) -> None:
     """Test provider initialization."""
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
-    ) as mock_openai:
+    with (
+        patch(
+            "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
+            wraps=AsyncOpenAI,
+        ) as mock_openai,
+        patch(
+            "free_claude_code.providers.openai_chat.provider.OpenAIChatTransport"
+        ) as mock_transport,
+    ):
         provider = NvidiaNimProvider(
             provider_config,
             admission=immediate_admission(),
@@ -319,6 +341,17 @@ async def test_init(provider_config: ProviderConfig) -> None:
             api_key="test_key",
             base_url="https://test.api.nvidia.com/v1",
         )
+        transport_args = mock_transport.call_args.kwargs
+        assert transport_args["first_frame_timeout_s"] == 45.0
+        behavior: object = transport_args["behavior"]
+        assert isinstance(behavior, NvidiaNimChatBehavior)
+        assert behavior.trace_request_payload is False
+        mock_openai.assert_called_once()
+        http_client_arg: object = mock_openai.call_args.kwargs["http_client"]
+        assert isinstance(http_client_arg, AsyncClient)
+        http_client = http_client_arg
+        assert len(http_client.event_hooks["request"]) == 1
+        await http_client.aclose()
 
 
 @pytest.mark.asyncio
@@ -342,6 +375,10 @@ async def test_init_uses_configurable_timeouts() -> None:
         assert timeout.read == 600.0
         assert timeout.write == 15.0
         assert timeout.connect == 5.0
+        http_client_arg: object = call_kwargs["http_client"]
+        assert isinstance(http_client_arg, AsyncClient)
+        http_client = http_client_arg
+        await http_client.aclose()
 
 
 @pytest.mark.asyncio
@@ -441,7 +478,7 @@ def test_responses_request_omits_sampling_defaults(
 
 
 @pytest.mark.asyncio
-async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
+async def test_reasoning_rejection_does_not_retry_same_model() -> None:
     request = alias_request()
     request.max_tokens = 64
     original = deepcopy(request.model_dump())
@@ -460,20 +497,20 @@ async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
         bodies,
         provider,
     ):
-        await saved_reply(
-            provider.stream_messages(
-                request,
-                provider_call(request.model, reasoning=ReasoningPolicy.prefer_off()),
-            ),
-            "messages",
-        )
+        with pytest.raises(ExecutionFailure):
+            await saved_reply(
+                provider.stream_messages(
+                    request,
+                    provider_call(
+                        request.model, reasoning=ReasoningPolicy.prefer_off()
+                    ),
+                ),
+                "messages",
+            )
 
-    assert len(bodies) == 2
+    assert len(bodies) == 1
     assert bodies[0]["reasoning_effort"] == "none"
-    assert "reasoning_effort" not in bodies[1]
-    assert all(
-        body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS for body in bodies
-    )
+    assert bodies[0]["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
     assert request.model_dump() == original
 
 
@@ -828,6 +865,78 @@ async def test_stream_messages_does_not_retry_unrelated_bad_request(
 
     assert mock_create.await_count == 1
     assert "Invalid request sent to provider" in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_replaces_rejected_image_before_failing_client_error(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    request = MessagesRequest.model_validate(
+        {
+            "model": "text-only-model",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/png",
+                                "data": "YQ==",
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="I cannot see the image.", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=3)
+
+    async def answered() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    mock_create.side_effect = [
+        _make_bad_request_error("This model does not support image input"),
+        SDKStreamDouble(answered()),
+    ]
+    frames = [
+        frame
+        async for chunk in provider.stream_messages(
+            request, provider_call(request.model, reasoning=REASONING_OFF)
+        )
+        for frame in chunk.frames
+    ]
+
+    assert mock_create.await_count == 2
+    assert len(frames) > 0
+    first_messages = cast(
+        list[JsonObject], mock_create.call_args_list[0].kwargs["messages"]
+    )
+    second_messages = cast(
+        list[JsonObject], mock_create.call_args_list[1].kwargs["messages"]
+    )
+    first_content = first_messages[0]["content"]
+    assert isinstance(first_content, list)
+    assert isinstance(first_content[0], dict)
+    assert first_content[0]["type"] == "image_url"
+    assert second_messages[0]["content"] == [
+        {
+            "type": "text",
+            "text": (
+                "[image omitted: this model cannot accept image input. "
+                "Tell the user the image was not seen.]"
+            ),
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -1287,7 +1396,7 @@ async def test_stream_messages_task_tool_preserves_background_true(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_retries_without_reasoning_content(
+async def test_stream_messages_does_not_retry_reasoning_content_error(
     nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
     nim_provider, mock_create = nim_chat
@@ -1335,21 +1444,66 @@ async def test_stream_messages_retries_without_reasoning_content(
 
     mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-    events = [
-        frame
-        async for e in nim_provider.stream_messages(req, provider_call(req.model))
-        for frame in e.frames
-    ]
+    with pytest.raises(ExecutionFailure):
+        [
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
-    assert mock_create.await_count == 2
+    assert mock_create.await_count == 1
     first_call = mock_create.await_args_list[0].kwargs
-    second_call = mock_create.await_args_list[1].kwargs
     assert first_call["messages"][0]["reasoning_content"] == "Need the tool."
-    assert "reasoning_content" not in second_call["messages"][0]
-    assert "Need the tool." not in json.dumps(second_call)
-    assert second_call["messages"][0]["tool_calls"][0]["id"] == "toolu_reasoning"
-    assert any("Recovered" in event for event in events)
-    assert any("message_stop" in event for event in events)
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_does_not_retry_unsupported_reasoning_content(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    nim_provider, mock_create = nim_chat
+    req = make_request(
+        system=None,
+        messages=[
+            message(
+                "assistant",
+                [
+                    block(type="thinking", thinking="Need the tool."),
+                    block(
+                        type="tool_use",
+                        id="toolu_reasoning",
+                        name="echo_smoke",
+                        input={"value": "FCC_TOOL"},
+                    ),
+                ],
+            ),
+            message(
+                "user",
+                [
+                    block(
+                        type="tool_result",
+                        tool_use_id="toolu_reasoning",
+                        content="result",
+                    )
+                ],
+            ),
+        ],
+    )
+
+    error = _make_bad_request_error("Unsupported field: reasoning_content")
+
+    mock_create.side_effect = error
+
+    with pytest.raises(ExecutionFailure):
+        [
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
+
+    assert mock_create.await_count == 1
+    first_call = mock_create.await_args_list[0].kwargs
+    assert first_call["messages"][0]["reasoning_content"] == "Need the tool."
+    assert first_call["messages"][0]["tool_calls"][0]["id"] == "toolu_reasoning"
 
 
 @pytest.mark.asyncio

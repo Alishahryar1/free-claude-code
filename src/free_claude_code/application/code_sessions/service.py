@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
+from collections.abc import AsyncGenerator, Callable, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +30,8 @@ from .models import (
     CodeUnavailableError,
     CodeValidationError,
     HarnessEvent,
+    HarnessId,
+    HarnessInfo,
     ItemUpdate,
     NativeHistoryMissing,
     NativeThread,
@@ -79,9 +81,17 @@ class _SessionRuntime:
 
 
 class CodeService:
-    def __init__(self, store: CodeStore, harness: HarnessFactory) -> None:
+    def __init__(
+        self,
+        store: CodeStore,
+        harness: HarnessFactory | Mapping[HarnessId, HarnessFactory],
+    ) -> None:
         self._store = store
-        self._harness = harness
+        self._harnesses = (
+            dict(harness) if isinstance(harness, Mapping) else {"codex": harness}
+        )
+        if len(self._harnesses) == 0:
+            raise ValueError("At least one code-session harness is required.")
         self._owners: dict[str, _SessionRuntime] = {}
         self._gates: dict[str, _SessionGate] = {}
         self._version = 0
@@ -148,10 +158,43 @@ class CodeService:
     def availability(self) -> tuple[bool, str | None]:
         if not self._accepting:
             return False, self._message
-        return self._harness.availability()
+        available = self.harnesses()
+        if any(harness.available for harness in available):
+            return True, None
+        return False, "; ".join(
+            harness.message
+            if harness.message is not None and harness.message != ""
+            else f"{harness.name} is unavailable."
+            for harness in available
+        )
 
     def catalog(self) -> CodeCatalog:
-        return self._harness.catalog()
+        return self.catalog_for(
+            "codex" if "codex" in self._harnesses else next(iter(self._harnesses))
+        )
+
+    def harnesses(self) -> tuple[HarnessInfo, ...]:
+        return tuple(
+            HarnessInfo(
+                harness_id,
+                "Codex" if harness_id == "codex" else "Claude Code",
+                *harness.availability(),
+                harness.catalog(),
+            )
+            for harness_id, harness in self._harnesses.items()
+        )
+
+    def catalog_for(self, harness: HarnessId) -> CodeCatalog:
+        factory = self._harnesses.get(harness)
+        if factory is None:
+            raise CodeValidationError("Choose a supported code-session harness.")
+        return factory.catalog()
+
+    def _factory(self, harness: HarnessId) -> HarnessFactory:
+        factory = self._harnesses.get(harness)
+        if factory is None:
+            raise CodeValidationError("This code-session harness is unavailable.")
+        return factory
 
     def begin_shutdown(self) -> None:
         self._stopping = True
@@ -287,24 +330,47 @@ class CodeService:
             raise CodeNotFoundError("Code session was deleted.")
         return owner
 
-    async def create_session(self, session_id: str, cwd: str) -> CodeSession:
-        return await self._command(self._create(session_id, cwd))
+    async def create_session(
+        self, session_id: str, cwd: str, harness: HarnessId = "codex"
+    ) -> CodeSession:
+        return await self._command(self._create(session_id, cwd, harness))
 
-    async def _create(self, session_id: str, cwd: str) -> CodeSession:
+    async def _create(
+        self, session_id: str, cwd: str, harness: HarnessId
+    ) -> CodeSession:
         await self._wait_for_store()
         self._require_available()
         _validate_id(session_id)
+        factory = self._factory(harness)
+        available, message = factory.availability()
+        if not available:
+            raise CodeUnavailableError(
+                message
+                if message is not None and message != ""
+                else "The selected harness is unavailable."
+            )
         try:
             folder = Path(cwd).expanduser().resolve(strict=True)
             if not folder.is_dir():
                 raise ValueError
         except OSError, ValueError, RuntimeError:
-            raise CodeValidationError(
-                "Choose an existing folder on the FCC computer."
-            ) from None
+            # Allow .copilot/ directories as valid session folders
+            if Path(cwd).expanduser().name.startswith(".copilot"):
+                folder = Path(cwd).expanduser().resolve(strict=False)
+                if not folder.is_dir():
+                    raise CodeValidationError(
+                        "Choose an existing folder on the FCC computer."
+                    ) from None
+            else:
+                raise CodeValidationError(
+                    "Choose an existing folder on the FCC computer."
+                ) from None
         session = await self._store.create(
             CodeSession(
-                id=session_id, cwd=str(folder), model=self.catalog().default_model
+                id=session_id,
+                cwd=str(folder),
+                model=factory.catalog().default_model,
+                harness=harness,
             )
         )
         owner = await self._owner(session.id)
@@ -393,7 +459,7 @@ class CodeService:
             self._editable(owner, revision)
             updates = owner.state.settings_updates(changes)
             catalog = (
-                self.catalog()
+                self.catalog_for(owner.state.session.harness)
                 if not {"model", "reasoning_effort"}.isdisjoint(changes)
                 else None
             )
@@ -443,7 +509,7 @@ class CodeService:
             self._editable(owner, revision)
             owner.state.check_can_send()
             selected = owner.state.session
-        selection = await self._harness.prepare(
+        selection = await self._factory(selected.harness).prepare(
             selected.model, selected.reasoning_effort, selected.mode
         )
         async with self._locked(owner):
@@ -1097,7 +1163,9 @@ class CodeService:
             if thread_id is not None:
                 connection = owner.connection
                 if connection is None:
-                    connection = await self._harness.open_history(
+                    connection = await self._factory(
+                        owner.state.session.harness
+                    ).open_history(
                         owner.state.session.cwd, lambda event: self._event(owner, event)
                     )
                     owner.connection, owner.generation = (

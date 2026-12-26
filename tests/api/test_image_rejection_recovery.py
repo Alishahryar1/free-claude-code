@@ -197,8 +197,6 @@ def test_rejected_image_is_replaced_by_a_note_and_remembered(
     for response in (first, second):
         assert response.status_code == 200, response.text
         assert "I cannot see the image." in response.text
-    # The rejected request is retried with the note; the next request for the
-    # same model is sent with the note from the start.
     assert [image_sent(request) for request in requests] == [True, False, False]
     assert [note_sent(request) for request in requests] == [False, True, True]
 

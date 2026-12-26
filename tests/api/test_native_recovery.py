@@ -146,7 +146,7 @@ def test_only_leading_pings_then_all_candidates_fail_returns_json_error() -> Non
     assert response.headers["x-should-retry"] == "false"
     assert response.json()["error"]["type"] == "overloaded_error"
     assert "upstream-evidence" in response.text
-    assert calls == ["primary", "primary", "backup", "backup"]
+    assert calls == ["primary", "backup", "backup"]
     assert all(wire.closed for wire in wires)
     assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
@@ -235,7 +235,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
             assert response.json()["error"]["type"] == "api_error"
             assert "No message started" in response.json()["error"]["message"]
             assert response.headers["x-should-retry"] == "false"
-        assert len(calls) == (1 if disconnect else 4)
+        assert len(calls) == (1 if disconnect else 3)
         assert len(wires) == len(calls)
         assert all(wire.closed for wire in wires)
         assert manager.active_leases_by_generation() == {}

@@ -129,6 +129,7 @@ def extract_claude_session_id_from_headers(headers: Mapping[str, str]) -> str | 
     """Best-effort session id forwarded by Claude Code / SDK via HTTP."""
     lowered = {k.lower(): v for k, v in headers.items()}
     for key in (
+        "x-claude-code-session-id",
         "anthropic-session-id",
         "x-anthropic-session-id",
         "claude-session-id",
