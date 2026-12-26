@@ -149,7 +149,8 @@ def is_text_media_type(media_type: str) -> bool:
 # PDF readers look for the header in the first 1024 bytes, not only at the start.
 # After the start it has to be a line of its own, because text can mention it.
 _PDF_HEADER = re.compile(
-    rb"\A(?:\xef\xbb\xbf)?\s*%PDF-\d\.\d|[\r\n]%PDF-\d\.\d[ \t]*[\r\n]"
+    rb"\A(?:\xef\xbb\xbf)?\s*%PDF-\d(?:\.\d|[ \t]*[\r\n])"
+    rb"|[\r\n]%PDF-\d\.\d[ \t]*[\r\n]"
 )
 _PDF_HEADER_WINDOW_BYTES = 1024
 # Binary Netpbm images (PBM, PGM, PPM, PAM) have an ASCII header, and their
