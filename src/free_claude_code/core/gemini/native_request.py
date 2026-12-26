@@ -150,7 +150,10 @@ def apply_reasoning(
         thinking["thinkingLevel"] = (
             "MINIMAL"
             if policy.control is ReasoningControl.OFF
-            or policy.effort is ReasoningEffort.MINIMAL
+            or (
+                policy.effort is ReasoningEffort.MINIMAL
+                and policy.budget_tokens is None
+            )
             else "HIGH"
         )
 

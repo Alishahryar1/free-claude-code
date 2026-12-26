@@ -74,6 +74,10 @@ async def test_fcc_effort_uses_shared_budget_on_every_ingress(
         (ReasoningPolicy.on(effort=ReasoningEffort.MINIMAL), "MINIMAL"),
         (ReasoningPolicy.on(effort=ReasoningEffort.MEDIUM), "HIGH"),
         (ReasoningPolicy.on(budget_tokens=777), "HIGH"),
+        (
+            ReasoningPolicy.on(effort=ReasoningEffort.MINIMAL, budget_tokens=777),
+            "HIGH",
+        ),
     ],
 )
 async def test_gemma_4_gets_a_thinking_level_instead_of_a_budget(
