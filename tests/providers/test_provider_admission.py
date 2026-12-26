@@ -25,6 +25,8 @@ from free_claude_code.providers.admission import (
     ProviderOperationKind,
 )
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
+from free_claude_code.providers.endpoint import RequestEndpoint
+from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from free_claude_code.providers.stream_recovery import TruncatedProviderStreamError
@@ -1355,3 +1357,75 @@ async def test_provider_controllers_do_not_share_recovery_state() -> None:
     probe = await open_generation_attempt(first_execution)
     await probe.accept()
     await probe.aclose()
+
+
+class _ResolvedEndpoint:
+    def __init__(self) -> None:
+        self._endpoint = HttpEndpoint(base_url="https://provider.test", headers={})
+
+    async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
+        return self._endpoint
+
+
+@pytest.mark.asyncio
+async def test_reset_recovery_clears_cooldown_for_a_reconnected_credential(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = admission_controller(max_delay=60)
+    first = await open_generation_attempt(controller.start_execution(model="primary"))
+    try:
+        cooldown = http_status_error(429, retry_after="3600")
+        decision = await first.fail(cooldown)
+        assert not decision.retry_allowed
+        await first.aclose()
+        with pytest.raises(ProviderRecoveryExhausted):
+            await open_generation_attempt(controller.start_execution(model="primary"))
+        controller.reset_recovery()
+        reopened = await open_generation_attempt(
+            controller.start_execution(model="primary")
+        )
+        await reopened.accept()
+        await reopened.aclose()
+    finally:
+        controller.close()
+
+
+@pytest.mark.asyncio
+async def test_stale_resolved_epoch_does_not_open_cooldown_after_reset(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = admission_controller(max_delay=60)
+    stale = controller.start_execution(model="primary")
+    await stale.resolve_credential(RequestEndpoint(_ResolvedEndpoint()))
+    controller.reset_recovery()
+    attempt = await open_generation_attempt(stale)
+    try:
+        decision = await attempt.fail(http_status_error(429, retry_after="3600"))
+        assert decision.retry_allowed
+        await attempt.aclose()
+        fresh = await open_generation_attempt(
+            controller.start_execution(model="primary")
+        )
+        await fresh.accept()
+        await fresh.aclose()
+    finally:
+        controller.close()
+
+
+@pytest.mark.asyncio
+async def test_current_resolved_epoch_opens_cooldown_after_reset(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = admission_controller(max_delay=60)
+    controller.reset_recovery()
+    fresh = controller.start_execution(model="primary")
+    await fresh.resolve_credential(RequestEndpoint(_ResolvedEndpoint()))
+    attempt = await open_generation_attempt(fresh)
+    try:
+        decision = await attempt.fail(http_status_error(429, retry_after="3600"))
+        assert not decision.retry_allowed
+        await attempt.aclose()
+        with pytest.raises(ProviderRecoveryExhausted):
+            await open_generation_attempt(controller.start_execution(model="primary"))
+    finally:
+        controller.close()

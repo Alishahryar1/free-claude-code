@@ -56,6 +56,10 @@ class SourceRecoveryState:
         self._handoff_blocked = False
 
     @property
+    def execution(self) -> ProviderExecution:
+        return self._execution
+
+    @property
     def can_handoff(self) -> bool:
         return not self._handoff_blocked and len(self._pending_reasoning) == 0
 

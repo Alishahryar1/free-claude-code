@@ -124,7 +124,7 @@ class OpenAICodexProvider(BaseProvider):
                 scope: ProviderAttemptScope | None = None
                 try:
                     client = request_client.for_endpoint(
-                        self._client, await endpoint.resolve()
+                        self._client, await execution.resolve_credential(endpoint)
                     )
                     attempt = await execution.open_attempt(
                         ProviderOperationKind.MODEL_DISCOVERY

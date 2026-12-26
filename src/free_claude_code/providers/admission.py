@@ -26,6 +26,8 @@ from free_claude_code.core.trace import trace_event
 from free_claude_code.providers.admission_capacity import ProviderCapacityLimiter
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.canonical_failures import ProviderFailureOverride
+from free_claude_code.providers.endpoint import RequestEndpoint
+from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from free_claude_code.providers.recovery_policy import (
@@ -158,6 +160,7 @@ class ProviderExecution:
         self._failure: Exception | None = None
         self._state = ProviderExecutionState.ACTIVE
         self._delivery = current_stream_delivery()
+        self._resolved_epoch: int | None = None
 
     @property
     def delivery(self) -> StreamDeliveryState | None:
@@ -222,6 +225,20 @@ class ProviderExecution:
     @property
     def has_active_attempt(self) -> bool:
         return self._active_claim is not None
+
+    @property
+    def resolved_recovery_epoch(self) -> int | None:
+        """Recovery epoch recorded when the credential was last resolved."""
+        return self._resolved_epoch
+
+    async def resolve_credential(self, endpoint: RequestEndpoint) -> HttpEndpoint:
+        """Resolve the endpoint token, remembering the recovery epoch it belongs to.
+
+        A credential resolved before an OAuth reconnect keeps its old epoch, so
+        a late 429 from it does not cool down the new account.
+        """
+        self._resolved_epoch = self._gate.recovery_epoch
+        return await endpoint.resolve()
 
     async def open_attempt(
         self,
@@ -372,6 +389,7 @@ class ProviderExecution:
 class _GatePermit:
     generation: int | None
     probe: bool
+    recovery_epoch: int
 
 
 @dataclass(slots=True)
@@ -635,6 +653,10 @@ class ProviderAdmissionController:
             api_key_number=api_key_number,
         )
 
+    def reset_recovery(self) -> None:
+        """Discard stale recovery after a successful interactive credential replacement."""
+        self._gate.reset_recovery()
+
     def close(self) -> None:
         self._gate.close()
 
@@ -665,6 +687,12 @@ class _RecoveryGate:
         self._closed = False
         self._episodes: dict[str | None, _RecoveryEpisode] = {}
         self._next_generation = 1
+        self._recovery_epoch = 0
+
+    @property
+    def recovery_epoch(self) -> int:
+        """Epoch bumped whenever stale recovery is discarded."""
+        return self._recovery_epoch
 
     async def acquire(self, execution: ProviderExecution) -> _GatePermit:
         """Only consume capacity for a permit that is still current."""
@@ -693,7 +721,9 @@ class _RecoveryGate:
             changed = self._changed
             episode = self._episodes.get(execution.model)
             if episode is None:
-                return _GatePermit(generation=None, probe=False)
+                return _GatePermit(
+                    generation=None, probe=False, recovery_epoch=self._recovery_epoch
+                )
             if episode.terminal_until is not None:
                 failure = episode.failure()
                 execution.fail(failure)
@@ -766,7 +796,11 @@ class _RecoveryGate:
             attempt=execution.attempts_started + 1,
             max_attempts=execution.max_attempts,
         )
-        return _GatePermit(generation=episode.generation, probe=True)
+        return _GatePermit(
+            generation=episode.generation,
+            probe=True,
+            recovery_epoch=self._recovery_epoch,
+        )
 
     def _permit_is_current(
         self,
@@ -843,6 +877,13 @@ class _RecoveryGate:
         status: int | None,
     ) -> None:
         """Apply what recovery policy decides about one retryable failure."""
+        # A 429 for a token resolved before a reconnect must not open recovery
+        # for the new account; a failure of a current-epoch token still cools down.
+        epoch = execution.resolved_recovery_epoch
+        if epoch is None:
+            epoch = permit.recovery_epoch
+        if epoch != self._recovery_epoch:
+            return
         self._maintain_idle_episodes()
         episode = self._episodes.get(execution.model)
         probing = self._matching_probe(execution, permit) is not None
@@ -1145,6 +1186,13 @@ class _RecoveryGate:
         self._expiry_timer = None
         self._expiry_deadline = None
         self._maintain_idle_episodes()
+
+    def reset_recovery(self) -> None:
+        """Discard stale recovery after a successful interactive credential replacement."""
+        # Bumping the epoch marks every token resolved before this point stale.
+        self._recovery_epoch += 1
+        self._episodes.clear()
+        self._notify_recovery_waiters()
 
     def close(self) -> None:
         """Release recovery state after the controller's runtimes have drained."""

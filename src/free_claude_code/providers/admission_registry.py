@@ -48,6 +48,15 @@ class ProviderAdmissionRegistry:
             )
         return controllers[credential]
 
+    def reset_recovery(self, provider_id: str, *, api_key: str | None = None) -> None:
+        """Discard recovery episodes for a successfully reconnected provider."""
+        credential = (
+            sha256(api_key.encode()).digest() if api_key not in (None, "") else None
+        )
+        controller = self._controllers.get(provider_id, {}).get(credential)
+        if controller is not None:
+            controller.reset_recovery()
+
     def reconfigure(self, limits: ProviderAdmissionLimits) -> None:
         """Publish validated limits without yielding to waiting requests."""
         self._limits = limits
