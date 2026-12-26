@@ -1,12 +1,10 @@
 """Pure FastAPI application factory."""
 
+import math
 from collections.abc import Sequence
 
 from fastapi import FastAPI, Request, Response
-from fastapi.exception_handlers import (
-    http_exception_handler,
-    request_validation_exception_handler,
-)
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from loguru import logger
@@ -27,7 +25,11 @@ from free_claude_code.core.diagnostics import (
     safe_exception_message,
 )
 from free_claude_code.core.gemini import gemini_error_payload
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import (
+    JsonValue,
+    is_list_or_tuple,
+    is_wire_mapping,
+)
 from free_claude_code.core.openai_responses import openai_error_payload
 from free_claude_code.core.trace import (
     extract_claude_session_id_from_headers,
@@ -55,6 +57,23 @@ from .validation_log import summarize_request_validation_body
 def _public_http_error_message(detail: object) -> str:
     """Convert FastAPI's JSON detail to the message expected by generation clients."""
     return str(detail)
+
+
+def _json_safe_validation_value(value: object) -> JsonValue:
+    """Replace non-finite floats so a 422 detail can be serialized as JSON."""
+    if value is None or isinstance(value, bool | int | str):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else "<non-finite>"
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    if is_list_or_tuple(value):
+        return [_json_safe_validation_value(item) for item in value]
+    if is_wire_mapping(value):
+        return {
+            str(key): _json_safe_validation_value(item) for key, item in value.items()
+        }
+    return str(value)
 
 
 def create_app(services: ApiServices) -> FastAPI:
@@ -168,7 +187,10 @@ def create_app(services: ApiServices) -> FastAPI:
                     ]
                 },
             )
-        return await request_validation_exception_handler(request, exc)
+        return JSONResponse(
+            status_code=422,
+            content={"detail": _json_safe_validation_value(errors)},
+        )
 
     @app.exception_handler(ApplicationError)
     async def application_error_handler(
