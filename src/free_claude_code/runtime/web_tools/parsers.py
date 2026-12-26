@@ -2,6 +2,7 @@
 
 import codecs
 import re
+import sys
 from html.parser import HTMLParser
 from typing import override
 from urllib.parse import parse_qs, urlparse
@@ -145,16 +146,52 @@ def is_text_media_type(media_type: str) -> bool:
     )
 
 
-def is_binary_body(body: bytes, encoding: str) -> bool:
-    """Return whether a body is a PDF or does not decode as text."""
-    if body.startswith(b"%PDF-"):
+# PDF readers look for the header in the first 1024 bytes, not only at the start.
+_PDF_HEADER = re.compile(rb"%PDF-\d")
+_PDF_HEADER_WINDOW_BYTES = 1024
+# Binary Netpbm images (PBM, PGM, PPM, PAM) have an ASCII header, and their
+# pixels can be bytes that decode as text.
+_NETPBM_HEADER = re.compile(
+    rb"P[456]\s+(?:#[^\r\n]*\s+)*\d+\s+\d+\s|P7\s+(?:#[^\r\n]*\s+)*WIDTH\s"
+)
+_SURROGATE = re.compile("[\ud800-\udfff]")
+_BYTE_ORDER_MARKS = {
+    "utf-16": (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE),
+    "utf-32": (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE),
+}
+
+
+def is_binary_body(body: bytes, encoding: str, *, truncated: bool = False) -> bool:
+    """Return whether a body is a PDF or Netpbm image, or does not decode as text.
+
+    ``truncated`` says the body was cut at the size cap, so its last character
+    may be incomplete.
+    """
+    if _PDF_HEADER.search(body[:_PDF_HEADER_WINDOW_BYTES]) is not None:
         return True
+    if _NETPBM_HEADER.match(body) is not None:
+        return True
+    marks = _BYTE_ORDER_MARKS.get(encoding)
+    if marks is not None and not body.startswith(marks):
+        # bytes.decode() assumes the native order without a byte order mark; the
+        # incremental decoder raises instead unless its name says the order.
+        encoding = f"{encoding}-{'le' if sys.byteorder == 'little' else 'be'}"
     try:
-        # The body may be cut at the size cap, so allow an incomplete last character.
-        text = codecs.getincrementaldecoder(encoding)().decode(body)
+        text = codecs.getincrementaldecoder(encoding)().decode(
+            body, final=not truncated
+        )
     except UnicodeError:
         return True
-    return "\0" in text
+    return "\0" in text or _SURROGATE.search(text) is not None
+
+
+def decode_text(body: bytes, encoding: str) -> str:
+    """Decode a body, with U+FFFD for whatever is not valid text.
+
+    Codecs such as utf-7 and unicode_escape can return lone surrogates even with
+    ``errors="replace"``, and those cannot be encoded in a JSON response.
+    """
+    return _SURROGATE.sub("\ufffd", body.decode(encoding, errors="replace"))
 
 
 def text_encoding(charset: str | None) -> str:

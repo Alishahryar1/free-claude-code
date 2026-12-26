@@ -1,6 +1,7 @@
 """Outbound request, parsing, and resource ownership with no network access."""
 
 import asyncio
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Mapping
 from types import SimpleNamespace
 from typing import override
@@ -15,11 +16,14 @@ from free_claude_code.core.web_tools import WebSearchResult
 from free_claude_code.runtime.web_tools import client as web_client
 from free_claude_code.runtime.web_tools.parsers import (
     declared_html_charset,
+    decode_text,
     is_binary_body,
     is_text_media_type,
     text_encoding,
 )
 from tests.assertions import cancel_and_assert_cancelled
+
+_NATIVE_ORDER = "le" if sys.byteorder == "little" else "be"
 
 
 def _httpx_clients(
@@ -359,6 +363,20 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             "",
         ),
         (
+            {"content-type": "application/octet-stream; charset=utf-16"},
+            "utf-16",
+            "text".encode(f"utf-16-{_NATIVE_ORDER}"),
+            "https://8.8.8.8/",
+            "text",
+        ),
+        (
+            {"content-type": "text/plain; charset=unicode_escape"},
+            "unicode_escape",
+            rb"a\ud800b",
+            "https://8.8.8.8/",
+            "a\ufffdb",
+        ),
+        (
             {"content-type": "text/plain"},
             None,
             '<meta charset="iso-8859-1"> caf\u00e9'.encode(),
@@ -446,17 +464,45 @@ def test_is_text_media_type(media_type: str, expected: bool) -> None:
     [
         (b"", "utf-8", False),
         (b"#EXTM3U\n", "utf-8", False),
-        ("caf\u00e9".encode()[:-1], "utf-8", False),
+        ("caf\u00e9".encode()[:-1], "utf-8", True),
         ("caf\u00e9".encode("latin-1") + b"\n", "utf-8", True),
         ("caf\u00e9".encode("latin-1"), "latin-1", False),
         ("text".encode("utf-16"), "utf-16", False),
+        ("text".encode("utf-32"), "utf-32", False),
+        ("text".encode(f"utf-16-{_NATIVE_ORDER}"), "utf-16", False),
+        ("text".encode(f"utf-32-{_NATIVE_ORDER}"), "utf-32", False),
+        (rb"\u0041", "unicode_escape", False),
+        (rb"\ud800", "unicode_escape", True),
         (b"PK\x03\x04\x00\x00", "utf-8", True),
         (b"PK\x03\x04\x00\x00", "latin-1", True),
         (b"%PDF-1.4\n", "utf-8", True),
+        (b"\n%PDF-1.4\n", "utf-8", True),
+        (b" " * 1024 + b"%PDF-1.4\n", "utf-8", False),
+        (b"P4\n16 2\nUUUU", "utf-8", True),
+        (b"P6\n# made by hand\n1 1\n255\nUUU", "utf-8", True),
+        (b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 255\nENDHDR\nU", "utf-8", True),
+        (b"P1\n2 2\n0 1\n1 0\n", "utf-8", False),
+        (b"P4 is a build of Perforce\n", "utf-8", False),
     ],
 )
 def test_is_binary_body(body: bytes, encoding: str, expected: bool) -> None:
     assert is_binary_body(body, encoding) is expected
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_is_binary_body_allows_a_character_cut_at_the_size_cap(encoding: str) -> None:
+    body = "caf\u00e9".encode(encoding)[:-1]
+
+    assert is_binary_body(body, encoding, truncated=True) is False
+    assert is_binary_body(body, encoding) is True
+
+
+@pytest.mark.parametrize("encoding", ["unicode_escape", "utf-7"])
+def test_decode_text_returns_no_lone_surrogates(encoding: str) -> None:
+    body = {"unicode_escape": rb"a\ud800b", "utf-7": b"a+2AA-b"}[encoding]
+    assert "\ud800" in body.decode(encoding, errors="replace")
+
+    assert decode_text(body, encoding) == "a\ufffdb"
 
 
 @pytest.mark.parametrize(

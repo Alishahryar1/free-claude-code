@@ -34,6 +34,7 @@ from .parsers import (
     HTMLTextParser,
     SearchResultParser,
     declared_html_charset,
+    decode_text,
     is_binary_body,
     is_text_media_type,
     text_encoding,
@@ -212,7 +213,10 @@ class HTTPWebToolsClient:
                     encoding = text_encoding(charset)
                     media_type = content_type.partition(";")[0].strip().lower()
                     if not is_text_media_type(media_type) and is_binary_body(
-                        body_bytes, encoding
+                        body_bytes,
+                        encoding,
+                        truncated=len(body_bytes)
+                        >= constants.MAX_WEB_FETCH_RESPONSE_BYTES,
                     ):
                         raise WebFetchUnsupportedContentType(
                             media_type.encode("ascii", "replace").decode("ascii")
@@ -222,7 +226,7 @@ class HTTPWebToolsClient:
 
             break
 
-        text = body_bytes.decode(encoding, errors="replace")
+        text = decode_text(body_bytes, encoding)
         title = final_url
         data = text
         if "html" in content_type.lower():
