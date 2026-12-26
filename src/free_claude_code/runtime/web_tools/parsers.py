@@ -147,12 +147,17 @@ def is_text_media_type(media_type: str) -> bool:
 
 
 # PDF readers look for the header in the first 1024 bytes, not only at the start.
-_PDF_HEADER = re.compile(rb"%PDF-\d")
+# After the start it has to be a line of its own, because text can mention it.
+_PDF_HEADER = re.compile(
+    rb"\A(?:\xef\xbb\xbf)?\s*%PDF-\d|[\r\n]%PDF-\d\.\d[ \t]*[\r\n]"
+)
 _PDF_HEADER_WINDOW_BYTES = 1024
 # Binary Netpbm images (PBM, PGM, PPM, PAM) have an ASCII header, and their
-# pixels can be bytes that decode as text.
+# pixels can be bytes that decode as text. A comment runs to the end of its line,
+# so there is only one way to split a run of comments and no backtracking.
 _NETPBM_HEADER = re.compile(
-    rb"P[456]\s+(?:#[^\r\n]*\s+)*\d+\s+\d+\s|P7\s+(?:#[^\r\n]*\s+)*WIDTH\s"
+    rb"P[456]\s+(?:#[^\r\n]*[\r\n]\s*)*\d+\s+\d+\s"
+    rb"|P7\s+(?:#[^\r\n]*[\r\n]\s*)*WIDTH\s"
 )
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _BYTE_ORDER_MARKS = {
@@ -182,16 +187,27 @@ def is_binary_body(body: bytes, encoding: str, *, truncated: bool = False) -> bo
         )
     except UnicodeError:
         return True
-    return "\0" in text or _SURROGATE.search(text) is not None
+    return "\0" in text or _SURROGATE.search(_join_surrogate_pairs(text)) is not None
+
+
+def _join_surrogate_pairs(text: str) -> str:
+    """Turn surrogate pairs into the characters they stand for; lone ones stay."""
+    if _SURROGATE.search(text) is None:
+        return text
+    return text.encode("utf-16-le", "surrogatepass").decode(
+        "utf-16-le", "surrogatepass"
+    )
 
 
 def decode_text(body: bytes, encoding: str) -> str:
     """Decode a body, with U+FFFD for whatever is not valid text.
 
-    Codecs such as utf-7 and unicode_escape can return lone surrogates even with
-    ``errors="replace"``, and those cannot be encoded in a JSON response.
+    Codecs such as utf-7 and unicode_escape can return surrogates even with
+    ``errors="replace"``. A pair is one character; a lone one cannot be encoded in
+    a JSON response.
     """
-    return _SURROGATE.sub("\ufffd", body.decode(encoding, errors="replace"))
+    text = _join_surrogate_pairs(body.decode(encoding, errors="replace"))
+    return _SURROGATE.sub("\ufffd", text)
 
 
 def text_encoding(charset: str | None) -> str:

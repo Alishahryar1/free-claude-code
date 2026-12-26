@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Mapping
 from types import SimpleNamespace
 from typing import override
@@ -473,13 +474,20 @@ def test_is_text_media_type(media_type: str, expected: bool) -> None:
         ("text".encode(f"utf-32-{_NATIVE_ORDER}"), "utf-32", False),
         (rb"\u0041", "unicode_escape", False),
         (rb"\ud800", "unicode_escape", True),
+        (rb"\ud83d\ude00", "unicode_escape", False),
+        (rb"\ude00\ud83d", "unicode_escape", True),
         (b"PK\x03\x04\x00\x00", "utf-8", True),
         (b"PK\x03\x04\x00\x00", "latin-1", True),
         (b"%PDF-1.4\n", "utf-8", True),
         (b"\n%PDF-1.4\n", "utf-8", True),
+        (b"\xef\xbb\xbf%PDF-1.4\n", "utf-8", True),
+        (b"HTTP/1.1 200 OK\r\n%PDF-1.4\r\n", "utf-8", True),
+        (b"# Notes\n\nA file starts with %PDF-1.4 and a comment.\n", "utf-8", False),
+        (b"# Notes\n\n%PDF-1.4 is the header of a file.\n", "utf-8", False),
         (b" " * 1024 + b"%PDF-1.4\n", "utf-8", False),
         (b"P4\n16 2\nUUUU", "utf-8", True),
         (b"P6\n# made by hand\n1 1\n255\nUUU", "utf-8", True),
+        (b"P6\n#\n# two comments\n\n1 1\n255\nUUU", "utf-8", True),
         (b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 255\nENDHDR\nU", "utf-8", True),
         (b"P1\n2 2\n0 1\n1 0\n", "utf-8", False),
         (b"P4 is a build of Perforce\n", "utf-8", False),
@@ -487,6 +495,19 @@ def test_is_text_media_type(media_type: str, expected: bool) -> None:
 )
 def test_is_binary_body(body: bytes, encoding: str, expected: bool) -> None:
     assert is_binary_body(body, encoding) is expected
+
+
+@pytest.mark.parametrize("magic", [b"P6", b"P7"])
+@pytest.mark.parametrize("filler", [b"# ", b"#\n", b"# a\n ", b" ", b"1", b"1 "])
+def test_is_binary_body_is_fast_for_a_long_netpbm_like_header(
+    magic: bytes, filler: bytes
+) -> None:
+    body = magic + b"\n" + filler * 50_000 + b"x"
+    started = time.perf_counter()
+
+    _ = is_binary_body(body, "utf-8")
+
+    assert time.perf_counter() - started < 5
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
@@ -503,6 +524,12 @@ def test_decode_text_returns_no_lone_surrogates(encoding: str) -> None:
     assert "\ud800" in body.decode(encoding, errors="replace")
 
     assert decode_text(body, encoding) == "a\ufffdb"
+
+
+def test_decode_text_joins_surrogate_pairs() -> None:
+    body = rb"a\ud83d\ude00b\ud83d"
+
+    assert decode_text(body, "unicode_escape") == "a\U0001f600b\ufffd"
 
 
 @pytest.mark.parametrize(
