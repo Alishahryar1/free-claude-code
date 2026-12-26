@@ -104,6 +104,7 @@ HARNESS_NAMES = (
     "grok",
     "muse",
     "aider",
+    "atomcode",
 )
 _VERSION = re.compile(
     r"(?<![\w./\\])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?![\w./\\+-])"

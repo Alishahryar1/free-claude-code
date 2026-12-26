@@ -55,6 +55,7 @@ class LaunchCapture:
             "grok": '{"currentVersion":"1.0.5"}',
             "muse": "Muse Code 1.0.3 (1.0.3-R2198.1)",
             "agy": "1.5.9",
+            "atomcode": "atomcode 5.3.1 (unknown)",
         }
     )
 

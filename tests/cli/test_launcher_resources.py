@@ -15,7 +15,7 @@ from free_claude_code.harnesses.resources import LaunchResources
 from tests.cli.conftest import LaunchCapture
 from tests.cli.launchers import LAUNCHERS, launch
 
-FILE_LAUNCHERS = ("codex", "opencode", "cline", "hermes", "dsh", "aider")
+FILE_LAUNCHERS = ("codex", "opencode", "cline", "hermes", "dsh", "aider", "atomcode")
 
 
 @pytest.mark.parametrize("name", FILE_LAUNCHERS)

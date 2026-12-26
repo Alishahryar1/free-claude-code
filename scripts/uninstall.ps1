@@ -25,6 +25,7 @@ $FccCommands = @(
     "fcc-grok",
     "fcc-muse",
     "fcc-aider",
+    "fcc-atomcode",
     "fcc-agy",
     "fcc-doctor",
     "fcc-update",
