@@ -231,6 +231,13 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "tool-capable models across its EU-hosted model pools."
         ),
     },
+    "NODEHELIX_API_KEY": {
+        "label": "NodeHelix API Keys",
+        "description": (
+            "NodeHelix OpenAI-compatible gateway API key for nodehelix.io/api/v1. "
+            "Keys start with nh_sk_; create one at nodehelix.io/dashboard/ai."
+        ),
+    },
     "SCW_SECRET_KEY": {
         "label": "Scaleway API Keys",
         "description": (

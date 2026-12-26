@@ -383,6 +383,54 @@ def test_orcarouter_is_not_enabled_without_explicit_credential(
     assert config.provider_smoke_models() == []
 
 
+def test_nodehelix_provider_configuration_uses_documented_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_NODEHELIX", raising=False)
+    config = _smoke_config(
+        settings=_settings(
+            NODEHELIX_API_KEY="nh_sk_test-key",
+        )
+    )
+
+    assert config.has_provider_configuration("nodehelix")
+    models = config.provider_smoke_models()
+    assert [model.provider for model in models] == ["nodehelix"]
+    assert models[0].full_model == "nodehelix/deepseek-v4.1-flash"
+    assert models[0].source == "provider_default"
+
+
+def test_nodehelix_smoke_override_accepts_model_with_or_without_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        NODEHELIX_API_KEY="nh_sk_test-key",
+    )
+    for override in (
+        "deepseek-v4-pro",
+        "nodehelix/deepseek-v4-pro",
+    ):
+        monkeypatch.setenv("FCC_SMOKE_MODEL_NODEHELIX", override)
+        models = _smoke_config(settings=settings).provider_smoke_models()
+
+        assert [model.provider for model in models] == ["nodehelix"]
+        assert models[0].full_model == "nodehelix/deepseek-v4-pro"
+        assert models[0].source == "FCC_SMOKE_MODEL_NODEHELIX"
+
+
+def test_nodehelix_is_not_enabled_without_explicit_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_NODEHELIX", raising=False)
+    config = _smoke_config(
+        provider_matrix=frozenset({"nodehelix"}),
+        settings=_settings(NODEHELIX_API_KEY=""),
+    )
+
+    assert not config.has_provider_configuration("nodehelix")
+    assert config.provider_smoke_models() == []
+
+
 def test_xai_provider_smoke_uses_current_grok_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

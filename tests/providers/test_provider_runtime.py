@@ -29,6 +29,7 @@ from free_claude_code.config.provider_catalog import (
     LLM7_DEFAULT_BASE,
     MINIMAX_DEFAULT_BASE,
     NEBIUS_DEFAULT_BASE,
+    NODEHELIX_DEFAULT_BASE,
     OLLAMA_CLOUD_DEFAULT_BASE,
     OPPER_DEFAULT_BASE,
     ORCAROUTER_DEFAULT_BASE,
@@ -107,6 +108,7 @@ _BASE_ENV: dict[str, object] = {
     "NEBIUS_API_KEY": "test_nebius_key",
     "SCW_SECRET_KEY": "test_scw_key",
     "OPPER_API_KEY": "test_opper_key",
+    "NODEHELIX_API_KEY": "test_nodehelix_key",
     "CHUTES_API_KEY": "test_chutes_key",
     "FEATHERLESS_API_KEY": "test_featherless_key",
     "MISTRAL_API_KEY": "test_mistral_key",
@@ -1128,6 +1130,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "nebius": OpenAIChatProvider,
         "scaleway": OpenAIChatProvider,
         "opper": OpenAIChatProvider,
+        "nodehelix": OpenAIChatProvider,
         "chutes": OpenAIChatProvider,
         "featherless": OpenAIChatProvider,
         "azure_openai": OpenAIChatProvider,
@@ -1742,4 +1745,43 @@ def test_xkiro_requires_key_despite_public_catalog() -> None:
     with pytest.raises(ApplicationUnavailableError, match="XKIRO_API_KEY is not set"):
         _ = build_provider_config(
             PROVIDER_CATALOG["xkiro"], _make_settings(XKIRO_API_KEY=None)
+        )
+
+
+@pytest.mark.asyncio
+async def test_nodehelix_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["nodehelix"]
+    settings = _make_settings(
+        NODEHELIX_API_KEY="nh_sk_token",
+        NODEHELIX_PROXY="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "nodehelix",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "NodeHelix"
+    assert descriptor.website_url == "https://nodehelix.io/"
+    assert descriptor.logo_filename == "nodehelix.svg"
+    assert descriptor.credential_env == "NODEHELIX_API_KEY"
+    assert descriptor.credential_url == "https://nodehelix.io/dashboard/ai"
+    assert descriptor.default_base_url == NODEHELIX_DEFAULT_BASE
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "NODEHELIX_PROXY"
+    assert config.api_key == "nh_sk_token"
+    assert config.base_url == NODEHELIX_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+def test_nodehelix_requires_key_despite_public_catalog() -> None:
+    with pytest.raises(
+        ApplicationUnavailableError, match="NODEHELIX_API_KEY is not set"
+    ):
+        _ = build_provider_config(
+            PROVIDER_CATALOG["nodehelix"], _make_settings(NODEHELIX_API_KEY=None)
         )
