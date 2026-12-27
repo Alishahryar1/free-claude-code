@@ -485,6 +485,19 @@ _CASES = (
         "Provider requires payment or additional credits. Add credits or resolve billing.",
     ),
     _ClassificationCase(
+        "generic_openai_451",
+        lambda: _openai_status_error(
+            openai.APIStatusError,
+            status_code=451,
+            message="Unavailable For Legal Reasons",
+        ),
+        FailureKind.PERMISSION,
+        451,
+        False,
+        "Provider blocked access for legal reasons (HTTP 451). "
+        "Check your account permissions or region, or use another provider.",
+    ),
+    _ClassificationCase(
         "generic_openai_403",
         lambda: _openai_status_error(
             openai.APIStatusError,
@@ -619,6 +632,15 @@ _CASES = (
         402,
         False,
         "Provider requires payment or additional credits. Add credits or resolve billing.",
+    ),
+    _ClassificationCase(
+        "http_451_maps_legal_permission",
+        lambda: _http_status_error(451, "Unavailable For Legal Reasons"),
+        FailureKind.PERMISSION,
+        451,
+        False,
+        "Provider blocked access for legal reasons (HTTP 451). "
+        "Check your account permissions or region, or use another provider.",
     ),
     _ClassificationCase(
         "http_403_maps_permission",

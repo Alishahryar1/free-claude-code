@@ -15,6 +15,7 @@ from free_claude_code.cli.uvicorn_server import (
     uvicorn_log_config,
 )
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini.models import GeminiRequest
 from free_claude_code.core.gemini.native_request import native_gemini_body
 from free_claude_code.core.json_types import JsonObject, is_wire_dict
@@ -133,6 +134,31 @@ def test_generation_routes_use_the_selected_backend_and_release_lease(
     assert calls[0][0].model == "backend"
     assert calls[0][1].response_model == "public-model"
     assert provider_manager_for_app(app).active_leases_by_generation() == {}
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_provider_451_returns_permission_denied(prefix: str, streaming: bool) -> None:
+    provider, _ = fixture_provider()
+
+    async def fail(
+        request: GeminiRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        raise ExecutionFailure(
+            FailureKind.PERMISSION,
+            451,
+            "Provider blocked access for legal reasons (HTTP 451).",
+            False,
+        )
+        yield StreamOutput(("unreachable",))
+
+    provider.stream_gemini = fail
+    app = create_test_app(Settings(MODEL="groq/backend"), providers={"groq": provider})
+    suffix = "streamGenerateContent?alt=sse" if streaming else "generateContent"
+    with TestClient(app) as client:
+        response = client.post(f"{prefix}/model:{suffix}", json=body())
+    assert response.status_code == 451
+    assert response.json()["error"]["status"] == "PERMISSION_DENIED"
 
 
 @pytest.mark.parametrize("credential", ["header", "query", "bearer"])

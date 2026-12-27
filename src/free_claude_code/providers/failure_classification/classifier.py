@@ -35,6 +35,10 @@ _PERMISSION_MESSAGE = (
 _BILLING_MESSAGE = (
     "Provider requires payment or additional credits. Add credits or resolve billing."
 )
+_LEGAL_BLOCK_MESSAGE = (
+    "Provider blocked access for legal reasons (HTTP 451). "
+    "Check your account permissions or region, or use another provider."
+)
 _RATE_LIMIT_MESSAGE = "Provider rate limit reached. Please retry shortly."
 _INVALID_REQUEST_MESSAGE = "Invalid request sent to provider."
 _REQUEST_TOO_LARGE_MESSAGE = "Provider rejected the request as too large."
@@ -113,8 +117,11 @@ def _canonical(
         )
     if is_invalid_request(exc):
         return _INVALID_REQUEST
-    if reported_status(exc) == 413:
+    reported = reported_status(exc)
+    if reported == 413:
         return (FailureKind.INVALID_REQUEST, 413, False, _REQUEST_TOO_LARGE_MESSAGE)
+    if reported == 451:
+        return (FailureKind.PERMISSION, 451, False, _LEGAL_BLOCK_MESSAGE)
     if credential == 401:
         return (FailureKind.AUTHENTICATION, 401, False, _AUTHENTICATION_MESSAGE)
     if credential == 403:

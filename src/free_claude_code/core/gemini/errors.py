@@ -17,6 +17,7 @@ def gemini_error_payload(status_code: int, message: str) -> JsonObject:
         413: "RESOURCE_EXHAUSTED",
         422: "INVALID_ARGUMENT",
         429: "RESOURCE_EXHAUSTED",
+        451: "PERMISSION_DENIED",
         500: "INTERNAL",
         501: "UNIMPLEMENTED",
         502: "UNAVAILABLE",
