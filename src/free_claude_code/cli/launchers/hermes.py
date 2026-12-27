@@ -162,7 +162,7 @@ def _is_webapp_option(arg: str) -> bool:
         return False
     matches = [option for option in _WEBAPP_OPTIONS if option.startswith(name)]
     top_level_matches = [option for option in _KNOWN_OPTIONS if option.startswith(name)]
-    return len(matches) == 1 and not top_level_matches
+    return len(matches) == 1 and len(top_level_matches) == 0
 
 
 def _may_start_gateway(args: list[str]) -> bool:
