@@ -41,6 +41,7 @@ from .request_serialization import serialize_tool_result_content
 from .tool_results import (
     ToolResultText,
     decompose_tool_result_content,
+    document_text,
 )
 from .utils import set_if_not_none
 
@@ -460,6 +461,8 @@ class _OpenAIChatHistoryLedger:
                 )
             elif kind == "image":
                 parts.append(_openai_user_image_part(block))
+            elif kind == "document":
+                parts.append({"type": "text", "text": document_text(block)})
             elif kind == "tool_result":
                 self._add_user_content(parts)
                 parts = []
