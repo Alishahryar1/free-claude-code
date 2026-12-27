@@ -150,7 +150,7 @@ _WEBAPP_OPTIONS = (
 )
 
 
-def _is_webapp_option(arg: str) -> bool:
+def _is_unambiguous_webapp_option(arg: str) -> bool:
     if arg in {"-h", "--help"}:
         return True
     name = arg.split("=", 1)[0]
@@ -160,9 +160,22 @@ def _is_webapp_option(arg: str) -> bool:
         return True
     if len(name) <= 2:
         return False
-    matches = [option for option in _WEBAPP_OPTIONS if option.startswith(name)]
+    webapp_matches = [option for option in _WEBAPP_OPTIONS if option.startswith(name)]
     top_level_matches = [option for option in _KNOWN_OPTIONS if option.startswith(name)]
-    return len(matches) == 1 and len(top_level_matches) == 0
+    return len(webapp_matches) == 1 and len(top_level_matches) == 0
+
+
+def _is_webapp_option(arg: str, following: list[str]) -> bool:
+    if _is_unambiguous_webapp_option(arg):
+        return True
+    name = arg.split("=", 1)[0]
+    if "=" in arg or not name.startswith("--") or len(name) <= 2:
+        return False
+    webapp_matches = [option for option in _WEBAPP_OPTIONS if option.startswith(name)]
+    top_level_matches = [option for option in _KNOWN_OPTIONS if option.startswith(name)]
+    if len(webapp_matches) != 1 or len(top_level_matches) == 0:
+        return False
+    return len(following) > 0 and _is_unambiguous_webapp_option(following[0])
 
 
 def _may_start_gateway(args: list[str]) -> bool:
@@ -198,7 +211,7 @@ def _may_start_gateway(args: list[str]) -> bool:
                 if (
                     args[index] == "webapp"
                     and index + 1 < len(args)
-                    and _is_webapp_option(args[index + 1])
+                    and _is_webapp_option(args[index + 1], args[index + 2 :])
                 ):
                     break
                 index += 1

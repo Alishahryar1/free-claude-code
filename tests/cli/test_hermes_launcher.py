@@ -123,6 +123,8 @@ def test_hermes_help_launch_cleans_configuration(
             ],
             False,
         ),
+        (["--resume", "My", "webapp", "--ski", "--port", "8765"], True),
+        (["--resume", "My", "webapp", "--ski", "--status"], False),
         (["webapp"], True),
         (["webapp", "--status"], False),
         (["webapp", "--sta"], False),
