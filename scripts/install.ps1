@@ -688,37 +688,6 @@ function Test-ExistingCodingAgent {
     }
 }
 
-function Skip-BrokenCodingAgent {
-    param(
-        [string] $DisplayName,
-        [string] $Path,
-        [string] $Reason
-    )
-
-    $script:InstallStepOutcome = "Skipped"
-    $script:BrokenCodingAgents += $DisplayName
-    $message = "$DisplayName at '$Path' failed verification and was skipped. Installation will continue without it. $Reason"
-    Write-InstallLog $message
-    Write-Warning $message
-}
-
-function Test-ExistingCodingAgent {
-    param(
-        [string] $CommandName,
-        [string] $DisplayName
-    )
-
-    # An agent that was already broken must not block installing or updating FCC.
-    try {
-        Confirm-Application -CommandName $CommandName -DisplayName $DisplayName
-        return $true
-    }
-    catch {
-        Skip-BrokenCodingAgent -DisplayName $DisplayName -Path (Get-ApplicationCommand $CommandName).Source -Reason $_.Exception.Message
-        return $false
-    }
-}
-
 function Test-PiApplication {
     param($Command)
 

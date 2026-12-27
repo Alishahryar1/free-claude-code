@@ -156,8 +156,13 @@ def _is_webapp_option(arg: str) -> bool:
     name = arg.split("=", 1)[0]
     if not name.startswith("--"):
         return False
+    if name in _WEBAPP_OPTIONS:
+        return True
+    if len(name) <= 2:
+        return False
     matches = [option for option in _WEBAPP_OPTIONS if option.startswith(name)]
-    return name in _WEBAPP_OPTIONS or (len(name) > 2 and len(matches) == 1)
+    top_level_matches = [option for option in _KNOWN_OPTIONS if option.startswith(name)]
+    return len(matches) == 1 and not top_level_matches
 
 
 def _may_start_gateway(args: list[str]) -> bool:
