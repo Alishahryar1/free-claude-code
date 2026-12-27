@@ -13,7 +13,9 @@ async def test_local_provider_results_complete_independently() -> None:
     app = create_test_app()
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def check(provider_id: str, url: object) -> JsonObject:
+    async def check(
+        provider_id: str, url: object, *, proxy: str | None = None
+    ) -> JsonObject:
         if provider_id == "ollama":
             entered.set()
             await release.wait()
