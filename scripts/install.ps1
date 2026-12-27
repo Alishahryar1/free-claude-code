@@ -579,6 +579,7 @@ function Invoke-DownloadedPowerShellInstaller {
         [switch] $NonInteractive,
         [switch] $ReportsFailureInLastExitCode,
         [switch] $BypassExecutionPolicy,
+        [switch] $ResumableDownload,
         [string[]] $ScriptArguments = @()
     )
 
@@ -603,6 +604,46 @@ function Invoke-DownloadedPowerShellInstaller {
         $policyText = if ($BypassExecutionPolicy) { "-ExecutionPolicy Bypass " } else { "" }
         Write-Host "+ ${prefix}powershell -NoProfile ${policyText}-Command $(Format-Argument $command)"
         return
+    }
+
+    if ($ResumableDownload) {
+        # Windows PowerShell 5.1 buffers Invoke-WebRequest -OutFile in memory and
+        # cannot resume a dropped transfer, so large vendor binaries fail mid-download
+        # through proxies. Route -OutFile downloads through curl.exe with resume.
+        $command = @'
+function Invoke-WebRequest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)] [string] $Uri,
+        [string] $OutFile,
+        [switch] $UseBasicParsing,
+        [int] $TimeoutSec,
+        [int] $MaximumRedirection
+    )
+    $curl = Get-Command "curl" -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $OutFile -or -not $curl) {
+        Microsoft.PowerShell.Utility\Invoke-WebRequest @PSBoundParameters
+        return
+    }
+    $arguments = @("--silent", "--show-error", "--fail", "--location", "--continue-at", "-", "--output", $OutFile)
+    if (-not ($env:HTTPS_PROXY -or $env:https_proxy -or $env:ALL_PROXY -or $env:all_proxy)) {
+        $proxy = [Net.WebRequest]::GetSystemWebProxy().GetProxy([Uri] $Uri)
+        if ($proxy -and $proxy.AbsoluteUri -ne ([Uri] $Uri).AbsoluteUri) {
+            $arguments += @("--proxy", $proxy.AbsoluteUri)
+        }
+    }
+    $arguments += $Uri
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        & $curl.Source @arguments
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($LASTEXITCODE -eq 33 -and (Test-Path -LiteralPath $OutFile)) {
+            Remove-Item -LiteralPath $OutFile -Force
+        }
+        if ($attempt -lt 5) { Start-Sleep -Seconds 2 }
+    }
+    throw "curl failed with exit code $LASTEXITCODE while downloading $Uri."
+}
+'@ + [Environment]::NewLine + $command
     }
 
     $powerShellPath = Get-PowerShellExecutable
@@ -920,7 +961,7 @@ function Ensure-ClaudeCode {
         return
     }
     else {
-        Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name "Claude Code"
+        Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name "Claude Code" -ResumableDownload
         Add-KnownBinDirectories
     }
 

@@ -5003,6 +5003,45 @@ def test_install_ps1_rejects_empty_vendor_download(
     assert "was empty" in result.stderr
 
 
+def test_install_ps1_resumes_claude_download_with_curl(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    output = powershell_harness.root / "home" / "claude.exe"
+    marker = powershell_harness.root / "curl-failed-once"
+    _ = (powershell_harness.bin_dir / "curl.cmd").write_text(
+        "@echo off\n"
+        'echo curl:%*>>"%CALL_LOG%"\n'
+        'if not exist "%FAKE_CURL_MARKER%" (\n'
+        '    echo failed>"%FAKE_CURL_MARKER%"\n'
+        "    exit /b 18\n"
+        ")\n"
+        'echo fake-claude-binary>"%FAKE_CURL_OUTPUT%"\n'
+        "exit /b 0\n",
+        encoding="utf-8",
+    )
+    _ = (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        "$output = Join-Path $env:USERPROFILE 'claude.exe'\n"
+        "Invoke-WebRequest -Uri 'https://downloads.claude.ai/claude-code-releases/2.1.358/win32-x64/claude.exe' "
+        "-OutFile $output -ErrorAction Stop\n"
+        'Add-Content -LiteralPath $env:CALL_LOG -Value "claude-install:$((Get-Content -LiteralPath $output -Raw).Trim())"\n',
+        encoding="utf-8",
+    )
+    powershell_harness.env["FAKE_CURL_OUTPUT"] = str(output)
+    powershell_harness.env["FAKE_CURL_MARKER"] = str(marker)
+
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code' -ResumableDownload"
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = powershell_harness.calls()
+    curl_calls = [call for call in calls if call.startswith("curl:")]
+    assert len(curl_calls) == 2
+    assert all("--continue-at -" in call for call in curl_calls)
+    assert all(f"--output {output}" in call for call in curl_calls)
+    assert "claude-install:fake-claude-binary" in calls
+
+
 def test_install_ps1_installs_then_updates_only_selected_agent(
     powershell_harness: PowerShellHarness,
 ) -> None:
