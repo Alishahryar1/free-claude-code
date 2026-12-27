@@ -193,6 +193,10 @@ _ROWS: dict[str, tuple[Callable[[], Exception], Observed]] = {
         _openai_status(openai.APIStatusError, 402, "payment required"),
         _o(K.PERMISSION, 402, False),
     ),
+    "openai_451_legal_block": (
+        _openai_status(openai.APIStatusError, 451, "unavailable for legal reasons"),
+        _o(K.PERMISSION, 451, False),
+    ),
     "openai_404": (
         _openai_status(openai.NotFoundError, 404, "no such model"),
         _o(K.UPSTREAM, 404, False),
@@ -225,6 +229,10 @@ _ROWS: dict[str, tuple[Callable[[], Exception], Observed]] = {
         _statusless("stream error", {"error": {"code": 500}}),
         _o(K.UPSTREAM, 500, True, transient=500),
     ),
+    "statusless_body_451": (
+        _statusless("stream error", {"error": {"code": 451}}),
+        _o(K.PERMISSION, 451, False),
+    ),
     "statusless_invalid_request_type": (
         _statusless("stream error", {"error": {"type": "invalid_request_error"}}),
         _o(K.INVALID_REQUEST, 400, False),
@@ -252,6 +260,7 @@ _ROWS: dict[str, tuple[Callable[[], Exception], Observed]] = {
     "httpx_403": (_http_status(httpx, 403), _o(K.PERMISSION, 403, False, auth=403)),
     "httpx_404": (_http_status(httpx, 404), _o(K.UPSTREAM, 404, False)),
     "httpx_413": (_http_status(httpx, 413), _o(K.INVALID_REQUEST, 413, False)),
+    "httpx_451": (_http_status(httpx, 451), _o(K.PERMISSION, 451, False)),
     "httpx_429": (_http_status(httpx, 429), _o(K.RATE_LIMIT, 429, True, transient=429)),
     "httpx_500": (_http_status(httpx, 500), _o(K.UPSTREAM, 500, True, transient=500)),
     "httpx_503": (_http_status(httpx, 503), _o(K.OVERLOADED, 529, True, transient=503)),
@@ -266,6 +275,7 @@ _ROWS: dict[str, tuple[Callable[[], Exception], Observed]] = {
     ),
     "httpx2_402": (_http_status(httpx2, 402), _o(K.PERMISSION, 402, False)),
     "httpx2_404": (_http_status(httpx2, 404), _o(K.UPSTREAM, 404, False)),
+    "httpx2_451": (_http_status(httpx2, 451), _o(K.PERMISSION, 451, False)),
     "httpx2_429": (
         _http_status(httpx2, 429),
         _o(K.RATE_LIMIT, 429, True, transient=429),

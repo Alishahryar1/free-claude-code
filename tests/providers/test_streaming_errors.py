@@ -765,6 +765,43 @@ class TestStreamingExceptionHandling:
         assert "Request ID: REQ405" in stream_error.message
 
     @pytest.mark.asyncio
+    async def test_stream_with_upstream_451_explains_legal_block(
+        self, nim_chat: NimChat
+    ) -> None:
+        """HTTP 451s explain the legal block and point to another provider."""
+        provider, create = nim_chat
+        request = _make_request()
+
+        response = httpx2.Response(
+            status_code=451,
+            request=httpx2.Request(
+                "POST", "https://integrate.api.nvidia.com/v1/chat/completions"
+            ),
+        )
+        error = openai.APIStatusError(
+            "Unavailable For Legal Reasons",
+            response=response,
+            body={"status": 451, "title": "Unavailable For Legal Reasons"},
+        )
+
+        create.side_effect = error
+        stream_error = await _collect_stream_error(
+            provider,
+            request,
+            request_id="REQ451",
+        )
+
+        assert create.await_count == 1
+        assert "Upstream provider NIM returned HTTP 451." in stream_error.message
+        assert "Category: permission" in stream_error.message
+        assert (
+            "Mapped message: Provider blocked access for legal reasons (HTTP 451). "
+            "Check your account permissions or region, or use another provider."
+            in stream_error.message
+        )
+        assert "Request ID: REQ451" in stream_error.message
+
+    @pytest.mark.asyncio
     async def test_stream_with_openai_bad_request_surfaces_upstream_body(
         self, nim_chat: NimChat
     ) -> None:
