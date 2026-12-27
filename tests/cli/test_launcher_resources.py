@@ -84,10 +84,10 @@ def test_windows_shared_base_inherits_parent_access() -> None:
     acl = subprocess.run(
         ["icacls", str(launcher_temp_dir_path())],
         capture_output=True,
-        text=True,
         check=True,
     ).stdout
-    assert "(I)" in acl, acl
+    # Bytes: icacls writes in the OEM code page, which text=True may not decode.
+    assert b"(I)" in acl, acl
 
 
 def test_cleanup_after_directory_creation_error(launch_capture: LaunchCapture) -> None:
