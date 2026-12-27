@@ -5,7 +5,7 @@ from collections.abc import Mapping
 
 from ..json_types import JsonObject, is_wire_dict, is_wire_list
 from .models import MessagesRequest
-from .tool_results import document_text
+from .tool_results import document_text, is_document_block
 
 _MESSAGES_REQUEST_FIELDS = (
     "model",
@@ -44,7 +44,7 @@ def serialize_tool_result_content(content: object) -> str:
         return ""
     if isinstance(content, str):
         return content
-    if is_wire_dict(content) and content.get("type") == "document":
+    if is_document_block(content):
         return document_text(content)
     if is_wire_dict(content):
         return json.dumps(content, ensure_ascii=False)
@@ -55,7 +55,7 @@ def serialize_tool_result_content(content: object) -> str:
                 parts.append(str(item))
             elif item.get("type") == "text":
                 parts.append(str(item.get("text", "")))
-            elif item.get("type") == "document":
+            elif is_document_block(item):
                 parts.append(document_text(item))
             else:
                 parts.append(json.dumps(item, ensure_ascii=False))

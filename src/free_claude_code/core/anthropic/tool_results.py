@@ -28,6 +28,13 @@ class DecomposedToolResult:
     has_images: bool
 
 
+def is_document_block(block: object) -> bool:
+    """Tool output tagged `document` without a source mapping is plain data."""
+    return get_block_type(block) == "document" and is_wire_mapping(
+        get_block_attr(block, "source")
+    )
+
+
 def document_text(block: object) -> str:
     """Carry a document as text: inline a text source, name any other one."""
     source = get_block_attr(block, "source")
@@ -72,7 +79,7 @@ def decompose_tool_result_content(content: object) -> DecomposedToolResult:
         elif block_type == "image":
             source = get_block_attr(block, "source")
             parts.append(ToolResultImage(portable_anthropic_image_url(source)))
-        elif block_type == "document":
+        elif is_document_block(block):
             parts.append(ToolResultText(document_text(block)))
         elif isinstance(block, str):
             parts.append(ToolResultText(block))

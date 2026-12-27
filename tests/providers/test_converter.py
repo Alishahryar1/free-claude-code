@@ -1934,6 +1934,10 @@ def test_convert_user_documents_become_text_without_raw_bytes() -> None:
             "PDF:\n[document omitted: application/pdf]",
         ),
         (PDF_DOCUMENT, "[document omitted: application/pdf]"),
+        (
+            {"type": "document", "id": "123", "status": "indexed"},
+            '{"type": "document", "id": "123", "status": "indexed"}',
+        ),
     ],
 )
 def test_convert_tool_result_document_does_not_dump_base64(
