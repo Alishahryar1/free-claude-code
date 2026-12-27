@@ -21,8 +21,12 @@ class LaunchResources:
     def directory(self) -> Path:
         if self._directory is None:
             base = launcher_temp_dir_path()
-            base.mkdir(parents=True, mode=0o700, exist_ok=True)
-            if os.name != "nt":
+            if os.name == "nt":
+                # Python maps 0o700 to an owner-only ACL on Windows, which locks
+                # normal runs out of this shared base once an elevated run owns it.
+                base.mkdir(parents=True, exist_ok=True)
+            else:
+                base.mkdir(parents=True, mode=0o700, exist_ok=True)
                 base.chmod(0o700)
             directory = self._stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="fcc-", dir=base)
