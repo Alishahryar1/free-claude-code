@@ -108,6 +108,8 @@ def test_hermes_help_launch_cleans_configuration(
         (["--tui", "--resume", "My", "version"], True),
         (["--tui", "--resume", "My", "webapp", "notes"], True),
         (["--resume", "My", "webapp", "--vers"], False),
+        (["--resume", "My", "webapp", "--port", "8765", "--no-open"], True),
+        (["--resume", "My", "webapp", "--port=8765"], True),
         (["webapp"], True),
         (["webapp", "--status"], False),
         (["webapp", "--sta"], False),

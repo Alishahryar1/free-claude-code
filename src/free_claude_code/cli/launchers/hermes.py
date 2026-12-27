@@ -138,6 +138,28 @@ def _requests_webapp_info(args: list[str]) -> bool:
     return False
 
 
+_WEBAPP_OPTIONS = (
+    "--host",
+    "--port",
+    "--no-open",
+    "--skip-build",
+    "--status",
+    "--sign-out",
+    "--build-only",
+    "--help",
+)
+
+
+def _is_webapp_option(arg: str) -> bool:
+    if arg in {"-h", "--help"}:
+        return True
+    name = arg.split("=", 1)[0]
+    if not name.startswith("--"):
+        return False
+    matches = [option for option in _WEBAPP_OPTIONS if option.startswith(name)]
+    return name in _WEBAPP_OPTIONS or (len(name) > 2 and len(matches) == 1)
+
+
 def _may_start_gateway(args: list[str]) -> bool:
     """Whether this invocation can start Hermes's detached gateway.
 
@@ -168,6 +190,12 @@ def _may_start_gateway(args: list[str]) -> bool:
                 and not args[index].startswith("-")
                 and args[index] not in _SESSION_TITLE_STOP_WORDS
             ):
+                if (
+                    args[index] == "webapp"
+                    and index + 1 < len(args)
+                    and _is_webapp_option(args[index + 1])
+                ):
+                    break
                 index += 1
             continue
         if arg.startswith("-"):
