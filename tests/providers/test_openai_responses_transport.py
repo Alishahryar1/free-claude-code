@@ -1554,7 +1554,8 @@ async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
     assert regex.fullmatch("bad\U000e0001name") is None
     assert request.tools is not None
     assert request.tools[0].input_schema is not None
-    assert request.tools[0].input_schema["properties"]["name"]["pattern"] == pattern
+    properties = object_payload(request.tools[0].input_schema["properties"])
+    assert object_payload(properties["name"])["pattern"] == pattern
 
 
 @pytest.mark.asyncio

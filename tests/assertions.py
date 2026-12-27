@@ -31,6 +31,14 @@ def cancel_pending[T](task: asyncio.Future[T], reason: object = None) -> None:
     assert requested, f"Expected pending work, got {task!r}"
 
 
+def background_task(name: str) -> asyncio.Task[object]:
+    """Return the one unfinished task with this name."""
+    tasks: set[asyncio.Task[object]] = asyncio.all_tasks()
+    matches = [task for task in tasks if task.get_name() == name]
+    assert len(matches) == 1, f"Expected one running {name} task, got {matches}"
+    return matches[0]
+
+
 async def cancel_and_assert_cancelled[T](task: asyncio.Future[T]) -> None:
     """Check that pending work accepts cancellation and propagates it to the waiter."""
     cancel_pending(task)

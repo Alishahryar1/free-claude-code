@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any
 
 from free_claude_code.core.chat_completions.response import chat_delta
 from free_claude_code.core.continuation_request import (
@@ -267,7 +266,7 @@ class SourceRecoveryState:
 
 @dataclass(frozen=True, slots=True)
 class PublicRecovery:
-    body: dict[str, Any] | None = None
+    body: JsonObject | None = None
 
 
 def public_stream_failure(

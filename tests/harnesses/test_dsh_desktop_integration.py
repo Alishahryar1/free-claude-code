@@ -190,8 +190,9 @@ def test_other_settings_accounts_comments_tags_and_peer_files_are_preserved(
     previous = object_payload(before[0]["config"])["computed"]
     current = object_payload(after[0]["config"])["computed"]
     assert isinstance(previous, TaggedScalar) and isinstance(current, TaggedScalar)
-    assert current.value == previous.value
-    assert current.tag == previous.tag
+    assert dsh_files.yaml_text(CommentedSeq([current])) == dsh_files.yaml_text(
+        CommentedSeq([previous])
+    )
     assert "# keep native settings" in patch.read_text()
     assert "# keep comment" in patch.read_text()
     assert read(credentials) == {

@@ -14,9 +14,11 @@ _CONTEXT_WINDOW_ERROR_CODE = "context_length_exceeded"
 _CONTEXT_WINDOW_FINISH_REASON = "model_context_window_exceeded"
 
 
-def overloaded_provider_failure() -> ExecutionFailure:
-    """Return the canonical provider-overload meaning and stable wording."""
-    return ExecutionFailure(FailureKind.OVERLOADED, 529, OVERLOADED_MESSAGE, True)
+def overloaded_provider_failure(
+    message: str = OVERLOADED_MESSAGE,
+) -> ExecutionFailure:
+    """Return the canonical retryable provider-overload failure."""
+    return ExecutionFailure(FailureKind.OVERLOADED, 529, message, True)
 
 
 def context_window_exceeded_provider_failure(

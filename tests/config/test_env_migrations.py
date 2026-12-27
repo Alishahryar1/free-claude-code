@@ -21,15 +21,27 @@ from free_claude_code.config.model_refs import ModelFallback, decode_model_fallb
 
 
 @pytest.mark.parametrize(
-    "schema", ["", "FCC_CONFIG_SCHEMA=1\n", "FCC_CONFIG_SCHEMA=2\n"]
+    "schema",
+    [
+        "",
+        "FCC_CONFIG_SCHEMA=1\n",
+        "FCC_CONFIG_SCHEMA=2\n",
+        "FCC_CONFIG_SCHEMA=3\n",
+    ],
 )
-def test_super_migration_persists_once_preserving_other_settings(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: str
+@pytest.mark.parametrize(
+    "old",
+    [
+        "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    ],
+)
+def test_nvidia_migration_persists_once_preserving_other_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: str, old: str
 ) -> None:
     managed, _ = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     _ = managed.write_text(
         schema + f"MODEL={old}\nMODEL_OPUS={old}\nMODEL_SONNET=groq/other\n"
         f"MODEL_FALLBACKS={old},groq/backup\nREASONING_OPUS=off\n"
@@ -66,7 +78,7 @@ def test_super_migration_imports_legacy_selection_without_editing_source(
     _ = consolidate_managed_config({})
     assert (
         dotenv_values_from_file(managed)["MODEL"]
-        == "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+        == "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     assert legacy.read_text(encoding="utf-8") == original
 
@@ -298,7 +310,7 @@ def test_post_schema_invalid_explicit_path_is_never_dereferenced(
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    _ = managed.write_text("FCC_CONFIG_SCHEMA=2\n", encoding="utf-8")
+    _ = managed.write_text("FCC_CONFIG_SCHEMA=3\n", encoding="utf-8")
 
     result = consolidate_managed_config({"FCC_ENV_FILE": str(tmp_path / "missing.env")})
 
@@ -412,7 +424,7 @@ def test_only_managed_schema_marker_is_trusted(
     _ = consolidate_managed_config({"FCC_CONFIG_SCHEMA": "99"})
 
     values = dotenv_values_from_file(managed)
-    assert values["FCC_CONFIG_SCHEMA"] == "2"
+    assert values["FCC_CONFIG_SCHEMA"] == "3"
     assert values["MODEL"] == "deepseek/imported"
 
 
@@ -479,7 +491,7 @@ def test_concurrent_loaders_produce_one_valid_managed_file(
     assert {snapshot.settings.model for snapshot in snapshots} == {
         "deepseek/concurrent"
     }
-    assert dotenv_values_from_file(managed)["FCC_CONFIG_SCHEMA"] == "2"
+    assert dotenv_values_from_file(managed)["FCC_CONFIG_SCHEMA"] == "3"
     assert list(managed.parent.glob("*.tmp")) == []
 
 
@@ -513,12 +525,52 @@ def test_atomic_replace_failure_preserves_original(
     assert list(managed.parent.glob("*.tmp")) == []
 
 
+@pytest.mark.parametrize(
+    "schema", ["", "FCC_CONFIG_SCHEMA=1\n", "FCC_CONFIG_SCHEMA=2\n"]
+)
+def test_saved_all_interfaces_default_is_removed_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: str
+) -> None:
+    # Older Admin versions saved every default, so this was rarely a choice.
+    managed, _ = _paths(monkeypatch, tmp_path)
+    managed.parent.mkdir(parents=True)
+    _ = managed.write_text(
+        schema + "HOST=0.0.0.0\nPORT=9000\nUNKNOWN_PRIVATE=kept\n", encoding="utf-8"
+    )
+
+    assert consolidate_managed_config({}).changed
+    values = dotenv_values_from_file(managed)
+    assert "HOST" not in values
+    assert values["PORT"] == "9000"
+    assert values["UNKNOWN_PRIVATE"] == "kept"
+
+    # Choosing it again after the migration is respected.
+    _ = env_migrations.atomic_write_managed_config(
+        {**values, "HOST": "0.0.0.0"}, path=managed
+    )
+    assert not consolidate_managed_config({}).changed
+    assert dotenv_values_from_file(managed)["HOST"] == "0.0.0.0"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "192.168.1.20", "::"])
+def test_chosen_host_survives_migration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str
+) -> None:
+    managed, _ = _paths(monkeypatch, tmp_path)
+    managed.parent.mkdir(parents=True)
+    _ = managed.write_text(f"FCC_CONFIG_SCHEMA=2\nHOST={host}\n", encoding="utf-8")
+
+    _ = consolidate_managed_config({})
+
+    assert dotenv_values_from_file(managed)["HOST"] == host
+
+
 def test_newer_managed_schema_fails_closed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    _ = managed.write_text("FCC_CONFIG_SCHEMA=3\n", encoding="utf-8")
+    _ = managed.write_text("FCC_CONFIG_SCHEMA=4\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="unsupported schema"):
         _ = consolidate_managed_config({})

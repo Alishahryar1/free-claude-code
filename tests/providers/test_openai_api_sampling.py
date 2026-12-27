@@ -328,8 +328,8 @@ async def test_reasoning_and_sampling_corrections_compose(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("budget", [1, 2, 3])
-async def test_sampling_corrections_share_the_attempt_budget(budget: int) -> None:
+@pytest.mark.parametrize("budget", [1, 2])
+async def test_sampling_corrections_do_not_use_attempts(budget: int) -> None:
     bodies = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -346,11 +346,12 @@ async def test_sampling_corrections_share_the_attempt_budget(budget: int) -> Non
             await collect_stream(_stream(provider, _request("responses")))
     finally:
         await provider.cleanup()
-    assert len(bodies) == budget
+    # The server error uses the first try; both corrections belong to the second.
+    assert len(bodies) == (1 if budget == 1 else 4)
     if budget > 1:
         assert bodies[1] == bodies[0]
-    if budget > 2:
         assert "temperature" not in bodies[2] and "top_p" in bodies[2]
+        assert "temperature" not in bodies[3] and "top_p" not in bodies[3]
 
 
 @pytest.mark.asyncio

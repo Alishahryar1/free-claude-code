@@ -1,5 +1,6 @@
 """DSH's cooperative file locks and YAML preservation are native contracts."""
 
+import errno
 import os
 from pathlib import Path
 
@@ -13,6 +14,42 @@ def test_lock_uses_native_pid_bytes_and_is_released(tmp_path: Path) -> None:
     path = tmp_path / "package.json.lock"
     with dsh_files.file_lock(path, wait=0):
         assert path.read_bytes() == f"{os.getpid()}\n".encode()
+    assert not path.exists()
+
+
+def test_lock_completes_short_writes_before_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "package.json.lock"
+    write = os.write
+
+    def write_byte(fd: int, data: bytes) -> int:
+        return write(fd, data[:1])
+
+    monkeypatch.setattr(os, "write", write_byte)
+    with dsh_files.file_lock(path, wait=0):
+        assert path.read_bytes() == f"{os.getpid()}\n".encode()
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("failure", ["no_progress", "disk_full"])
+def test_lock_removes_partial_record_on_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    path = tmp_path / "package.json.lock"
+    write = os.write
+
+    def fail_after_first_byte(fd: int, data: bytes) -> int:
+        if os.fstat(fd).st_size == 0:
+            return write(fd, data[:1])
+        if failure == "disk_full":
+            raise OSError(errno.ENOSPC, "Disk full")
+        return 0
+
+    monkeypatch.setattr(os, "write", fail_after_first_byte)
+    with pytest.raises(OSError) as error, dsh_files.file_lock(path, wait=0):
+        pytest.fail("entered with an incomplete PID record")
+    assert error.value.errno == (errno.ENOSPC if failure == "disk_full" else errno.EIO)
     assert not path.exists()
 
 

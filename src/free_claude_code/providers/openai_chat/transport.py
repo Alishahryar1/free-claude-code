@@ -15,7 +15,7 @@ from typing import Any, override
 
 import httpx2
 from loguru import logger
-from openai import AsyncOpenAI, Omit
+from openai import AsyncOpenAI, AsyncStream, Omit
 from openai.types.chat.chat_completion_chunk import ChatCompletionChunk, ChoiceDelta
 from openai.types.chat.completion_create_params import CompletionCreateParamsStreaming
 
@@ -674,9 +674,12 @@ class _ChatAttempt(TransportAttempt):
         """Open one streaming chat completion owned by an admitted attempt."""
         assert self._client is not None
         behavior = self._request.behavior
+        chunks: AsyncStream[
+            ChatCompletionChunk
+        ] = await self._client.chat.completions.create(**create_body, stream=True)
         stream = scope.retain(
             OpenAIStreamAdapter(
-                await self._client.chat.completions.create(**create_body, stream=True),
+                chunks,
                 read_timeout_s=self.context.read_timeout_s,
                 on_event=self._observe,
                 transform_event=behavior.normalize_chunk,

@@ -173,6 +173,10 @@ async def test_degraded_function_exhaustion_is_detailed_redacted_overload(
     assert failure.status_code == 529
     assert failure.retryable is True
     assert "Upstream provider NIM returned HTTP 400." in failure.message
+    assert (
+        "Mapped message: NVIDIA cannot run this model right now. "
+        "Choose another model if this continues." in failure.message
+    )
     assert _DEGRADED_DETAIL in failure.message
     assert "Request ID: req_degraded" in failure.message
     assert "NIM_AUTH_SECRET" not in failure.message
@@ -188,6 +192,47 @@ async def test_degraded_function_exhaustion_is_detailed_redacted_overload(
     assert error_traces[-1]["status_code"] == 529
     assert error_traces[-1]["provider_retryable"] is True
     assert "error_message" not in error_traces[-1]
+
+
+@pytest.mark.parametrize(
+    "detail,message",
+    [
+        (
+            f"Function '{_FUNCTION_ID}': Not found for account 'test-account'",
+            "NVIDIA does not offer this model to your account. Choose another model.",
+        ),
+        ("Page not found", "Provider API request failed."),
+    ],
+)
+@pytest.mark.asyncio
+async def test_model_missing_from_account_asks_for_another_model(
+    degraded_chat: tuple[NvidiaNimProvider, AsyncMock], detail: str, message: str
+) -> None:
+    provider, create = degraded_chat
+    request = httpx2.Request(
+        "POST", "https://integrate.api.nvidia.com/v1/chat/completions"
+    )
+    create.side_effect = openai.NotFoundError(
+        "Not Found",
+        response=httpx2.Response(404, request=request),
+        body={"status": 404, "title": "Not Found", "detail": detail},
+    )
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for event in provider.stream_messages(
+                make_messages_request(),
+                provider_call("test-model", request_id="req_missing"),
+            )
+            for frame in event.frames
+        ]
+
+    assert create.await_count == 1
+    failure = exc_info.value
+    assert failure.kind is FailureKind.UPSTREAM
+    assert failure.status_code == 404
+    assert failure.retryable is False
+    assert f"Mapped message: {message}" in failure.message
 
 
 @pytest.mark.parametrize("nested", [False, True])

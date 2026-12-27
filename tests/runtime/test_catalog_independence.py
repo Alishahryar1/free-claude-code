@@ -29,7 +29,7 @@ from free_claude_code.runtime.codex_app_server import CodexHarnessFactory
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import background_task, cancel_and_assert_cancelled
 from tests.runtime.catalog_support import finish_discovery, finish_publication
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import array_payload, object_payload, response_object
@@ -391,8 +391,7 @@ async def test_file_waiter_follows_publication_started_after_previous_write(
     waiting = asyncio.create_task(manager.wait_for_catalog_file(InitializationWait()))
     try:
         assert await asyncio.to_thread(entered[0].wait, 1)
-        assert manager._publication_task is not None
-        manager._publication_task.add_done_callback(
+        background_task("fcc-model-catalog").add_done_callback(
             lambda _: manager.cache_model_infos(
                 "nvidia_nim", [ProviderModelInfo("later")]
             )
@@ -449,10 +448,7 @@ async def test_file_waiter_exit_preserves_owned_publication(
 
             with pytest.raises(ApplicationUnavailableError, match="still starting"):
                 await waiting
-        assert (
-            manager._publication_task is not None
-            and not manager._publication_task.done()
-        )
+        assert not background_task("fcc-model-catalog").done()
     finally:
         release.set()
         await asyncio.gather(waiting, return_exceptions=True)

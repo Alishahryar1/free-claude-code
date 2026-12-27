@@ -10,6 +10,7 @@ from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from free_claude_code.runtime.sqlite_database import SQLiteDatabase
+from tests.assertions import background_task
 from tests.runtime.application_support import (
     TrackingFactory,
     TrackingMessagingRuntime,
@@ -41,15 +42,19 @@ async def test_close_cancels_both_feature_owners_before_acquiring_config_lock() 
     try:
         async with runtime._config_lock:
             await runtime.start()
+            feature_tasks = [
+                background_task(name)
+                for name in (
+                    "fcc-claude-vscode-update",
+                    "fcc-messaging-import",
+                    "fcc-messaging-startup",
+                )
+            ]
             await asyncio.wait_for(import_started.wait(), 5)
-            refresh = runtime.integrations._claude_update.task
-            assert refresh is not None and not refresh.done()
-            messaging_tasks = tuple(runtime._messaging._startup_tasks)
-            assert len(messaging_tasks) == 2
-            assert all(not task.done() for task in messaging_tasks)
+            assert all(not task.done() for task in feature_tasks)
             close = asyncio.create_task(runtime.close())
             results = await asyncio.wait_for(
-                asyncio.gather(refresh, *messaging_tasks, return_exceptions=True), 5
+                asyncio.gather(*feature_tasks, return_exceptions=True), 5
             )
             assert all(isinstance(result, asyncio.CancelledError) for result in results)
             assert not close.done()
@@ -71,13 +76,13 @@ async def test_draining_runtime_rejects_new_feature_work() -> None:
     )
     try:
         runtime.begin_shutdown()
+        existing_tasks = asyncio.all_tasks()
         runtime.integrations.catalog_changed()
-        assert runtime.integrations._vscode_update.task is None
         with pytest.raises(ApplicationUnavailableError):
             await runtime.integrations.refresh_claude_vscode()
         with pytest.raises(ApplicationUnavailableError):
             runtime._messaging.start()
-        assert runtime._messaging._startup_tasks == []
+        assert asyncio.all_tasks() == existing_tasks
     finally:
         assert await runtime.close()
 

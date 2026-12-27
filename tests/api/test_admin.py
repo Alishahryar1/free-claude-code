@@ -139,7 +139,7 @@ def test_admin_super_migration_preview_apply_and_runtime_agree(
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
     _ = env_file.write_text(
@@ -2381,7 +2381,7 @@ def test_admin_never_reads_arbitrary_current_directory_env(
     )
     assert (
         object_payload(model_field)["value"]
-        == "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+        == "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     assert object_payload(model_field)["source"] == "default"
 

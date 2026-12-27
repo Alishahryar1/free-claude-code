@@ -105,6 +105,11 @@ class FunctionDeclaration(GeminiModel):
     description: str | None = None
     parameters: JsonObject | None = None
     parameters_json_schema: JsonObject | None = None
+    # Only Gemini upstreams receive these. Clients may wrap the described value
+    # inside functionResponse.response, so another protocol's schema for the exact
+    # tool output would be wrong.
+    response: JsonObject | None = None
+    response_json_schema: JsonObject | None = None
 
     @model_validator(mode="after")
     def one_schema(self) -> Self:
@@ -112,6 +117,8 @@ class FunctionDeclaration(GeminiModel):
             raise ValueError(
                 "parameters and parametersJsonSchema are mutually exclusive"
             )
+        if self.response is not None and self.response_json_schema is not None:
+            raise ValueError("response and responseJsonSchema are mutually exclusive")
         return self
 
 

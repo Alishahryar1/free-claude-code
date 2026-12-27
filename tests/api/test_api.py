@@ -41,7 +41,7 @@ from tests.wire_payload import (
         ("github_models/vendor/opus", DEFAULT_MODEL.split("/", 1)[1]),
         (
             "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
-            "nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
         ),
     ],
 )
@@ -176,7 +176,7 @@ def test_models_list(client: TestClient) -> None:
     data = response_object(response)
     assert data["has_more"] is False
     ids = [object_payload(item)["id"] for item in array_payload(data["data"])]
-    assert "claude-sonnet-5-5" in ids
+    assert "claude-sonnet-5-6" in ids
     assert data["first_id"] == ids[0]
     assert data["last_id"] == ids[-1]
     assert response.headers["x-request-id"] == response.headers["request-id"]

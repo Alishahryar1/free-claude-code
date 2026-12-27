@@ -688,4 +688,7 @@ def responses_to_gemini(
 
 
 def native_gemini_body(request: GeminiRequest) -> JsonObject:
-    return request.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    body: JsonObject = request.model_dump(
+        mode="json", by_alias=True, exclude_unset=True
+    )
+    return body

@@ -1,6 +1,5 @@
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tomllib
@@ -11,6 +10,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from scripts.ci_shards import matrix
+from tests.bash import find_bash
 from tests.workflow_payload import Workflow, read_action, read_workflow
 
 CI_SETUP = Path(".github/actions/ci-environment/action.yml")
@@ -68,11 +68,7 @@ def test_ci_python_identity_parses_toml(
         f"[tool.uv]\nrequired-version = {uv_requirement}\n",
         encoding="utf-8",
     )
-    bash = shutil.which("bash")
-    if sys.platform == "win32":
-        git = shutil.which("git")
-        assert git is not None
-        bash = str(Path(git).resolve().parent.parent / "bin" / "bash.exe")
+    bash = find_bash()
     assert bash is not None
     env = {
         **os.environ,

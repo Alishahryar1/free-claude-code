@@ -2,7 +2,6 @@
 
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci_shards import shard_count
+from tests.bash import find_bash
 from tests.workflow_payload import Workflow, read_workflow
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -279,15 +279,7 @@ def test_summary_only_passes_when_preparation_and_all_shards_succeed(
     }
     assert "run" in step
     assert step.get("env") == expected_env
-    bash = shutil.which("bash")
-    if os.name == "nt":
-        # WSL's bash.exe does not inherit arbitrary Windows environment variables.
-        git = shutil.which("git")
-        bash = (
-            shutil.which("bash", path=str(Path(git).parents[1] / "bin"))
-            if git is not None
-            else None
-        )
+    bash = find_bash()
     if bash is None:
         pytest.skip("bash is required to execute the GitHub summary check")
     result = subprocess.run(

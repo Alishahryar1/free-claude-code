@@ -1,6 +1,6 @@
 """Shared Google behavior for OpenAI-compatible Gemini endpoints."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from typing import override
 
@@ -88,7 +88,7 @@ class GoogleChatBehavior(OpenAIChatBehavior):
         output: ChatStreamOutput,
         *,
         output_reasoning: bool,
-    ) -> Iterator[str]:
+    ) -> Iterable[str]:
         extra = delta.get("extra_content")
         if isinstance(extra, Mapping):
             google = extra.get("google")
@@ -102,7 +102,7 @@ class GoogleChatBehavior(OpenAIChatBehavior):
                 }
                 if not output.capture_reasoning_record(record):
                     output.defer_opaque_reasoning(signature)
-        return iter(())
+        return ()
 
 
 class GoogleOpenAIProvider(OpenAIChatProvider):

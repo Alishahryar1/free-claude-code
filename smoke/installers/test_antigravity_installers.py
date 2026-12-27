@@ -83,12 +83,18 @@ def test_agy_keeps_supported_versions_and_updates_older_ones(
 
 
 @pytest.mark.parametrize("version", ["unrecognized", "1.4", "1.5.9-beta.1"])
-def test_agy_invalid_version_stops_before_other_installation(
+def test_agy_invalid_version_is_skipped_without_replacing_it(
     agy_harness: InstallerHarness, version: str
 ) -> None:
-    _ = _installed(agy_harness, version)
+    command = _installed(agy_harness, version)
+    original = command.read_bytes()
     result = _ensure(agy_harness)
-    assert result.returncode != 0
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "failed verification and was skipped" in " ".join(
+        (result.stdout + result.stderr).split()
+    )
+    assert command.read_bytes() == original
+    assert "agy:update" not in agy_harness.calls()
     assert not any(call.startswith("download:") for call in agy_harness.calls())
 
 

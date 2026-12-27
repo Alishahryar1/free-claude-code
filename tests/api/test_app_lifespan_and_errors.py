@@ -416,7 +416,7 @@ def test_bootstrap_configures_default_log_and_publishes_only_services(
     )
     api_app = asgi_app.app
     assert isinstance(api_app, FastAPI)
-    assert set(api_app.state._state) == {"services"}
+    assert set(api_app.state) == {"services"}
 
 
 def test_bootstrap_app_transparently_exposes_fastapi_interface() -> None:

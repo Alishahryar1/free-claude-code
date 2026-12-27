@@ -34,19 +34,24 @@ REJECTED = (400, {"type": "invalid_request_error", "message": "Rejected"})
 
 
 @pytest.mark.asyncio
-async def test_output_cap_is_learned_even_when_no_attempt_remains() -> None:
-    error = BadRequest("max_completion_tokens must be less than or equal to 40960")
+async def test_output_cap_is_learned_even_when_no_correction_remains() -> None:
+    # The sixth rejection arrives when the request has used its five corrections.
+    caps = [40_960 - index for index in range(6)]
+    errors = [
+        BadRequest(f"max_completion_tokens must be less than or equal to {cap}")
+        for cap in caps
+    ]
     async with scripted_chat(
         GroqProvider,
         make_provider_config(api_key="key", base_url=GROQ_DEFAULT_BASE),
         admission=immediate_admission(max_attempts=1),
     ) as (provider, create):
-        create.side_effect = [error, successful_stream()]
+        create.side_effect = [*errors, successful_stream()]
         with pytest.raises(ExecutionFailure):
             await send_chat(provider)
         await send_chat(provider)
 
-    assert sent_output_caps(create) == [64000, 40960]
+    assert sent_output_caps(create) == [64000, *caps]
 
 
 def _chat(
@@ -65,7 +70,7 @@ def _thoughts(body: JsonObject) -> tuple[bool, bool]:
 
 
 @pytest.mark.asyncio
-async def test_rejected_cached_history_mode_is_forgotten_even_when_no_attempt_remains() -> (
+async def test_rejected_cached_history_mode_is_forgotten_when_every_mode_fails() -> (
     None
 ):
     cache = HistoryModeCache()
@@ -79,13 +84,17 @@ async def test_rejected_cached_history_mode_is_forgotten_even_when_no_attempt_re
         await saved_reply(send("messages", readable_history()), "messages")
     assert _thoughts(bodies[-1]) == (False, False)
 
-    # The cached mode is rejected on the only attempt this request has.
+    # The cached mode is rejected, and so is every other one.
     async with history_harness(
         "chat", lambda _bodies: REJECTED, chat_provider_factory=_chat(cache, 1)
     ) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
             await saved_reply(send("messages", readable_history()), "messages")
-    assert [_thoughts(body) for body in bodies] == [(False, False)]
+    assert [_thoughts(body) for body in bodies] == [
+        (False, False),
+        (True, True),
+        (False, True),
+    ]
 
     # The next request starts from every thought again.
     async with history_harness("chat", chat_provider_factory=_chat(cache, 1)) as (

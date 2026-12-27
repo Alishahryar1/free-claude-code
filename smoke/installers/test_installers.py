@@ -1564,29 +1564,13 @@ def test_install_sh_checks_existing_aider_in_custom_uv_tool_bin_before_installin
 
     result = posix_harness.run_interactive("n\n" * 10, fail_step=fail_step)
 
-    if fail_step != "":
-        assert result.returncode != 0
-    else:
-        assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, result.stderr
+    assert ("Run Aider with: fcc-aider" in result.stdout) == (fail_step == "")
     calls = posix_harness.calls()
     assert "for fcc-aider?" not in result.stdout
     assert "aider:--version" in calls
     assert not any("aider-chat@latest" in call for call in calls)
     assert existing_aider.read_bytes() == original
-
-
-def test_install_sh_rejects_broken_existing_aider_without_replacing_it(
-    posix_harness: PosixHarness,
-) -> None:
-    posix_harness.add_client("aider")
-
-    result = posix_harness.run(fail_step="aider-verify")
-
-    assert result.returncode != 0
-    calls = posix_harness.calls()
-    assert "aider:--version" in calls
-    assert not any("aider-chat@latest" in call for call in calls)
-    assert not any("aider.chat" in call for call in calls)
 
 
 def test_install_sh_installs_latest_selected_dsh(
@@ -1624,28 +1608,6 @@ def test_install_sh_upgrades_older_dsh_to_latest(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "requires >=0.2.0-rc.2" in result.stdout
     assert "npm:install -g @deepseek-ai/dsh@latest" in posix_harness.calls()
-
-
-def test_install_sh_rejects_exact_dsh_on_unsupported_node(
-    posix_harness: PosixHarness,
-) -> None:
-    posix_harness.add_client("dsh")
-    posix_harness.add_client("pi")
-    write_executable(
-        posix_harness.bin_dir / "node",
-        _posix_command("node").replace("node 22.19.0", "node 23.9.0"),
-    )
-
-    result = posix_harness.run()
-
-    assert result.returncode != 0
-    assert "requires Node.js ^22.19.0 or >=24.0.0" in result.stderr
-    assert not any(
-        call.startswith(("uv:", "download:", "npm:install"))
-        and call != f"download:{METADATA_URL}"
-        for call in posix_harness.calls()
-    )
-    assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE) is not None
 
 
 @pytest.mark.parametrize("node_version", ["22.18.0", "23.9.0", "not-a-version"])
@@ -2296,19 +2258,6 @@ def test_install_sh_dry_run_never_executes_commands(
     assert posix_harness.calls() == []
     assert "Dry run complete. No changes were made." in result.stdout
     assert "Free Claude Code is installed and verified." not in result.stdout
-
-
-def test_install_sh_rejects_broken_existing_client_without_replacing_it(
-    posix_harness: PosixHarness,
-) -> None:
-    posix_harness.add_client("claude")
-
-    result = posix_harness.run(fail_step="claude-verify")
-
-    assert result.returncode != 0
-    calls = posix_harness.calls()
-    _assert_uv_ready_without_fcc_install(calls)
-    assert not any("claude.ai" in call for call in calls)
 
 
 def test_install_sh_rejects_unparseable_existing_uv(
@@ -3940,6 +3889,72 @@ def test_install_ps1_delegates_compatible_external_muse_without_adopting_it(
     assert not managed_root.exists()
 
 
+def _use_real_muse_installer(harness: PowerShellHarness) -> None:
+    source = Path(__file__).resolve().parents[2] / "scripts" / "install-muse.ps1"
+    _ = shutil.copyfile(
+        source, Path(harness.env["FAKE_FIXTURES"]) / "muse-installer.ps1"
+    )
+
+
+@pytest.mark.parametrize(
+    "version_command",
+    ["exit /b 9", "echo Muse Code 0.1.0", "echo Other Muse 9.9.9"],
+    ids=["crashes", "too-old", "not-muse-code"],
+)
+def test_install_ps1_skips_external_muse_rejected_by_real_installer(
+    powershell_harness: PowerShellHarness, version_command: str
+) -> None:
+    powershell_harness.add_installed_clients(except_for=("muse",))
+    powershell_harness.add_uv(UV_MINIMUM)
+    _use_real_muse_installer(powershell_harness)
+    path = powershell_harness.bin_dir / "muse.cmd"
+    write_executable(path, f"@echo off\n{version_command}\n")
+    original = path.read_bytes()
+
+    result = powershell_harness.run()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _assert_skipped_agent_is_reported(result, path, "Muse Code")
+    assert "with: fcc-muse\n" not in result.stdout
+    assert path.read_bytes() == original
+
+
+def test_install_ps1_accepts_external_muse_with_real_installer(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_installed_clients(except_for=("muse",))
+    powershell_harness.add_uv(UV_MINIMUM)
+    _use_real_muse_installer(powershell_harness)
+    write_executable(
+        powershell_harness.bin_dir / "muse.cmd", "@echo off\necho Muse Code 0.2.1\n"
+    )
+
+    result = powershell_harness.run()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "with: fcc-muse\n" in result.stdout
+    assert "Skipped after failed verification" not in result.stdout
+
+
+@pytest.mark.parametrize("failure", ["muse-install", "muse-verify"])
+def test_install_ps1_stops_when_managed_muse_update_fails(
+    powershell_harness: PowerShellHarness, failure: str
+) -> None:
+    powershell_harness.add_installed_clients(except_for=("muse",))
+    powershell_harness.add_uv(UV_MINIMUM)
+    root = Path(powershell_harness.env["LOCALAPPDATA"]) / "Programs" / "Muse Code"
+    write_executable(root / "bin" / "muse.cmd", _batch_client("muse"))
+    _ = (root / ".fcc-muse-install.json").write_text("{}", encoding="utf-8")
+
+    result = powershell_harness.run(fail_step=failure)
+
+    assert result.returncode != 0
+    assert "failed verification and was skipped" not in " ".join(
+        (result.stdout + result.stderr).split()
+    )
+    _assert_uv_ready_without_fcc_install(powershell_harness.calls())
+
+
 @pytest.mark.parametrize("failure", ["muse-download", "muse-install"])
 def test_install_ps1_stops_when_muse_install_fails(
     powershell_harness: PowerShellHarness,
@@ -4031,35 +4046,16 @@ def test_install_ps1_checks_existing_aider_in_custom_uv_tool_bin_before_installi
         )
     )
 
-    if fail_step != "":
-        assert result.returncode != 0
-    else:
-        assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, result.stderr
     calls = powershell_harness.calls()
     if interactive:
         assert "for fcc-aider?" not in result.stdout
         assert "aider:--version" in calls
+        assert ("Run Aider with: fcc-aider" in result.stdout) == (fail_step == "")
     else:
         assert calls.index("uv:tool dir --bin") < calls.index("aider:--version")
     assert not any("aider-chat@latest" in call for call in calls)
     assert existing_aider.read_bytes() == original
-
-
-def test_install_ps1_rejects_broken_existing_aider_without_replacing_it(
-    powershell_harness: PowerShellHarness,
-) -> None:
-    powershell_harness.add_uv(UV_MINIMUM)
-    powershell_harness.add_client("aider")
-
-    result = powershell_harness.run_functions(
-        "Add-KnownBinDirectories\nEnsure-Uv\nEnsure-Aider", fail_step="aider-verify"
-    )
-
-    assert result.returncode != 0
-    calls = powershell_harness.calls()
-    assert "aider:--version" in calls
-    assert not any("aider-chat@latest" in call for call in calls)
-    assert not any("aider.chat" in call for call in calls)
 
 
 @pytest.mark.parametrize(
@@ -4107,37 +4103,12 @@ def test_install_ps1_upgrades_older_dsh_to_latest(
     assert "npm:install -g @deepseek-ai/dsh@latest" in (powershell_harness.calls())
 
 
-def test_install_ps1_rejects_exact_dsh_on_unsupported_node(
-    powershell_harness: PowerShellHarness,
-) -> None:
-    powershell_harness.add_uv(UV_MINIMUM)
-    powershell_harness.add_client("dsh")
-    _ = (powershell_harness.bin_dir / "node.cmd").write_text(
-        _batch_client("node").replace("node 22.19.0", "node 23.9.0"),
-        encoding="utf-8",
-    )
-
-    result = powershell_harness.run_functions(
-        "Add-KnownBinDirectories\nEnsure-Uv\nEnsure-Dsh"
-    )
-
-    assert result.returncode != 0
-    assert "requires Node.js ^22.19.0 or >=24.0.0" in (
-        f"{result.stdout}\n{result.stderr}"
-    )
-    _assert_uv_ready_without_fcc_install(powershell_harness.calls())
-
-
 @pytest.mark.parametrize("node_version", ["22.18.0", "23.9.0", "not-a-version"])
 def test_install_ps1_rejects_incompatible_node_for_selected_dsh(
     powershell_harness: PowerShellHarness,
     node_version: str,
 ) -> None:
     powershell_harness.add_uv(UV_MINIMUM)
-    _ = (powershell_harness.bin_dir / "dsh.cmd").write_text(
-        _batch_client("dsh").replace("0.2.0-rc.2", "0.1.0-rc.7"),
-        encoding="utf-8",
-    )
     _ = (powershell_harness.bin_dir / "node.cmd").write_text(
         _batch_client("node").replace("node 22.19.0", f"node {node_version}"),
         encoding="utf-8",
@@ -4719,7 +4690,7 @@ def test_install_ps1_stops_without_success_on_each_failure(
     if failure in {"fcc-install", "path-update", "fcc-missing", "fcc-verify"}:
         powershell_harness.add_installed_clients()
         powershell_harness.add_uv(UV_MINIMUM)
-    if failure in {"opencode-download", "opencode-archive"}:
+    if failure.startswith("opencode-"):
         (powershell_harness.bin_dir / "opencode.cmd").unlink()
     # Full workflows cover each phase's abort; component cases cover its details.
     if failure in {
@@ -4788,23 +4759,6 @@ def test_install_ps1_dry_run_never_executes_commands(
     assert powershell_harness.calls() == []
     assert "Dry run complete. No changes were made." in result.stdout
     assert "Free Claude Code is installed and verified." not in result.stdout
-
-
-def test_install_ps1_rejects_broken_existing_client_without_replacing_it(
-    powershell_harness: PowerShellHarness,
-) -> None:
-    powershell_harness.add_uv(UV_MINIMUM)
-    powershell_harness.add_client("claude")
-
-    result = powershell_harness.run_functions(
-        "Add-KnownBinDirectories\nEnsure-Uv\nEnsure-ClaudeCode",
-        fail_step="claude-verify",
-    )
-
-    assert result.returncode != 0
-    calls = powershell_harness.calls()
-    _assert_uv_ready_without_fcc_install(calls)
-    assert not any("claude.ai" in call for call in calls)
 
 
 def test_install_ps1_rejects_unparseable_existing_uv(
@@ -5642,15 +5596,15 @@ def test_install_ps1_opencode_v2_migrates_native_v1(
     "version",
     ["opencode v2.0.10-beta", "opencode v3.0.0", "opaque output"],
 )
-def test_install_sh_opencode_rejects_external_incompatible_version(
+def test_install_sh_opencode_skips_external_incompatible_version(
     posix_harness: PosixHarness, version: str
 ) -> None:
     path = posix_harness.bin_dir / "opencode"
     write_executable(path, _posix_command("opencode", version_output=version))
     original = path.read_bytes()
     result = posix_harness.run()
-    assert result.returncode != 0
-    assert str(path) in result.stderr
+    assert result.returncode == 0, result.stderr
+    _assert_skipped_agent_is_reported(result, path, "OpenCode")
     assert path.read_bytes() == original
     assert not any("opencode-install" in call for call in posix_harness.calls())
 
@@ -5659,17 +5613,17 @@ def test_install_sh_opencode_rejects_external_incompatible_version(
     "version",
     ["opencode v2.0.10-beta", "opencode v3.0.0", "opaque output"],
 )
-def test_install_ps1_opencode_rejects_external_incompatible_version(
+def test_install_ps1_opencode_skips_external_incompatible_version(
     powershell_harness: PowerShellHarness, version: str
 ) -> None:
     path = powershell_harness.bin_dir / "opencode.cmd"
     write_executable(path, _batch_client("opencode", version_output=version))
     original = path.read_bytes()
-    result = powershell_harness.run_functions(
-        '$script:OriginalOpenCode = Get-ApplicationCommand "opencode"\nAdd-KnownBinDirectories\nEnsure-OpenCode'
-    )
-    assert result.returncode != 0
-    assert str(path) in "".join(result.stderr.split())
+    powershell_harness.add_installed_clients(except_for=("opencode",))
+    powershell_harness.add_uv(UV_MINIMUM)
+    result = powershell_harness.run()
+    assert result.returncode == 0, result.stderr
+    _assert_skipped_agent_is_reported(result, path, "OpenCode")
     assert path.read_bytes() == original
     assert not any("opencode.ai" in call for call in powershell_harness.calls())
 
@@ -6180,6 +6134,138 @@ if ($resolved -ne {str(fallback)!r}) {{
     assert result.returncode == 0, result.stderr
 
 
+def _add_broken_agent(harness: InstallerHarness, name: str) -> Path:
+    """Install a fake agent that is found and recognized but crashes on --version."""
+    harness.add_client(name)
+    if isinstance(harness, PowerShellHarness):
+        path = harness.bin_dir / f"{name}.cmd"
+        healthy, broken = f'if "%FAIL_STEP%"=="{name}-verify"', 'if "%1"=="--version"'
+    else:
+        path = harness.bin_dir / name
+        healthy = f'if [ "$FAIL_STEP" = "{name}-verify" ]'
+        broken = 'if [ "${1:-}" = "--version" ]'
+    source = path.read_text(encoding="utf-8")
+    assert healthy in source
+    write_executable(path, source.replace(healthy, broken))
+    return path
+
+
+def _assert_skipped_agent_is_reported(
+    result: subprocess.CompletedProcess[str], path: Path, display_name: str
+) -> None:
+    # Windows PowerShell wraps warnings at the console width.
+    output = "".join((result.stdout + result.stderr).split())
+    assert "".join(f"{display_name} at '{path}' failed verification".split()) in output
+    _, next_steps = result.stdout.split("Free Claude Code is installed and verified.")
+    assert f"Skipped after failed verification: {display_name}." in next_steps
+
+
+@pytest.mark.parametrize(
+    ("agent", "display_name"),
+    [
+        ("claude", "Claude Code"),
+        ("codex", "Codex"),
+        ("pi", "Pi"),
+        ("opencode", "OpenCode"),
+        ("cline", "Cline"),
+        ("hermes", "Hermes Agent"),
+        ("dsh", "DeepSeek Harness"),
+        ("grok", "Grok Build"),
+        ("muse", "Muse Code"),
+        ("aider", "Aider"),
+        ("agy", "Antigravity CLI"),
+    ],
+)
+def test_installer_skips_broken_existing_agent(
+    release_harness: InstallerHarness, agent: str, display_name: str
+) -> None:
+    for name in CODING_AGENTS:
+        release_harness.add_client(name)
+    release_harness.add_uv(UV_MINIMUM)
+    path = _add_broken_agent(release_harness, agent)
+    original = path.read_bytes()
+
+    result = release_harness.run()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _assert_skipped_agent_is_reported(result, path, display_name)
+    launchers = {
+        name for name in CODING_AGENTS if f"with: fcc-{name}\n" in result.stdout
+    }
+    assert launchers == set(CODING_AGENTS) - {agent}
+    assert path.read_bytes() == original
+    assert not any(
+        call.startswith("npm:install") or call.endswith("-install")
+        for call in release_harness.calls()
+    )
+
+
+def test_installer_continues_when_the_only_agent_is_broken(
+    release_harness: InstallerHarness,
+) -> None:
+    release_harness.add_uv(UV_MINIMUM)
+    path = _add_broken_agent(release_harness, "claude")
+    if isinstance(release_harness, PowerShellHarness):
+        (release_harness.bin_dir / "opencode.cmd").unlink()
+        result = release_harness.run_interactive(["n"] * 11)
+    else:
+        (release_harness.bin_dir / "opencode").unlink()
+        result = release_harness.run_interactive("n\n" * 11)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _assert_skipped_agent_is_reported(result, path, "Claude Code")
+    assert not any(f"with: fcc-{name}\n" in result.stdout for name in CODING_AGENTS)
+
+
+def test_installer_does_not_configure_rtk_for_broken_agent(
+    release_harness: InstallerHarness,
+) -> None:
+    for name in CODING_AGENTS:
+        release_harness.add_client(name)
+    release_harness.add_uv(UV_MINIMUM)
+    release_harness.add_rtk()
+    _ = _add_broken_agent(release_harness, "claude")
+
+    result = release_harness.run(
+        "-RtkHeadroom"
+        if isinstance(release_harness, PowerShellHarness)
+        else "--rtk-headroom"
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = release_harness.calls()
+    assert "rtk:init --global --codex:telemetry=1" in calls
+    assert not any(call.startswith("rtk:init --global --auto-patch") for call in calls)
+    assert not any(
+        call.startswith("headroom:mcp install --agent claude") for call in calls
+    )
+
+
+@pytest.mark.parametrize("node_version", [None, "23.9.0", "not-a-version"])
+def test_installer_skips_existing_dsh_without_usable_node(
+    release_harness: InstallerHarness, node_version: str | None
+) -> None:
+    for name in CODING_AGENTS:
+        release_harness.add_client(name)
+    release_harness.add_uv(UV_MINIMUM)
+    windows = isinstance(release_harness, PowerShellHarness)
+    suffix = ".cmd" if windows else ""
+    node = release_harness.bin_dir / f"node{suffix}"
+    if node_version is None:
+        node.unlink()
+    else:
+        source = _batch_client("node") if windows else _posix_command("node")
+        write_executable(node, source.replace("node 22.19.0", f"node {node_version}"))
+
+    result = release_harness.run()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _assert_skipped_agent_is_reported(
+        result, release_harness.bin_dir / f"dsh{suffix}", "DeepSeek Harness"
+    )
+    assert "Run DeepSeek Harness with: fcc-dsh" not in result.stdout
+
+
 def _assert_installer_recovers_after_verification_failure(
     harness: PosixHarness | PowerShellHarness,
 ) -> None:
@@ -6322,10 +6408,10 @@ def test_install_ps1_identifies_native_policy_launch_errors(
 def test_install_ps1_checks_selected_prerequisites_before_installing_uv(
     powershell_harness: PowerShellHarness,
 ) -> None:
-    powershell_harness.add_installed_clients()
+    powershell_harness.add_installed_clients(except_for=("dsh",))
     (powershell_harness.bin_dir / "node.cmd").unlink()
 
-    result = powershell_harness.run()
+    result = powershell_harness.run_interactive(["y", "n"])
 
     assert result.returncode != 0
     assert "requires Node.js" in result.stdout + result.stderr

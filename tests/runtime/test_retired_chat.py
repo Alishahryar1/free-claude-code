@@ -18,6 +18,7 @@ from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from free_claude_code.runtime.retired_chat import remove_retired_chat_history
+from tests.assertions import background_task
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +62,7 @@ async def _start_and_close(runtime: ApplicationRuntime | None = None) -> None:
         runtime = _runtime()
     try:
         await runtime.start()
-        await asyncio.gather(*runtime._startup_tasks)
+        await background_task("fcc-retired-chat-cleanup")
     finally:
         assert await runtime.close()
 

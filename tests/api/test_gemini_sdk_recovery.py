@@ -343,7 +343,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
             text="data: " + json.dumps(event) + "\n\n",
         )
 
-    def read(amount: float):
+    def read(amount: float) -> dict[str, str]:
         """Read the requested amount."""
         executed.append(amount)
         return {"result": "ok"}
@@ -396,3 +396,10 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
             assert executed == [1.5]
         assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 4
+    declaration = object_array(
+        object_array(bodies[0]["tools"])[0]["functionDeclarations"]
+    )[0]
+    assert declaration["responseJsonSchema"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }

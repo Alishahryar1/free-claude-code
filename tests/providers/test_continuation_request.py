@@ -68,9 +68,8 @@ def test_next_continuation_preserves_corrected_history_and_options(
     assert "First answer." in str(array_payload(second[field])[-2])
     assert "First thought. Second thought." in str(array_payload(second[field])[:-1])
     assert "First thought." not in str(array_payload(second[field])[-1])
-    assert request.build(second, continuation_seed("First answer. More."))[field][
-        :-2
-    ] == [user_turn]
+    third = request.build(second, continuation_seed("First answer. More."))
+    assert array_payload(third[field])[:-2] == [user_turn]
 
 
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])

@@ -51,6 +51,10 @@ class ServerSockets:
                         sockets.remove(listener)
                         listener.close()
                         continue
+                    if os.name == "nt" and exc.errno == errno.EACCES:
+                        # Windows denies access when another program holds the port
+                        # on every interface.
+                        raise OSError(errno.EADDRINUSE, str(exc)) from exc
                     raise
                 listener.listen(2048)
                 listener.setblocking(False)

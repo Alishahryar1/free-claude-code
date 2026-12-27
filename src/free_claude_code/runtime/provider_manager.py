@@ -135,16 +135,16 @@ class ProviderGenerationLease:
         return self._generation.runtime.is_cached(provider_id, api_key_number)
 
     async def wait_for_token_estimation(self) -> None:
-        self._manager._ensure_open()
-        await self._wait.wait(self._manager._ensure_encoder())
+        self._manager.ensure_open()
+        await self._wait.wait(self._manager.ensure_encoder())
 
     async def resolve_provider(
         self, provider_id: str, api_key_number: int = 1
     ) -> BaseProvider:
-        self._manager._ensure_open()
+        self._manager.ensure_open()
         generation = self._generation
         if provider_id not in generation.initialized:
-            task = self._manager._catalog_task(generation, provider_id)
+            task = self._manager.catalog_task(generation, provider_id)
             await self._wait.wait(task)
         if generation.runtime.is_cached(provider_id, api_key_number):
             provider = await generation.runtime.resolve_provider(
@@ -172,7 +172,7 @@ class ProviderGenerationLease:
     async def release(self) -> None:
         if not self._released:
             self._released = True
-            await self._manager._release(self._generation)
+            await self._manager.release_generation(self._generation)
 
     async def __aenter__(self) -> ProviderGenerationLease:
         return self
@@ -234,11 +234,11 @@ class ProviderRuntimeManager:
         """Register a nonblocking notification for application-owned consumers."""
         self._catalog_changed = callback
 
-    def _ensure_open(self) -> None:
+    def ensure_open(self) -> None:
         if self._closing or self._closed:
             raise ApplicationUnavailableError("Provider runtime is shutting down.")
 
-    def _ensure_encoder(self) -> asyncio.Task[object]:
+    def ensure_encoder(self) -> asyncio.Task[object]:
         if self._encoder_task is None:
             self._encoder_task = asyncio.create_task(
                 run_sync_owned(initialize_token_estimation)
@@ -246,7 +246,7 @@ class ProviderRuntimeManager:
         return self._encoder_task
 
     async def acquire(self) -> ProviderGenerationLease:
-        self._ensure_open()
+        self.ensure_open()
         generation = self._current
         generation.active_leases += 1
         generation.drained.clear()
@@ -277,7 +277,7 @@ class ProviderRuntimeManager:
         return self._current.cache.cached_prefixed_model_infos()
 
     def catalog_snapshot(self) -> ModelCatalogSnapshot:
-        self._ensure_open()
+        self.ensure_open()
         self._synchronize_model_cache_scope()
         return self._current.snapshot()
 
@@ -300,7 +300,7 @@ class ProviderRuntimeManager:
             self._catalog_revision += 1
             self._catalog_updated()
 
-    def _catalog_task(
+    def catalog_task(
         self,
         generation: _ProviderGeneration,
         provider_id: str,
@@ -391,7 +391,7 @@ class ProviderRuntimeManager:
         if generation.refresh_task is not None and not generation.refresh_task.done():
             return generation.refresh_task
         for provider_id in generation.initial_ids:
-            _ = self._catalog_task(generation, provider_id, refresh=refresh)
+            _ = self.catalog_task(generation, provider_id, refresh=refresh)
         generation.refresh_task = asyncio.create_task(self._finish_pass(generation))
         return generation.refresh_task
 
@@ -400,7 +400,7 @@ class ProviderRuntimeManager:
     ) -> ProviderModelRefreshResult:
         while True:
             tasks = tuple(
-                self._catalog_task(generation, provider_id)
+                self.catalog_task(generation, provider_id)
                 for provider_id in generation.initial_ids
             )
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -440,26 +440,26 @@ class ProviderRuntimeManager:
         )
 
     def start_model_list_refresh(self) -> None:
-        self._ensure_open()
-        _ = self._ensure_encoder()
+        self.ensure_open()
+        _ = self.ensure_encoder()
         _ = self._start_pass(self._current)
 
     async def refresh_model_list_cache(self) -> ProviderModelRefreshResult:
-        self._ensure_open()
+        self.ensure_open()
         async with self._replace_lock:
             task = self._start_pass(self._current, refresh=True)
         return await asyncio.shield(task)
 
     async def refresh_provider(self, provider_id: str) -> ProviderModelRefreshResult:
-        self._ensure_open()
+        self.ensure_open()
         generation = self._current
         generation.active_leases += 1
         generation.drained.clear()
         try:
-            task = self._catalog_task(generation, provider_id, refresh=True)
+            task = self.catalog_task(generation, provider_id, refresh=True)
             return await asyncio.shield(task)
         finally:
-            await self._release(generation)
+            await self.release_generation(generation)
 
     async def wait_for_model_catalog(self, model: str) -> ModelCatalogSnapshot:
         """Wait only for a selection's metadata, following settings replacement."""
@@ -481,7 +481,7 @@ class ProviderRuntimeManager:
             if provider_id not in generation.initialized:
                 try:
                     await self._wait_for_catalog_work(
-                        generation, self._catalog_task(generation, provider_id), wait
+                        generation, self.catalog_task(generation, provider_id), wait
                     )
                 except ApplicationUnavailableError:
                     if generation is self._current:
@@ -517,7 +517,7 @@ class ProviderRuntimeManager:
 
     async def wait_for_catalog_file(self, wait: InitializationWait) -> tuple[int, int]:
         while True:
-            self._ensure_open()
+            self.ensure_open()
             generation = self._current
             version = (generation.generation_id, self._catalog_revision)
             if self._published_version != version:
@@ -575,7 +575,7 @@ class ProviderRuntimeManager:
         self, provider_id: str, *, connected: bool
     ) -> ProviderModelRefreshResult:
         async with self._replace_lock, self._publication_lock:
-            self._ensure_open()
+            self.ensure_open()
             generation = self._current
             _ = self._start_pass(generation)
             generation.initial_ids = tuple(
@@ -590,7 +590,7 @@ class ProviderRuntimeManager:
             if connected:
                 generation.cache.add_provider(provider_id)
                 generation.initial_ids += (provider_id,)
-                _ = self._catalog_task(generation, provider_id)
+                _ = self.catalog_task(generation, provider_id)
             generation.initial_complete = False
             generation.file_state = "starting"
             self._catalog_revision += 1
@@ -644,7 +644,7 @@ class ProviderRuntimeManager:
         self, settings: Settings, *, commit: CommitConfig, reason: str = "admin_apply"
     ) -> int:
         async with self._replace_lock:
-            self._ensure_open()
+            self.ensure_open()
             await self._retry_unpublished_cleanup()
             limits = ProviderAdmissionLimits.from_settings(settings)
             candidate_id = self._next_generation_id
@@ -771,7 +771,7 @@ class ProviderRuntimeManager:
             for definition in runtime.settings.custom_providers
         )
 
-    async def _release(self, generation: _ProviderGeneration) -> None:
+    async def release_generation(self, generation: _ProviderGeneration) -> None:
         if generation.active_leases <= 0:
             return
         generation.active_leases -= 1

@@ -30,6 +30,7 @@ from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import background_task
 from tests.runtime.application_support import (
     TrackingFactory,
     TrackingMessagingRuntime,
@@ -761,7 +762,7 @@ async def test_public_start_retries_transient_partial_messaging_cleanup() -> Non
     with patch("free_claude_code.cli.managed.ManagedClaudeSessionManager"):
         async with messaging_startup(runtime, messaging, workflow) as service:
             with pytest.raises(RuntimeError, match="cleanup incomplete") as raised:
-                await asyncio.gather(*service._startup_tasks)
+                await background_task("fcc-messaging-startup")
             assert service.snapshot()["state"] == "failed"
         assert await runtime.close() is True
 
@@ -792,7 +793,7 @@ async def test_public_start_retains_persistently_unclean_partial_messaging_graph
     with patch("free_claude_code.cli.managed.ManagedClaudeSessionManager"):
         async with messaging_startup(runtime, messaging, workflow) as service:
             with pytest.raises(RuntimeError, match="cleanup incomplete") as raised:
-                await asyncio.gather(*service._startup_tasks)
+                await background_task("fcc-messaging-startup")
             assert service.snapshot()["state"] == "failed"
         with patch.object(
             runtime.provider_manager, "close", wraps=runtime.provider_manager.close
@@ -831,7 +832,7 @@ async def test_messaging_start_failure_is_nonfatal_after_complete_cleanup() -> N
         async with messaging_startup(
             runtime, TrackingMessagingRuntime(events), workflow
         ) as service:
-            await asyncio.gather(*service._startup_tasks)
+            await background_task("fcc-messaging-startup")
             assert service.snapshot()["state"] == "failed"
             workflow.close.assert_awaited_once()
     assert events == ["messaging.quiesce", "messaging.close"]
