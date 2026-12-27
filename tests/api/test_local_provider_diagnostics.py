@@ -10,6 +10,12 @@ from fastapi.testclient import TestClient
 from free_claude_code.api import admin_routes
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from tests.api.support import create_test_app, runtime_for_app
+from tests.local_http_support import (
+    clear_environment_proxy,
+    loopback_http_server,
+    set_environment_proxy,
+    unused_loopback_url,
+)
 from tests.wire_payload import response_object, string_payload
 
 
@@ -36,8 +42,16 @@ def local_probe(monkeypatch: pytest.MonkeyPatch) -> LocalProbe:
             requests.append(request)
             return handler(request)
 
-        def client(*, timeout: float) -> httpx.AsyncClient:
-            return async_client(timeout=timeout, transport=httpx.MockTransport(reply))
+        def client(
+            *, timeout: float, proxy: str | None, trust_env: bool
+        ) -> httpx.AsyncClient:
+            assert trust_env is False
+            return async_client(
+                timeout=timeout,
+                proxy=proxy,
+                trust_env=trust_env,
+                transport=httpx.MockTransport(reply),
+            )
 
         monkeypatch.setattr(admin_routes.httpx, "AsyncClient", client)
         app = create_test_app()
@@ -229,3 +243,64 @@ def test_remote_admin_cannot_trigger_a_local_provider_probe() -> None:
 
     assert response.status_code == 403
     client.assert_not_called()
+
+
+def test_local_probe_bypasses_environment_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with (
+        loopback_http_server(payload={"data": []}) as (local_url, local_hits),
+        loopback_http_server(status_code=502) as (proxy_url, proxy_hits),
+    ):
+        monkeypatch.setenv("LM_STUDIO_BASE_URL", f"{local_url}/v1")
+        set_environment_proxy(monkeypatch, proxy_url)
+        response = TestClient(
+            create_test_app(),
+            base_url="http://127.0.0.1",
+            client=("127.0.0.1", 50000),
+        ).get("/admin/api/providers/lmstudio/local-status")
+
+    assert response.status_code == 200
+    assert response_object(response)["status"] == "reachable"
+    assert local_hits == ["/v1/models"]
+    assert proxy_hits == []
+
+
+def test_local_probe_uses_configured_provider_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with loopback_http_server(payload={"data": []}) as (proxy_url, proxy_hits):
+        monkeypatch.setenv("LM_STUDIO_BASE_URL", "http://127.0.0.1:9/v1")
+        monkeypatch.setenv("LMSTUDIO_PROXY", proxy_url)
+        clear_environment_proxy(monkeypatch)
+        response = TestClient(
+            create_test_app(),
+            base_url="http://127.0.0.1",
+            client=("127.0.0.1", 50000),
+        ).get("/admin/api/providers/lmstudio/local-status")
+
+    assert response.status_code == 200
+    assert response_object(response)["status"] == "reachable"
+    assert proxy_hits == ["http://127.0.0.1:9/v1/models"]
+
+
+def test_local_probe_reports_connection_error_when_server_is_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with loopback_http_server(status_code=502) as (proxy_url, proxy_hits):
+        monkeypatch.setenv("LM_STUDIO_BASE_URL", f"{unused_loopback_url()}/v1")
+        set_environment_proxy(monkeypatch, proxy_url)
+        response = TestClient(
+            create_test_app(),
+            base_url="http://127.0.0.1",
+            client=("127.0.0.1", 50000),
+        ).get("/admin/api/providers/lmstudio/local-status")
+
+    assert response.status_code == 200
+    payload = response_object(response)
+    assert payload["status"] == "offline"
+    assert payload["error_type"] == "connection_error"
+    assert payload["message"] == (
+        "Could not connect. Verify the URL and that the local provider is running."
+    )
+    assert proxy_hits == []

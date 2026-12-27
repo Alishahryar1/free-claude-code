@@ -29,12 +29,13 @@ from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     ProviderAuthKind,
 )
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 
 from .admin_security import require_loopback_admin
-from .dependencies import get_services
+from .dependencies import get_services, get_settings
 from .ports import ApiServices
 
 router = APIRouter()
@@ -163,7 +164,10 @@ async def admin_status(
 
 @router.get("/admin/api/providers/{provider_id}/local-status", response_model=None)
 async def local_provider_status(
-    provider_id: str, request: Request, services: ApiServices = Depends(get_services)
+    provider_id: str,
+    request: Request,
+    services: ApiServices = Depends(get_services),
+    settings: Settings = Depends(get_settings),
 ) -> JsonObject:
     require_loopback_admin(request)
     descriptor = PROVIDER_CATALOG.get(provider_id)
@@ -171,7 +175,11 @@ async def local_provider_status(
         raise HTTPException(status_code=404, detail="Local provider not found")
     # Probe the endpoint model discovery calls, not the URL as typed.
     base_url = services.admin.local_api_base(provider_id)
-    return await _check_local_provider(provider_id, text_or(base_url, ""))
+    return await _check_local_provider(
+        provider_id,
+        text_or(base_url, ""),
+        proxy=settings.providers[provider_id].proxy,
+    )
 
 
 @router.post("/admin/api/providers/{provider_id}/test", response_model=None)
@@ -522,7 +530,9 @@ def _filtered_values(values: Mapping[str, JsonValue]) -> JsonObject:
     return {key: value for key, value in values.items() if key in FIELD_BY_KEY}
 
 
-async def _check_local_provider(provider_id: str, base_url: str) -> JsonObject:
+async def _check_local_provider(
+    provider_id: str, base_url: str, *, proxy: str | None = None
+) -> JsonObject:
     path = "/models"
     clean_url = base_url.strip().rstrip("/")
     if clean_url == "":
@@ -539,7 +549,9 @@ async def _check_local_provider(provider_id: str, base_url: str) -> JsonObject:
     url = f"{clean_url}{path}"
     started = perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=1.5) as client:
+        async with httpx.AsyncClient(
+            timeout=1.5, proxy=proxy, trust_env=False
+        ) as client:
             response = await client.get(url)
         ok = 200 <= response.status_code < 300
         return {

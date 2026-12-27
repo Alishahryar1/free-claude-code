@@ -76,6 +76,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     OpenAIChatTransport,
 )
+from free_claude_code.providers.openai_chat.client import create_chat_client
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.opencode import OpenCodeProvider
@@ -86,7 +87,9 @@ from free_claude_code.providers.runtime import (
 )
 from free_claude_code.providers.vertex import VertexProvider
 from tests.assertions import cancel_and_assert_cancelled
+from tests.local_http_support import loopback_http_server, set_environment_proxy
 from tests.providers.admission_support import capture_bindings
+from tests.providers.support import make_provider_config
 
 _BASE_ENV: dict[str, object] = {
     "MODEL": "nvidia_nim/meta/llama3",
@@ -191,6 +194,71 @@ def test_ollama_descriptor_uses_local_openai_endpoint_semantics() -> None:
 
     assert descriptor.default_base_url == "http://localhost:11434"
     assert descriptor.local is True
+
+
+@pytest.mark.parametrize("provider_id", ["lmstudio", "llamacpp", "ollama"])
+def test_local_provider_config_marks_local(provider_id: str) -> None:
+    config = build_provider_config(PROVIDER_CATALOG[provider_id], _make_settings())
+
+    assert config.local is True
+
+
+def test_remote_provider_config_is_not_local() -> None:
+    config = build_provider_config(PROVIDER_CATALOG["ollama_cloud"], _make_settings())
+
+    assert config.local is False
+
+
+@pytest.mark.asyncio
+async def test_local_provider_discovery_bypasses_environment_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with (
+        loopback_http_server(payload={"data": [{"id": "local-model"}]}) as (
+            local_url,
+            local_hits,
+        ),
+        loopback_http_server(status_code=502) as (proxy_url, proxy_hits),
+    ):
+        set_environment_proxy(monkeypatch, proxy_url)
+        settings = _make_settings(OLLAMA_BASE_URL=local_url)
+        provider = await create_provider(
+            "ollama",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+        try:
+            infos = await provider.list_model_infos()
+        finally:
+            await provider.cleanup()
+
+    assert {info.model_id for info in infos} == {"local-model"}
+    assert local_hits == ["/v1/models"]
+    assert proxy_hits == []
+
+
+@pytest.mark.asyncio
+async def test_nonlocal_chat_client_uses_environment_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with loopback_http_server(payload={"data": [{"id": "remote-model"}]}) as (
+        proxy_url,
+        proxy_hits,
+    ):
+        set_environment_proxy(monkeypatch, proxy_url)
+        config = make_provider_config(
+            api_key="test-key", base_url="http://provider.invalid/v1"
+        )
+        client = create_chat_client(
+            config, base_url=config.base_url, provider_name="REMOTE"
+        )
+        try:
+            models = await client.models.list()
+        finally:
+            await client.close()
+
+    assert [model.id for model in models.data] == ["remote-model"]
+    assert proxy_hits == ["http://provider.invalid/v1/models"]
 
 
 def test_ollama_cloud_descriptor_uses_direct_authenticated_endpoint() -> None:

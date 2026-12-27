@@ -30,6 +30,8 @@ def create_chat_client(
     http_client = None
     if config.proxy not in (None, ""):
         http_client = DefaultAsyncHttpx2Client(proxy=config.proxy, timeout=timeout)
+    elif config.local:
+        http_client = DefaultAsyncHttpx2Client(timeout=timeout, trust_env=False)
     return AsyncOpenAI(
         api_key=api_key_provider if api_key_provider is not None else config.api_key,
         base_url=base_url,

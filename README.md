@@ -352,7 +352,7 @@ ollama serve
 
 Use the tag shown by `ollama list` with the `ollama/` prefix. `OLLAMA_BASE_URL` defaults to `http://localhost:11434`.
 
-Provider cards show the checked endpoint and response time, with a useful message when a local server is unavailable. After starting the server or correcting its settings, click **Test** to refresh its models.
+Provider cards show the checked endpoint and response time, with a useful message when a local server is unavailable. After starting the server or correcting its settings, click **Test** to refresh its models. Local provider checks and requests ignore environment and system proxy settings. Set `LMSTUDIO_PROXY`, `LLAMACPP_PROXY`, or `OLLAMA_PROXY` to route one through a proxy.
 
 </details>
 
