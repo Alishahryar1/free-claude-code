@@ -77,17 +77,19 @@ def test_cleanup_after_partial_configuration(launch_capture: LaunchCapture) -> N
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows ACL inheritance")
-def test_windows_shared_base_inherits_parent_access() -> None:
+def test_windows_shared_base_inherits_parent_access(tmp_path: Path) -> None:
     # An owner-only base locks out normal runs once an elevated run owns it.
     with ExitStack() as stack:
         assert LaunchResources(stack).directory.is_dir()
-    acl = subprocess.run(
-        ["icacls", str(launcher_temp_dir_path())],
+    saved = tmp_path / "acl"
+    _ = subprocess.run(
+        ["icacls", str(launcher_temp_dir_path()), "/save", str(saved)],
         capture_output=True,
         check=True,
-    ).stdout
-    # Bytes: icacls writes in the OEM code page, which text=True may not decode.
-    assert b"(I)" in acl, acl
+    )
+    sddl = saved.read_text(encoding="utf-16-le")
+    # Python's 0o700 ACL is protected (D:P); some runners never show (I) flags.
+    assert "D:P" not in sddl, sddl
 
 
 def test_cleanup_after_directory_creation_error(launch_capture: LaunchCapture) -> None:
