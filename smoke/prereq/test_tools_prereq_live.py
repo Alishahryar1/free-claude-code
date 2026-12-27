@@ -16,7 +16,7 @@ def test_live_tool_use_when_configured_model_supports_tools(
     smoke_config: SmokeConfig,
 ) -> None:
     models = smoke_config.provider_models()
-    if not models:
+    if len(models) == 0:
         pytest.skip("no configured provider model available for tool-use smoke")
     provider_model = models[0]
 

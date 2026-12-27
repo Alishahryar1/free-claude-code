@@ -1,5 +1,7 @@
 """Credential changes create fresh Anthropic state while retained leases drain."""
 
+from typing import override
+
 import httpx
 import pytest
 
@@ -17,15 +19,23 @@ from tests.providers.test_anthropic_discovery import metadata
 
 @pytest.mark.asyncio
 async def test_workspace_replacement_retires_http_and_capabilities_with_lease() -> None:
-    owners = []
-    requests = []
+    class Transport(httpx.MockTransport):
+        closed = False
+
+        @override
+        async def aclose(self) -> None:
+            await super().aclose()
+            self.closed = True
+
+    transports: list[Transport] = []
+    requests: list[httpx.Request] = []
 
     def factory(
         settings: Settings,
         registry: ProviderAdmissionRegistry,
         history_cache: object = None,
-    ):
-        def handle(request: httpx.Request):
+    ) -> ProviderRuntime:
+        def handle(request: httpx.Request) -> httpx.Response:
             requests.append(request)
             if settings.providers["anthropic"].options["workspace_id"] == "new":
                 return httpx.Response(403, json={"error": {"type": "permission_error"}})
@@ -36,16 +46,17 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
                 )
             return httpx.Response(200, json=metadata("same-model", True))
 
+        transport = Transport(handle)
+        transports.append(transport)
         owner = AnthropicProvider(
             build_provider_config(PROVIDER_CATALOG["anthropic"], settings),
             workspace_id=settings.providers["anthropic"].options["workspace_id"],
             admission=immediate_admission(max_attempts=1),
-            transport=httpx.MockTransport(handle),
+            transport=transport,
         )
-        owners.append(owner)
         return ProviderRuntime(settings, registry, None, {("anthropic", 1): owner})
 
-    async def commit():
+    async def commit() -> None:
         return None
 
     settings = settings_from_env(
@@ -82,19 +93,18 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
         assert new_lease.model_info("anthropic", "same-model") is not None
         assert (await new.model_record("same-model")).messages.adaptive_thinking is None
         assert await old.model_record("same-model") is record
-        assert old._snapshot.headers["anthropic-workspace-id"] == "old"
-        assert new._snapshot.headers["Authorization"] == "Bearer new-key"
-        assert not old._http.is_closed
+        previous, current = transports
+        assert not previous.closed
         await old_lease.release()
-        assert old._http.is_closed
-        assert not new._http.is_closed
+        assert previous.closed
+        assert not current.closed
     finally:
         await old_lease.release()
         if new_lease is not None:
             await new_lease.release()
         await manager.close()
-    assert all(owner._http.is_closed for owner in owners)
-    assert {request.headers["anthropic-workspace-id"] for request in requests} == {
-        "old",
-        "new",
-    }
+    assert all(transport.closed for transport in transports)
+    assert {
+        (request.headers["anthropic-workspace-id"], request.headers["Authorization"])
+        for request in requests
+    } == {("old", "Bearer old-key"), ("new", "Bearer new-key")}

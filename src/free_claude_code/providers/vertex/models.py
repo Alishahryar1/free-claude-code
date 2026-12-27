@@ -1,12 +1,14 @@
 """Vertex publisher-model response parsing."""
 
 from collections.abc import Mapping, Sequence
-from typing import Any, TypeGuard
+from typing import TypeGuard
 
+from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.model_listing import ModelListResponseError
 
 
-def extract_vertex_model_page(payload: Any) -> tuple[frozenset[str], str | None]:
+def extract_vertex_model_page(payload: JsonValue) -> tuple[frozenset[str], str | None]:
     """Translate one Google publisher-model page to OpenAI-compatible model IDs."""
     if not isinstance(payload, Mapping):
         raise _malformed("expected an object")
@@ -26,7 +28,7 @@ def extract_vertex_model_page(payload: Any) -> tuple[frozenset[str], str | None]
     next_page_token = payload.get("nextPageToken")
     if next_page_token is not None and not isinstance(next_page_token, str):
         raise _malformed("expected nextPageToken to be a string")
-    return frozenset(model_ids), next_page_token or None
+    return frozenset(model_ids), text_or(next_page_token, None)
 
 
 def _openai_model_id(resource_name: str) -> str:
@@ -34,15 +36,15 @@ def _openai_model_id(resource_name: str) -> str:
     if (
         len(parts) != 4
         or parts[0] != "publishers"
-        or not parts[1].strip()
+        or parts[1].strip() == ""
         or parts[2] != "models"
-        or not parts[3].strip()
+        or parts[3].strip() == ""
     ):
         raise _malformed("expected publisher model resource names")
     return f"{parts[1]}/{parts[3]}"
 
 
-def _is_sequence(value: object) -> TypeGuard[Sequence[object]]:
+def _is_sequence(value: JsonValue) -> TypeGuard[Sequence[JsonValue]]:
     return isinstance(value, Sequence) and not isinstance(
         value, str | bytes | bytearray
     )

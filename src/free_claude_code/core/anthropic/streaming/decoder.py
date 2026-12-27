@@ -40,9 +40,9 @@ class AnthropicSSEDecoder:
             chunk_start = chunk_end
 
         remainder = chunk[chunk_start:]
-        if remainder:
+        if remainder != "":
             self._parts.append(remainder)
-        if chunk_start:
+        if chunk_start != 0:
             self._boundary_tail = remainder[-3:]
         else:
             self._boundary_tail = (self._boundary_tail + chunk)[-3:]
@@ -63,6 +63,6 @@ class AnthropicSSEDecoder:
         remainder = "".join(self._parts)
         self._parts.clear()
         self._boundary_tail = ""
-        if not remainder:
+        if remainder == "":
             return ()
         return (remainder,)

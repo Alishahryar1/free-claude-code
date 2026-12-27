@@ -69,17 +69,17 @@ def read_model_catalog(
             models[info.model_id] = _catalog_model(info.model_id, info)
     for ref, model in tuple(models.items()):
         provider_id, model_id = split_provider_model_ref(ref)
-        if definition := settings.custom_provider(provider_id):
+        if (definition := settings.custom_provider(provider_id)) is not None:
             models[ref] = replace(
                 model,
                 display_name=f"{definition.display_name}/{model_id}"
                 + (" (no thinking)" if model.supports_reasoning is False else ""),
             )
 
-    def order(model: CatalogModel):
+    def order(model: CatalogModel) -> tuple[str, str, str, str, str]:
         provider_id, model_id = split_provider_model_ref(model.provider_model_ref)
         definition = settings.custom_provider(provider_id)
-        name = definition.display_name if definition else provider_id
+        name = definition.display_name if definition is not None else provider_id
         return (
             name.casefold(),
             model_id.casefold(),
@@ -117,7 +117,7 @@ def catalog_wire_slug_for_ref(
     models: Sequence[CatalogModel], provider_model_ref: str | None
 ) -> str | None:
     """Resolve an explicit selection, retaining a missing or unset reference."""
-    if not provider_model_ref:
+    if provider_model_ref in (None, ""):
         return provider_model_ref
     for model in models:
         if model.provider_model_ref == provider_model_ref:

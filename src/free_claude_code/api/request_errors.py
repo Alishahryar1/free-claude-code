@@ -31,7 +31,7 @@ WireApi = Literal["messages", "responses", "gemini", "chat"]
 
 
 def require_non_empty_messages(messages: Sequence[object]) -> None:
-    if not messages:
+    if len(messages) == 0:
         raise InvalidRequestError("messages cannot be empty")
 
 

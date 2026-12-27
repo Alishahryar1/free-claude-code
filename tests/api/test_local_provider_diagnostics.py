@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Protocol
+from typing import Never, Protocol
 from unittest.mock import patch
 
 import httpx
@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from free_claude_code.api import admin_routes
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from tests.api.support import create_test_app, runtime_for_app
-from tests.wire_payload import response_object
+from tests.wire_payload import response_object, string_payload
 
 
 class LocalProbe(Protocol):
@@ -22,7 +22,7 @@ class LocalProbe(Protocol):
 
 
 @pytest.fixture
-def local_probe(monkeypatch: pytest.MonkeyPatch):
+def local_probe(monkeypatch: pytest.MonkeyPatch) -> LocalProbe:
     requests: list[httpx.Request] = []
     async_client = httpx.AsyncClient
     clock = iter((10.0, 10.0125))
@@ -31,12 +31,12 @@ def local_probe(monkeypatch: pytest.MonkeyPatch):
     def probe(
         handler: Callable[[httpx.Request], httpx.Response],
         provider_id: str = "lmstudio",
-    ):
-        def reply(request: httpx.Request):
+    ) -> tuple[httpx.Response, list[httpx.Request]]:
+        def reply(request: httpx.Request) -> httpx.Response:
             requests.append(request)
             return handler(request)
 
-        def client(*, timeout: float):
+        def client(*, timeout: float) -> httpx.AsyncClient:
             return async_client(timeout=timeout, transport=httpx.MockTransport(reply))
 
         monkeypatch.setattr(admin_routes.httpx, "AsyncClient", client)
@@ -90,7 +90,7 @@ def test_local_probe_requests_the_endpoint_model_discovery_uses(
 ) -> None:
     monkeypatch.setenv(env_key, provider_url)
 
-    def callback(_: object):
+    def callback(_: object) -> httpx.Response:
         return httpx.Response(200)
 
     response, requests = local_probe(callback, provider_id)
@@ -137,7 +137,7 @@ def test_local_probe_preserves_http_status_without_returning_response_content(
 ) -> None:
     private = "private-response-credential-marker"
 
-    def callback(_: object):
+    def callback(_: object) -> httpx.Response:
         return httpx.Response(
             status_code, text=private, headers={"x-private-token": private}
         )
@@ -173,7 +173,7 @@ def test_local_probe_returns_safe_failure_categories(
 ) -> None:
     private = "CREDENTIAL[unrecognized-format-987654321]"
 
-    def fail(_request):
+    def fail(_request: httpx.Request) -> Never:
         raise failure(f"Request failed with {private}")
 
     response, requests = local_probe(fail)
@@ -185,7 +185,7 @@ def test_local_probe_returns_safe_failure_categories(
     assert payload["error_type"] == error_type
     assert payload["probe_path"] == "/models"
     assert payload["latency_ms"] == pytest.approx(12.5)
-    assert payload["message"]
+    assert string_payload(payload["message"]) != ""
     assert private not in response.text
     assert failure.__name__ not in response.text
 
@@ -210,7 +210,7 @@ def test_missing_local_url_has_no_network_probe_or_elapsed_time(
         "provider_id": "lmstudio",
         "status": "missing_url",
         "label": "Missing URL",
-        "base_url": provider_url or "",
+        "base_url": provider_url if provider_url is not None else "",
         "probe_path": "/models",
         "latency_ms": None,
         "error_type": None,

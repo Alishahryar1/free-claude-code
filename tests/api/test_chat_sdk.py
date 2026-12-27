@@ -1,7 +1,7 @@
 """The Chat SDK must be able to send its own streamed answer back to FCC."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Generator, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 
@@ -21,7 +21,7 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.response import ChatOutput
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_delivery import current_stream_delivery
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_four_protocol_matrix import (
     GEMINI_PARTS,
@@ -31,7 +31,7 @@ from tests.api.test_four_protocol_matrix import (
 )
 from tests.api.test_native_tool_wire_contract import parallel_responses, public_frames
 from tests.api.test_new_protocol_recovery import native_text
-from tests.providers.test_history_transports import _events_for, _native
+from tests.providers.history_support import events_for, native_reasoning
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import decode_object, object_array, object_payload
 
@@ -43,10 +43,14 @@ READ: ChatCompletionToolParam = {
 
 
 @contextmanager
-def chat_client(protocol: str, *turns: Sequence[JsonObject]):
+def chat_client(
+    protocol: str, *turns: Sequence[JsonObject]
+) -> Generator[tuple[OpenAI, list[JsonObject]]]:
     sent: list[JsonObject] = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         events = turns[len(sent)]
         sent.append(decode_object(request.content))
         if protocol == "chat":
@@ -90,7 +94,9 @@ def text_turn(protocol: str, text: str, *, complete: bool = True) -> list[JsonOb
     return text_events(protocol, text, complete=complete)
 
 
-def answer(client: OpenAI, *history: ChatCompletionMessageParam):
+def answer(
+    client: OpenAI, *history: ChatCompletionMessageParam
+) -> ChatCompletionAssistantMessageParam:
     with client.chat.completions.stream(
         model="public", messages=[PROMPT, *history], tools=[READ]
     ) as stream:
@@ -111,8 +117,8 @@ def tool_turn(protocol: str, protected: bool) -> list[JsonObject]:
         if protected:
             parts[-1]["thoughtSignature"] = "YWJj"
         else:
-            parts.pop(0)
-            parts[0].pop("thoughtSignature")
+            del parts[0]
+            del parts[0]["thoughtSignature"]
     elif protocol == "messages":
         split_thinking(events)
     return events
@@ -145,7 +151,7 @@ class AssistantWithDetails(ChatCompletionAssistantMessageParam):
 
 @pytest.mark.parametrize("protocol", ["messages", "responses"])
 def test_raw_reasoning_fragments_replay_only_if_unchanged(protocol: str) -> None:
-    events = _events_for(protocol)
+    events = events_for(protocol)
     split_thinking(events)
     with chat_client(protocol, events, text_turn(protocol, "ok")) as (client, sent):
         details: list[JsonObject] = []
@@ -164,16 +170,16 @@ def test_raw_reasoning_fragments_replay_only_if_unchanged(protocol: str) -> None
             "reasoning_details": details,
         }
         followup: ChatCompletionUserMessageParam = {"role": "user", "content": "next"}
-        assert answer(client, assistant, followup)["content"] == "ok"
+        assert answer(client, assistant, followup).get("content") == "ok"
         history = (
             object_array(sent[-1]["messages"])[1]["content"]
             if protocol == "messages"
             else sent[-1]["input"]
         )
-        assert object_array(history).count(_native(protocol)) == 1
+        assert object_array(history).count(native_reasoning(protocol)) == 1
         details[1]["text" if protocol == "messages" else "summary"] = "edited"
         with pytest.raises(BadRequestError, match="Readable reasoning changed"):
-            answer(client, assistant, followup)
+            _ = answer(client, assistant, followup)
         assert len(sent) == 2
 
 
@@ -196,6 +202,7 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
         sent,
     ):
         assistant = answer(client)
+        assert "tool_calls" in assistant
         (call,) = assistant["tool_calls"]
         assert call["type"] == "function" and call.get("index") == 0
         assert call["function"]["name"] == "read"
@@ -205,7 +212,7 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
             assistant,
             {"role": "tool", "tool_call_id": call["id"], "content": "tool-value"},
         )
-        assert result["content"] == "ok"
+        assert result.get("content") == "ok"
     assert len(sent) == len(prefix) + 2
     body = sent[-1]
     assert "tool-value" in json.dumps(body)
@@ -228,14 +235,14 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
         assert tool["id"] == "call_probe" and "index" not in tool
         assert object_array(messages[2]["content"])[0]["tool_use_id"] == "call_probe"
         if protected:
-            assert blocks.count(_native(protocol)) == 1
+            assert blocks.count(native_reasoning(protocol)) == 1
     elif protocol == "responses":
         items = object_array(body["input"])
         tool, output = items[-2:]
         assert tool["call_id"] == output["call_id"] == "call_probe"
         assert "index" not in tool
         if protected:
-            assert items.count(_native(protocol)) == 1
+            assert items.count(native_reasoning(protocol)) == 1
     else:
         messages = object_array(body["messages"])
         assert messages[1]["tool_calls"] == assistant["tool_calls"]
@@ -243,7 +250,7 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
         if protected:
             assert (
                 messages[1]["reasoning_details"]
-                == _native(protocol)["reasoning_details"]
+                == native_reasoning(protocol)["reasoning_details"]
             )
 
 
@@ -256,9 +263,11 @@ def test_sdk_continued_answer_has_one_role(protocol: str) -> None:
         text_turn(protocol, "ok"),
     ) as (client, sent):
         assistant = answer(client)
-        assert assistant["content"] == "The answer is 42."
+        assert assistant.get("content") == "The answer is 42."
         assert (
-            answer(client, assistant, {"role": "user", "content": "next"})["content"]
+            answer(client, assistant, {"role": "user", "content": "next"}).get(
+                "content"
+            )
             == "ok"
         )
     assert len(sent) == 3
@@ -275,7 +284,7 @@ def test_sdk_parallel_calls_keep_identity_with_reversed_results() -> None:
             {"role": "tool", "tool_call_id": "call_second", "content": "second"},
             {"role": "tool", "tool_call_id": "call_probe", "content": "first"},
         )
-        assert result["content"] == "ok"
+        assert result.get("content") == "ok"
     assert {
         item["call_id"]: item["output"]
         for item in object_array(sent[-1]["input"])
@@ -299,6 +308,7 @@ def test_gemini_replays_parallel_results_in_call_order(native_ids: bool) -> None
     object_payload(candidate["content"])["parts"] = parts
     with chat_client("gemini", events, text_turn("gemini", "ok")) as (client, sent):
         assistant = answer(client)
+        assert "tool_calls" in assistant
         a, b = assistant["tool_calls"]
         assert a["id"] != b["id"]
         result = answer(
@@ -307,7 +317,7 @@ def test_gemini_replays_parallel_results_in_call_order(native_ids: bool) -> None
             {"role": "tool", "tool_call_id": b["id"], "content": "body-b"},
             {"role": "tool", "tool_call_id": a["id"], "content": "body-a"},
         )
-        assert result["content"] == "ok"
+        assert result.get("content") == "ok"
     model, user = object_array(sent[-1]["contents"])[-2:]
     assert model["parts"] == parts
     replies = [
@@ -322,7 +332,7 @@ def test_gemini_replays_parallel_results_in_call_order(native_ids: bool) -> None
 
 @pytest.mark.asyncio
 async def test_chat_detail_positions_follow_visible_runs_after_overlap() -> None:
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         first = ChatOutput("public")
@@ -366,7 +376,7 @@ async def test_chat_detail_positions_follow_visible_runs_after_overlap() -> None
 
 @pytest.mark.asyncio
 async def test_hidden_chat_start_and_mixed_continuation_publish_one_role() -> None:
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         yield completed_output(ChatOutput("discarded").start())

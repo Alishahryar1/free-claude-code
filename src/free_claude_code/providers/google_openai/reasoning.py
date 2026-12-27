@@ -1,10 +1,9 @@
 """Exclusive reasoning encoders for Google OpenAI-compatible endpoints."""
 
 from dataclasses import dataclass
-from typing import Any, cast
 
 from free_claude_code.application.errors import InvalidRequestError
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningControl,
@@ -27,7 +26,7 @@ class VertexReasoningEncoder:
 
     off_field = ("extra_body", "extra_body", "google", "thinking_config")
 
-    def encode(self, body: dict[str, Any], policy: ReasoningPolicy) -> None:
+    def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
         if _preserve_caller_thinking_config(body, policy):
             return
 
@@ -48,7 +47,7 @@ class VertexReasoningEncoder:
             _thinking_config(body)["include_thoughts"] = True
 
 
-def validate_google_extra_body(extra: dict[str, Any]) -> None:
+def validate_google_extra_body(extra: JsonObject) -> None:
     """Validate caller extensions before a Google encoder takes ownership."""
 
     validate_extra_body_does_not_override_reasoning_fields(extra)
@@ -58,16 +57,14 @@ def validate_google_extra_body(extra: dict[str, Any]) -> None:
     google = _optional_object(literal_extra, "google", "extra_body.google")
     if google is None:
         return
-    _optional_object(
+    _ = _optional_object(
         google,
         "thinking_config",
         "extra_body.google.thinking_config",
     )
 
 
-def _preserve_caller_thinking_config(
-    body: dict[str, Any], policy: ReasoningPolicy
-) -> bool:
+def _preserve_caller_thinking_config(body: JsonObject, policy: ReasoningPolicy) -> bool:
     if _existing_thinking_config(body) is None:
         return False
     if policy != DEFAULT_REASONING_POLICY:
@@ -75,7 +72,7 @@ def _preserve_caller_thinking_config(
     return True
 
 
-def _existing_thinking_config(body: dict[str, Any]) -> dict[str, Any] | None:
+def _existing_thinking_config(body: JsonObject) -> JsonObject | None:
     sdk_extra = body.get("extra_body")
     if not isinstance(sdk_extra, dict):
         return None
@@ -86,29 +83,27 @@ def _existing_thinking_config(body: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(google, dict):
         return None
     thinking = google.get("thinking_config")
-    return cast(dict[str, Any], thinking) if isinstance(thinking, dict) else None
+    return thinking if isinstance(thinking, dict) else None
 
 
-def _thinking_config(body: dict[str, Any]) -> dict[str, Any]:
+def _thinking_config(body: JsonObject) -> JsonObject:
     sdk_extra = _object(body, "extra_body")
     literal_extra = _object(sdk_extra, "extra_body")
     google = _object(literal_extra, "google")
     return _object(google, "thinking_config")
 
 
-def _object(container: dict[str, Any], key: str) -> dict[str, Any]:
-    value: JsonValue = container.setdefault(key, {})
+def _object(container: JsonObject, key: str) -> JsonObject:
+    value = container.setdefault(key, {})
     if not isinstance(value, dict):
         raise TypeError(f"{key} must be an object.")
     return value
 
 
-def _optional_object(
-    container: dict[str, Any], key: str, path: str
-) -> dict[str, Any] | None:
+def _optional_object(container: JsonObject, key: str, path: str) -> JsonObject | None:
     if key not in container:
         return None
-    value: JsonValue = container[key]
+    value = container[key]
     if not isinstance(value, dict):
         raise ValueError(f"{path} must be an object.")
     return value

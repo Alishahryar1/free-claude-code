@@ -199,7 +199,11 @@ class ModelRouter:
                 self._target_from_ref(entry.model, entry.api_key_number),
                 entry.reasoning,
             )
-            for entry in self._settings.model_fallbacks or ()
+            for entry in (
+                self._settings.model_fallbacks
+                if self._settings.model_fallbacks is not None
+                else ()
+            )
         )
         return tuple(
             candidate for candidate in configured if candidate.target != primary
@@ -255,7 +259,7 @@ class ModelRouter:
             )
 
         provider_id, separator, provider_model = model_name.partition("/")
-        if not separator:
+        if separator == "":
             return None, None, False
         if provider_id not in self._settings.provider_ids:
             if provider_id.startswith("custom_"):
@@ -263,7 +267,7 @@ class ModelRouter:
                     provider_id, self._settings.provider_ids
                 )
             return None, None, False
-        if not provider_model:
+        if provider_model == "":
             return None, None, False
         return provider_id, provider_model, False
 
@@ -345,7 +349,8 @@ class ModelRouter:
         resolved: ResolvedModelRoute | None = None,
     ) -> RoutedTokenCountRequest:
         """Return an internal token-count request context."""
-        resolved = resolved or self.resolve(request.model)
+        if resolved is None:
+            resolved = self.resolve(request.model)
         routed = request.model_copy(
             update={"model": resolved.primary.provider_model}, deep=True
         )

@@ -9,7 +9,9 @@ from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.stream_delivery import current_stream_delivery
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.anthropic import AnthropicProvider
+from free_claude_code.providers.endpoint_types import HttpEndpoint
 from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
@@ -18,17 +20,23 @@ from tests.providers.support import (
 )
 from tests.wire_payload import decode_object, object_array, object_payload
 
+ANTHROPIC_ENDPOINT = HttpEndpoint(
+    "https://api.anthropic.com/v1", {}, api_key="upstream-secret"
+)
+
 
 def provider(
     handler: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
     *,
-    max_attempts: int = 2,
-):
+    admission: ProviderAdmission | None = None,
+) -> AnthropicProvider:
     return AnthropicProvider(
-        make_provider_config("upstream-secret", "https://api.anthropic.com/v1"),
+        make_provider_config(ANTHROPIC_ENDPOINT.api_key, ANTHROPIC_ENDPOINT.base_url),
         workspace_id="wrkspc_test",
-        admission=immediate_admission(max_attempts=max_attempts),
+        admission=admission
+        if admission is not None
+        else immediate_admission(max_attempts=2),
         transport=httpx.MockTransport(handler),
     )
 
@@ -55,7 +63,7 @@ async def test_native_json_preserves_body_and_owns_auth() -> None:
     body = native_body()
     received = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(request)
         return httpx.Response(
             200,
@@ -135,7 +143,7 @@ async def test_native_sse_relays_unknown_tool_events_without_replay() -> None:
         {"type": "error", "error": {"type": "overloaded_error", "message": "busy"}},
     ]
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200,
@@ -171,7 +179,7 @@ async def test_native_sse_relays_unknown_tool_events_without_replay() -> None:
 async def test_model_discovery_is_atomic_and_retains_thinking_types() -> None:
     fail = False
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if "after_id" not in request.url.params:
             return httpx.Response(
                 200,

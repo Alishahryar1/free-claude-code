@@ -118,9 +118,9 @@ _profiled_ids = set(OPENAI_CHAT_PROFILES)
 _implemented_ids = set(_IMPLEMENTATIONS)
 _construction_ids = _profiled_ids | _implemented_ids | _INJECTED_PROVIDER_IDS
 if (
-    _profiled_ids & _implemented_ids
-    or _profiled_ids & _INJECTED_PROVIDER_IDS
-    or _implemented_ids & _INJECTED_PROVIDER_IDS
+    not _profiled_ids.isdisjoint(_implemented_ids)
+    or not _profiled_ids.isdisjoint(_INJECTED_PROVIDER_IDS)
+    or not _implemented_ids.isdisjoint(_INJECTED_PROVIDER_IDS)
     or _construction_ids != set(PROVIDER_CATALOG)
 ):
     raise AssertionError(
@@ -143,7 +143,7 @@ def prepare_provider(
 
     # The SDK lazily imports these on first client resource access. Keep that
     # work in this loader, before constructing clients on their owner loop.
-    importlib.import_module("openai.resources")
+    _ = importlib.import_module("openai.resources")
     if custom_definition is not None:
         from free_claude_code.providers.custom import CustomProvider
 

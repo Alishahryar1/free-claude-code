@@ -14,7 +14,8 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import CLOUDFLARE_AI_REST_ROOT
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.chat_completions.response import chat_failure
-from free_claude_code.core.json_types import JsonValue, wire_field
+from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -35,6 +36,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
     validate_extra_body_does_not_override_canonical_fields,
 )
+from free_claude_code.providers.openai_stream import chunk_choices
 
 _REQUEST_POLICY = OpenAIChatRequestPolicy(
     provider_name="CLOUDFLARE",
@@ -62,11 +64,11 @@ def _cloudflare_account_api_url(api_root: str | None, account_id: str) -> str:
     """Return the account-scoped Cloudflare API root URL."""
 
     stripped_account = account_id.strip()
-    if not stripped_account:
+    if stripped_account == "":
         raise ApplicationUnavailableError(
             "CLOUDFLARE_ACCOUNT_ID is not set. Add it in the Admin UI."
         )
-    root = (api_root or CLOUDFLARE_AI_REST_ROOT).rstrip("/")
+    root = text_or(api_root, CLOUDFLARE_AI_REST_ROOT).rstrip("/")
     encoded_account = quote(stripped_account, safe="")
     return f"{root}/accounts/{encoded_account}"
 
@@ -74,11 +76,14 @@ def _cloudflare_account_api_url(api_root: str | None, account_id: str) -> str:
 class CloudflareChatBehavior(OpenAIChatBehavior):
     """Cloudflare Chat adaptation without HTTP ownership."""
 
+    def __init__(self) -> None:
+        super().__init__(_PROFILE)
+
     @override
     def normalize_chunk(self, chunk: ChatCompletionChunk) -> ChatCompletionChunk:
         choices = []
         changed = False
-        for choice in getattr(chunk, "choices", None) or ():
+        for choice in chunk_choices(chunk):
             content = getattr(getattr(choice, "delta", None), "content", None)
             if content is None or isinstance(content, str):
                 choices.append(choice)
@@ -98,11 +103,15 @@ class CloudflareChatBehavior(OpenAIChatBehavior):
 
     @override
     def extra_reasoning_events(
-        self, delta: object, output: ChatStreamOutput, *, output_reasoning: bool
+        self,
+        delta: Mapping[str, JsonValue],
+        output: ChatStreamOutput,
+        *,
+        output_reasoning: bool,
     ) -> Iterator[str]:
         """Map Cloudflare's ``reasoning`` delta field to Anthropic thinking."""
         reasoning = _cloudflare_reasoning(delta)
-        if not output_reasoning or not reasoning:
+        if not output_reasoning or reasoning is None:
             return
         yield from output.ensure_reasoning_block()
         yield output.emit_reasoning_delta(reasoning)
@@ -134,7 +143,7 @@ class CloudflareProvider(OpenAIChatProvider):
         )
         super().__init__(
             replace(config, base_url=base_url),
-            behavior=CloudflareChatBehavior(_PROFILE),
+            behavior=CloudflareChatBehavior(),
             admission=admission,
             history_cache=history_cache,
         )
@@ -156,11 +165,10 @@ class CloudflareProvider(OpenAIChatProvider):
                 headers=self._model_list_headers(),
             )
             try:
-                response.raise_for_status()
+                return response.raise_for_status()
             except Exception:
                 await maybe_await_aclose(response)
                 raise
-            return response
 
         execution = self._admission.start_execution(model=None)
         response = await execution.run_call(
@@ -184,15 +192,15 @@ class CloudflareProvider(OpenAIChatProvider):
         return {"Authorization": f"Bearer {self._api_key}"}
 
 
-def _cloudflare_reasoning(delta: object) -> str | None:
-    reasoning = wire_field(delta, "reasoning")
-    if isinstance(reasoning, str) and reasoning:
+def _cloudflare_reasoning(delta: Mapping[str, JsonValue]) -> str | None:
+    reasoning = delta.get("reasoning")
+    if isinstance(reasoning, str) and reasoning != "":
         return reasoning
 
-    model_extra = wire_field(delta, "model_extra")
+    model_extra = delta.get("model_extra")
     if isinstance(model_extra, Mapping):
         reasoning = model_extra.get("reasoning")
-        if isinstance(reasoning, str) and reasoning:
+        if isinstance(reasoning, str) and reasoning != "":
             return reasoning
 
     return None

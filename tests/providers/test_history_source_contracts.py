@@ -1,7 +1,6 @@
 """Source ownership survives protocol conversion and targeted corrections."""
 
 from copy import deepcopy
-from typing import Any, cast
 
 import httpx
 import pytest
@@ -27,6 +26,7 @@ from free_claude_code.providers.history_replay import (
     normalize_messages_history,
 )
 from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness, saved_reply
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -35,7 +35,7 @@ from tests.wire_payload import (
 )
 
 
-def origin(protocol: HistoryProtocol = "chat"):
+def origin(protocol: HistoryProtocol = "chat") -> ReplayOrigin:
     return ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
 
 
@@ -70,12 +70,11 @@ def test_messages_normalization_keeps_distinct_thoughts_but_not_aliases(
     converted = AnthropicToOpenAIConverter.convert_messages(
         normalized.messages, structured_reasoning_details=True
     )
-    wire = cast(dict[str, Any], prepare_history({"messages": converted}, origin()))
-    messages: list[JsonObject] = wire["messages"]
-    assert string_payload(messages[0]["reasoning_content"]).count(thought) == 1
-    assert (
-        "Independent thought" in wire["messages"][0]["reasoning_content"]
-    ) is separate
+    wire = prepare_history({"messages": converted}, origin())
+    messages = object_array(wire["messages"])
+    reasoning = string_payload(messages[0]["reasoning_content"])
+    assert reasoning.count(thought) == 1
+    assert ("Independent thought" in reasoning) is separate
     assert request.model_dump() == before
 
 
@@ -84,13 +83,13 @@ def test_messages_normalization_keeps_distinct_thoughts_but_not_aliases(
 def test_singleton_responses_id_correction_uses_owned_array_source(
     negotiate: bool, override: bool
 ) -> None:
-    item = {
+    item: JsonObject = {
         "type": "reasoning",
         "id": "rs_bad:id",
         "summary": [],
         "encrypted_content": "cipher",
     }
-    body = {"model": "model", "input": item}
+    body: JsonObject = {"model": "model", "input": item}
     if override:
         body = {"model": "model", "input": "Ignored", "extra_body": {"input": item}}
     before = deepcopy(body)
@@ -200,7 +199,6 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
     from free_claude_code.providers.deepseek import DeepSeekProvider
     from tests.api.test_delivered_stream_recovery import text_events
     from tests.providers.support import immediate_admission, make_provider_config
-    from tests.providers.test_history_transports import _harness, _saved_reply
 
     detail = {"type": "reasoning.text", "text": "Plan"}
     if carrier:
@@ -230,7 +228,7 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
         }
     )
     before = request.model_dump()
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, text_events("chat", "Next")),
         chat_provider_factory=lambda: DeepSeekProvider(
@@ -238,7 +236,7 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
             admission=immediate_admission(),
         ),
     ) as (_, bodies, provider):
-        await _saved_reply(
+        await saved_reply(
             provider.stream_messages(
                 request,
                 provider_call(
@@ -296,7 +294,7 @@ def test_sdk_carrier_aliases_preserve_records_across_history_modes(
         },
     }
     before = deepcopy(source)
-    resolved = cast(dict[str, Any], resolve_history_overrides(source))
+    resolved = resolve_history_overrides(source)
     wire = prepare_history(resolved, origin(), scope=mode)
     assert [
         m.get("reasoning_content")
@@ -307,7 +305,8 @@ def test_sdk_carrier_aliases_preserve_records_across_history_modes(
         expected if mode is not HistoryMode.NONE else None,
     ]
     assert (
-        resolved["messages"][1]["reasoning_details"] == assistant["reasoning_details"]
+        object_array(resolved["messages"])[1]["reasoning_details"]
+        == assistant["reasoning_details"]
     )
     assert wire["extra_body"] == {"temperature": 0.4}
     assert source == before

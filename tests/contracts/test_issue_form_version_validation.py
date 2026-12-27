@@ -76,7 +76,7 @@ def test_bug_forms_require_description_and_post_install_diagnostics() -> None:
         object_payload(post_fields[1]["attributes"])["description"]
     )
     assert len(pre_fields) == 1
-    assert object_payload(pre_fields[0]["validations"])["required"]
+    assert object_payload(pre_fields[0]["validations"])["required"] is True
     assert "render" not in object_payload(pre_fields[0]["attributes"])
 
 
@@ -114,6 +114,27 @@ def test_bug_forms_require_description_and_post_install_diagnostics() -> None:
             '### Describe the issue\n\nversion 9.9.9\n\n### FCC doctor output\n\n{"version":"1.2.3"}',
             True,
             "1.2.3",
+        ),
+        (
+            '### FCC doctor output\n\n```json\nPS C:\\Users\\me> fcc-doctor\n{\n  "version": "1.2.3",\n  "system": {\n    "os": "Windows"\n  }\n}\nFCC diagnostics copied to the clipboard.\nPS C:\\Users\\me> fcc-version\n    + CategoryInfo : {fcc-version}\n```',
+            True,
+            "1.2.3",
+        ),
+        (
+            '### FCC doctor output\r\n\r\n$ fcc-doctor\r\n{\r\n  "version": "1.2.3"\r\n}\r\nClipboard unavailable. Copy the JSON above manually.',
+            True,
+            "1.2.3",
+        ),
+        (
+            '### FCC doctor output\n\n```json\n  {\n    "version": "1.2.3",\n    "system": {\n      "os": "Windows"\n    }\n  }\n```',
+            True,
+            "1.2.3",
+        ),
+        ('### FCC doctor output\n\n```json\n{"version":"1.2.3"} \n```', True, "1.2.3"),
+        (
+            '### FCC doctor output\n\n```json\n  "version": "1.2.3"\n}\n```',
+            False,
+            None,
         ),
         ("### FCC doctor output\n\n{invalid}", False, None),
         ('### FCC doctor output\n\n{"version":123}', False, None),
@@ -197,6 +218,26 @@ def test_collapsing_only_changes_doctor_section_and_is_idempotent(
     assert report in collapsed
     assert _collapse_report(collapsed) == collapsed
     assert _parse_report(collapsed) == {"valid": True, "reportedVersion": "1.2.3"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '  {\n    "version": "1.2.3",\n    "system": {\n      "os": "Windows"\n    }\n  }',
+        '{"version":"1.2.3"}\n```text',
+    ],
+)
+def test_collapsing_plain_output_keeps_it_readable(text: str) -> None:
+    collapsed = _collapse_report("### FCC doctor output\n\n" + text)
+    assert f"```json\n{text}\n```\n\n</details>" in collapsed
+    assert _parse_report(collapsed) == {"valid": True, "reportedVersion": "1.2.3"}
+
+
+def test_collapsing_keeps_a_code_block_that_follows_a_terminal_prompt() -> None:
+    text = '$ fcc-doctor\n```json\n{"version":"1.2.3"}\n```'
+    collapsed = _collapse_report("### FCC doctor output\n\n" + text)
+    assert collapsed.count("```") == 2
+    assert text in collapsed
 
 
 @pytest.mark.parametrize(
@@ -323,7 +364,7 @@ def test_workflow_owns_one_idempotent_triage_state() -> None:
 def test_release_tags_are_exact_stable_versions(tag: str, expected: str | None) -> None:
     pattern = _workflow_pattern("releaseVersionPattern")
     match = re.fullmatch(pattern, tag)
-    assert (match[1] if match else None) == expected
+    assert (match[1] if match is not None else None) == expected
 
 
 @pytest.mark.parametrize("form", ["legacy", "doctor"])

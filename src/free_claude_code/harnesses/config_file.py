@@ -11,6 +11,11 @@ import json5
 from free_claude_code.core.json_types import JsonObject, JsonValue
 
 
+def xdg_config_home(home: Path) -> Path:
+    root = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    return root if root.is_absolute() else home / ".config"
+
+
 def _unique_object(pairs: list[tuple[str, JsonValue]]) -> JsonObject:
     document: JsonObject = {}
     for key, value in pairs:
@@ -24,15 +29,16 @@ def _reject_constant(value: str) -> JsonValue:
     raise ValueError("Nonfinite configuration value")
 
 
-def decode_json(source: str) -> JsonValue:
+def read_json(path: Path) -> JsonValue:
     """Decode native JSON/JSON5 without duplicate or nonfinite values."""
+    source = path.read_text(encoding="utf-8-sig")
     try:
         document: JsonValue = json.loads(
             source, object_pairs_hook=_unique_object, parse_constant=_reject_constant
         )
     except json.JSONDecodeError:
         document = json5.loads(source, allow_duplicate_keys=False)
-    json.dumps(document, allow_nan=False)
+    _ = json.dumps(document, allow_nan=False)
     return document
 
 
@@ -56,14 +62,14 @@ def atomic_write_text(path: Path, content: str, *, private: bool = False) -> Non
             delete=False,
         ) as output:
             temporary = Path(output.name)
-            output.write(content)
+            _ = output.write(content)
             output.flush()
             os.fsync(output.fileno())
         if private and os.name != "nt":
             ensure_private_permissions(temporary)
         elif path.exists():
             temporary.chmod(stat.S_IMODE(path.stat().st_mode))
-        temporary.replace(path)
+        _ = temporary.replace(path)
     finally:
         if temporary is not None and temporary.exists():
             # Windows cannot delete a temporary file after copying a read-only mode.

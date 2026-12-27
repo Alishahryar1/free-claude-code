@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+
 import pytest
 
 from free_claude_code.application.response_collection import collect_response
@@ -8,7 +10,7 @@ from free_claude_code.core.stream_output import StreamOutput
 
 @pytest.mark.asyncio
 async def test_private_replacement_discards_previous_attempt() -> None:
-    async def body():
+    async def body() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()
@@ -31,7 +33,7 @@ async def test_private_replacement_discards_previous_attempt() -> None:
 
 @pytest.mark.asyncio
 async def test_eof_after_new_attempt_does_not_return_old_draft() -> None:
-    async def body():
+    async def body() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()

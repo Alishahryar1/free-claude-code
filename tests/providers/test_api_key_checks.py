@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from typing import Never
 
 import httpx
 import pytest
@@ -11,17 +12,20 @@ from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers import credential_validation as validation
+from tests.assertions import cancel_and_assert_cancelled
 
 
 def mock_http(
     monkeypatch: pytest.MonkeyPatch,
     respond: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
-):
+) -> list[httpx.AsyncClient]:
     original = httpx.AsyncClient
     clients = []
 
-    def create(*, proxy: str | None, timeout: float, follow_redirects: bool):
+    def create(
+        *, proxy: str | None, timeout: float, follow_redirects: bool
+    ) -> httpx.AsyncClient:
         client = original(
             proxy=proxy,
             timeout=timeout,
@@ -41,7 +45,7 @@ async def test_all_rows_use_their_own_credential_and_keep_result_order(
 ) -> None:
     seen = []
 
-    async def respond(request: httpx.Request):
+    async def respond(request: httpx.Request) -> httpx.Response:
         credential = request.headers["Authorization"].removeprefix("Bearer ")
         seen.append(credential)
         if credential == "key-0":
@@ -74,7 +78,7 @@ async def test_queued_rows_each_get_an_attempt_and_timeout(
     active = peak = 0
     seen = []
 
-    async def respond(request: httpx.Request):
+    async def respond(request: httpx.Request) -> Never:
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -105,10 +109,10 @@ async def test_queued_rows_each_get_an_attempt_and_timeout(
 async def test_custom_keys_get_individual_unverified_rows_without_public_probe(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def unexpected(request: object):
+    def unexpected(request: object) -> Never:
         pytest.fail("A custom public model list cannot verify a key")
 
-    mock_http(monkeypatch, unexpected)
+    _ = mock_http(monkeypatch, unexpected)
     provider_id = "custom_" + "1" * 32
     submission = CredentialSubmission(
         "api_keys", (SecretStr("one"), SecretStr("two")), provider_id
@@ -128,7 +132,7 @@ async def test_cancelled_batch_closes_every_active_probe(
 ) -> None:
     started = asyncio.Event()
 
-    async def respond(request: object):
+    async def respond(request: object) -> Never:
         started.set()
         await asyncio.Event().wait()
         raise AssertionError("The request should be cancelled")
@@ -141,8 +145,6 @@ async def test_cancelled_batch_closes_every_active_probe(
         )
     )
     await asyncio.wait_for(started.wait(), 1)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert clients and len(clients) <= validation.MAX_CONCURRENCY
+    await cancel_and_assert_cancelled(task)
+    assert len(clients) > 0 and len(clients) <= validation.MAX_CONCURRENCY
     assert all(client.is_closed for client in clients)

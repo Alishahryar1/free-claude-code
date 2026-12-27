@@ -1,7 +1,7 @@
 """Project response frames and track their publication as one packet."""
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from itertools import chain
 from typing import Literal
@@ -9,6 +9,7 @@ from typing import Literal
 import simplejson
 
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
+from free_claude_code.core.chat_completions.response import chat_delta
 from free_claude_code.core.continuation_stream import ContinuationStream
 from free_claude_code.core.delivered_response import DeliveredResponse
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
@@ -16,8 +17,7 @@ from free_claude_code.core.gemini.response import gemini_finished, gemini_parts
 from free_claude_code.core.json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
-    json_array,
-    json_object,
+    json_array_or_empty,
     json_objects,
     json_text,
     optional_string,
@@ -25,6 +25,7 @@ from free_claude_code.core.json_types import (
 from free_claude_code.core.replay_finalization import finalize_replay
 from free_claude_code.core.stream_output import StreamOutput, call_references
 from free_claude_code.core.stream_recovery import DeliveredPrefix
+from free_claude_code.core.text import display_text, text_or
 
 from .classifier_projection import ClassifierProjection
 from .generation_paths import WireApi
@@ -43,7 +44,7 @@ class _ChatDetails:
         run = (kind, optional_string(detail.get("id")))
         if run == self._readable:
             # The SDK concatenates string fields, including a repeated ID.
-            detail.pop("id", None)
+            _ = detail.pop("id", None)
         else:
             self._next += 1
             self._readable = None if kind == "reasoning.encrypted" else run
@@ -120,7 +121,7 @@ class PacketPublication:
         )
         self._delivered.complete_calls(calls)
         self._pending_call_proofs.difference_update(call.identity for call in calls)
-        return "".join(published) or None, released
+        return text_or("".join(published), None), released
 
     def _finalize_frame(self, frame: str, *, transition_pending: bool) -> str:
         payload = frame_data(frame)
@@ -148,7 +149,9 @@ class PacketPublication:
                 response["usage"] = None
                 error = response.get("error")
                 error = error if isinstance(error, dict) else {}
-                message = error.get("message") or "Provider response failed."
+                message = display_text(
+                    error.get("message"), "Provider response failed."
+                )
                 response["error"] = {
                     **error,
                     "message": f"{message}\n\nThe partial answer was already streamed. "
@@ -187,7 +190,7 @@ class PacketPublication:
             if self._wire_api == "chat":
                 message = self._delivered.items.get(0, {})
                 self._chat_details = _ChatDetails(
-                    len(json_array(message.get("reasoning_details") or []))
+                    len(json_array_or_empty(message.get("reasoning_details")))
                 )
         elif self._continuation.active:
             self._continuation.restart_attempt()
@@ -196,9 +199,9 @@ class PacketPublication:
         )
         return map(self._format, self._continuation.boundary())
 
-    def handoff_frames(self) -> Iterator[str]:
+    def handoff_frames(self) -> Iterable[str]:
         if not self._continuation.handoff:
-            return iter(())
+            return ()
         frames = map(self._format, self._delivered.handoff_events())
         if self._wire_api == "chat":
             return chain(frames, ("data: [DONE]\n\n",))
@@ -237,7 +240,7 @@ class PacketPublication:
         for start in self._pending_starts:
             self._record(start, synthetic=synthetic)
         self._record(frame, synthetic=synthetic)
-        if not self._pending_starts:
+        if len(self._pending_starts) == 0:
             return frame
         self.start_frame = self._pending_starts[0]
         self._published_starts.add("message_start")
@@ -253,8 +256,7 @@ class PacketPublication:
             if self._wire_api == "chat" and not self._chat_role_published:
                 self._chat_role_published = any(
                     choice.get("index") == 0
-                    and json_object(choice.get("delta") or {}).get("role")
-                    == "assistant"
+                    and chat_delta(choice).get("role") == "assistant"
                     for choice in json_objects(payload.get("choices", []))
                 )
             self._delivered.observe(payload, count_progress=not synthetic)
@@ -275,7 +277,7 @@ class PacketPublication:
             if self._wire_api == "chat" and frame.strip() == "data: [DONE]":
                 return self._release_content(frame, synthetic=synthetic), True
             if any(
-                line.strip() and not line.startswith(":")
+                line.strip() != "" and not line.startswith(":")
                 for line in re.split(r"\r\n|\r|\n", frame)
             ):
                 return self._release_content(frame, synthetic=synthetic), True
@@ -285,7 +287,7 @@ class PacketPublication:
         if self._wire_api == "chat":
             changed = False
             for choice in json_objects(payload.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 if (
                     self._continuation.active
                     and self._chat_role_published
@@ -334,7 +336,7 @@ class PacketPublication:
                 if self._replacement and kind in self._published_starts:
                     return None, False
             self._published_starts.add(kind)
-            if not self.start_frame:
+            if self.start_frame == "":
                 self.start_frame = frame
                 value = payload.get(
                     "message" if self._wire_api == "messages" else "response"
@@ -383,13 +385,13 @@ class PacketPublication:
                 choice.get("finish_reason") is None
                 and all(
                     key == "role" or value in (None, "", [], {})
-                    for key, value in json_object(choice.get("delta") or {}).items()
+                    for key, value in chat_delta(choice).items()
                 )
                 for choice in json_objects(payload.get("choices", []))
             )
         if self._wire_api == "gemini":
             return (
-                not gemini_parts(payload)
+                len(gemini_parts(payload)) == 0
                 and not gemini_finished(payload)
                 and "error" not in payload
             )

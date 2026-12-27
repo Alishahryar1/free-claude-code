@@ -111,7 +111,7 @@ async def _cancel_and_wait(
 ) -> tuple[BaseException | None, ...]:
     for task in tasks:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
 
     outcomes: list[BaseException | None] = []
     for task in tasks:
@@ -132,4 +132,4 @@ async def _wait_for_cleanup(
             await asyncio.shield(task)
         except asyncio.CancelledError:
             continue
-    task.result()
+    _ = task.result()

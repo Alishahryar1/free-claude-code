@@ -60,7 +60,9 @@ class VertexProvider(GoogleOpenAIProvider):
         base_url = vertex_openai_base_url(self._project_id, self._location)
         self._models_url = vertex_publisher_models_url(self._location)
         self._access_token_provider = (
-            access_token_provider or GoogleAccessTokenProvider(proxy=config.proxy)
+            access_token_provider
+            if access_token_provider is not None
+            else GoogleAccessTokenProvider(proxy=config.proxy)
         )
         self._model_list_client = httpx.AsyncClient(
             proxy=config.proxy,
@@ -105,7 +107,7 @@ class VertexProvider(GoogleOpenAIProvider):
                     "VERTEX model-list response is malformed: repeated nextPageToken"
                 )
             seen_page_tokens.add(page_token)
-        if not model_ids:
+        if len(model_ids) == 0:
             raise ModelListResponseError(
                 "VERTEX model-list response is malformed: response did not include "
                 "any model ids"
@@ -117,18 +119,19 @@ class VertexProvider(GoogleOpenAIProvider):
             token = await self._access_token_provider()
             response = await self._model_list_client.get(
                 self._models_url,
-                params={"pageToken": page_token} if page_token else None,
+                params={"pageToken": page_token}
+                if page_token not in (None, "")
+                else None,
                 headers={
                     "Authorization": f"Bearer {token}",
                     "x-goog-user-project": self._project_id,
                 },
             )
             try:
-                response.raise_for_status()
+                return response.raise_for_status()
             except Exception:
                 await maybe_await_aclose(response)
                 raise
-            return response
 
         execution = self._admission.start_execution(model=None)
         response = await execution.run_call(

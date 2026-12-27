@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 @pytest.mark.parametrize(
@@ -58,7 +58,7 @@ def test_claude_refuses_settings_env_that_bypasses_fcc(
     monkeypatch.chdir(tmp_path / "project")
     path = tmp_path / settings
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 "env": {
@@ -93,7 +93,7 @@ def test_claude_starts_when_settings_do_not_route_requests(
 ) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
-    (tmp_path / "config/settings.json").write_text(source, encoding="utf-8")
+    _ = (tmp_path / "config/settings.json").write_text(source, encoding="utf-8")
     launch("claude", [])
     assert launch_capture.commands == [["claude"]]
 

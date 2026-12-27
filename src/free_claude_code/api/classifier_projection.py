@@ -13,7 +13,7 @@ class ClassifierProjection:
 
     def feed(self, frame: str) -> str | None:
         events = parse_sse_text(frame)
-        if not events:
+        if len(events) == 0:
             return frame
         event = events[0]
         payload = event.data

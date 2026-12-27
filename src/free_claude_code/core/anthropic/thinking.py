@@ -38,14 +38,14 @@ class ThinkTagParser:
         """Feed content and yield parsed chunks."""
         self._buffer += content
 
-        while self._buffer:
+        while self._buffer != "":
             prev_len = len(self._buffer)
             if not self._in_think_tag:
                 chunk = self._parse_outside_think()
             else:
                 chunk = self._parse_inside_think()
 
-            if chunk:
+            if chunk is not None:
                 yield chunk
             elif len(self._buffer) == prev_len:
                 break
@@ -58,7 +58,7 @@ class ThinkTagParser:
         if orphan_close != -1 and (think_start == -1 or orphan_close < think_start):
             pre_orphan = self._buffer[:orphan_close]
             self._buffer = self._buffer[orphan_close + len(self.CLOSE_TAG) :]
-            if pre_orphan:
+            if pre_orphan != "":
                 return ContentChunk(ContentType.TEXT, pre_orphan)
             return None
 
@@ -76,20 +76,20 @@ class ThinkTagParser:
                 ):
                     emit = self._buffer[:last_bracket]
                     self._buffer = self._buffer[last_bracket:]
-                    if emit:
+                    if emit != "":
                         return ContentChunk(ContentType.TEXT, emit)
                     return None
 
             emit = self._buffer
             self._buffer = ""
-            if emit:
+            if emit != "":
                 return ContentChunk(ContentType.TEXT, emit)
             return None
 
         pre_think = self._buffer[:think_start]
         self._buffer = self._buffer[think_start + len(self.OPEN_TAG) :]
         self._in_think_tag = True
-        if pre_think:
+        if pre_think != "":
             return ContentChunk(ContentType.TEXT, pre_think)
         return None
 
@@ -106,26 +106,26 @@ class ThinkTagParser:
                 if self.CLOSE_TAG.startswith(potential_tag):
                     emit = self._buffer[:last_bracket]
                     self._buffer = self._buffer[last_bracket:]
-                    if emit:
+                    if emit != "":
                         return ContentChunk(ContentType.THINKING, emit)
                     return None
 
             emit = self._buffer
             self._buffer = ""
-            if emit:
+            if emit != "":
                 return ContentChunk(ContentType.THINKING, emit)
             return None
 
         thinking_content = self._buffer[:think_end]
         self._buffer = self._buffer[think_end + len(self.CLOSE_TAG) :]
         self._in_think_tag = False
-        if thinking_content:
+        if thinking_content != "":
             return ContentChunk(ContentType.THINKING, thinking_content)
         return None
 
     def flush(self) -> ContentChunk | None:
         """Flush any remaining buffered content."""
-        if self._buffer:
+        if self._buffer != "":
             chunk_type = (
                 ContentType.THINKING if self._in_think_tag else ContentType.TEXT
             )

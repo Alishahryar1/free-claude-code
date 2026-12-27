@@ -16,8 +16,8 @@ async def test_subscribers_receive_the_same_ordered_events_independently() -> No
     first_events = first.__aiter__()
     second_events = second.__aiter__()
 
-    publisher.publish("session.created", {"session_id": "one"})
-    publisher.publish("session.updated", {"session_id": "one", "revision": 2})
+    _ = publisher.publish("session.created", {"session_id": "one"})
+    _ = publisher.publish("session.updated", {"session_id": "one", "revision": 2})
 
     assert [await anext(first_events), await anext(first_events)] == [
         await anext(second_events),
@@ -25,7 +25,7 @@ async def test_subscribers_receive_the_same_ordered_events_independently() -> No
     ]
 
     await first.aclose()
-    publisher.publish("session.deleted", {"session_id": "one"})
+    _ = publisher.publish("session.deleted", {"session_id": "one"})
 
     with pytest.raises(StopAsyncIteration):
         await anext(first_events)
@@ -53,7 +53,7 @@ async def test_slow_subscriber_overflow_does_not_block_a_healthy_subscriber() ->
         await asyncio.wait_for(anext(slow_events), timeout=1)
     assert raised.value.cursor == 3
 
-    publisher.publish("session.deleted", {"session_id": "one"})
+    _ = publisher.publish("session.deleted", {"session_id": "one"})
     assert (await anext(healthy_events)).event == "session.deleted"
 
     await slow.aclose()

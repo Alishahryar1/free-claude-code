@@ -53,7 +53,7 @@ class NativeMessagesStreamState:
         if self.completed:
             raise NativeMessagesError("Messages event arrived after message_stop.")
         try:
-            json.dumps(dict(payload), ensure_ascii=False, allow_nan=False).encode(
+            _ = json.dumps(dict(payload), ensure_ascii=False, allow_nan=False).encode(
                 "utf-8"
             )
         except (ValueError, RecursionError) as exc:
@@ -71,7 +71,7 @@ class NativeMessagesStreamState:
             if (
                 not isinstance(message, Mapping)
                 or not isinstance(message.get("id"), str)
-                or not message["id"]
+                or message["id"] == ""
                 or message.get("role") != "assistant"
                 or message.get("content", []) != []
             ):
@@ -86,7 +86,7 @@ class NativeMessagesStreamState:
                 raise NativeMessagesError("Native message_delta requires an object.")
             reason = delta.get("stop_reason")
             if reason is not None:
-                if self._blocks:
+                if len(self._blocks) > 0:
                     raise NativeMessagesError(
                         "Stop reason arrived with open content blocks."
                     )
@@ -99,7 +99,7 @@ class NativeMessagesStreamState:
                 self.stop_reason = reason
             return None
         if event_type == "message_stop":
-            if self._blocks or self.stop_reason is None:
+            if len(self._blocks) > 0 or self.stop_reason is None:
                 raise NativeMessagesError(
                     "message_stop arrived before content or stop reason completed."
                 )
@@ -140,17 +140,17 @@ class NativeMessagesStreamState:
             ):
                 raise NativeMessagesError("Native thinking signature must be a string.")
             if kind == "redacted_thinking" and (
-                not isinstance(body.get("data"), str) or not body["data"]
+                not isinstance(body.get("data"), str) or body["data"] == ""
             ):
                 raise NativeMessagesError("Redacted native thinking requires its data.")
             if kind == "tool_use":
                 tool_id = body.get("id")
                 if (
                     not isinstance(tool_id, str)
-                    or not tool_id
+                    or tool_id == ""
                     or tool_id in self._tool_ids
                     or not isinstance(body.get("name"), str)
-                    or not body["name"]
+                    or body["name"] == ""
                     or not isinstance(body.get("input"), Mapping)
                 ):
                     raise NativeMessagesError(
@@ -200,7 +200,7 @@ class NativeMessagesStreamState:
                     "Native content delta does not match its block."
                 )
             if key == "partial_json":
-                if block.body.get("input"):
+                if bool(block.body.get("input")):
                     raise NativeMessagesError(
                         "Tool input mixes eager content and JSON deltas."
                     )
@@ -221,7 +221,7 @@ class NativeMessagesStreamState:
             arguments = streamed_tool_arguments(
                 "".join(block.parts), block.body["input"]
             )
-        self._blocks.pop(index)
+        del self._blocks[index]
         return CompletedMessagesBlock(block.body, arguments)
 
 
@@ -276,16 +276,16 @@ class NativeMessagesRelay:
         return self._state.stop_reason
 
     def feed(self, event_type: str, payload: Mapping[str, JsonValue]) -> str:
-        self._state.accept(event_type, payload)
+        _ = self._state.accept(event_type, payload)
         body = self._indexes.project(event_type, payload)
         # Translated requests never ask this provider to review tool calls.
-        body.pop("safeguard_results", None)
+        _ = body.pop("safeguard_results", None)
         if event_type in {"message_start", "message_delta"}:
             key = "message" if event_type == "message_start" else "delta"
             value = body[key]
             assert isinstance(value, Mapping)
             fields = dict(value)
-            fields.pop("safeguard_results", None)
+            _ = fields.pop("safeguard_results", None)
             if event_type == "message_start":
                 fields["model"] = self._public_model
             body[key] = fields

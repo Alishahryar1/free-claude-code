@@ -68,7 +68,7 @@ def repairs(
         can_refresh
         and auth_status in {401, 403}
         and not refreshed
-        and not content_released
+        and content_released is not True
     ):
         found.append(Repair.REFRESH)
     if not attempt_content_released:

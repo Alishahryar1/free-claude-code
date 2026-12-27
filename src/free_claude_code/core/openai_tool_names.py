@@ -5,7 +5,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 from .anthropic.content import get_block_attr, get_block_type
 from .anthropic.models import MessagesRequest
@@ -31,9 +32,11 @@ class OpenAIToolNameCodec:
     @classmethod
     def from_names(cls, names: Iterable[str]) -> OpenAIToolNameCodec:
         """Build order-independent aliases for the supplied non-empty names."""
-        unique_names = {name for name in names if name}
+        unique_names = {name for name in names if name != ""}
         portable_names = {
-            name for name in unique_names if _PORTABLE_TOOL_NAME.fullmatch(name)
+            name
+            for name in unique_names
+            if _PORTABLE_TOOL_NAME.fullmatch(name) is not None
         }
         reserved = set(portable_names)
         original_to_alias: dict[str, str] = {}
@@ -64,24 +67,22 @@ class OpenAIToolNameCodec:
         return self._alias_to_original.get(name, name)
 
 
-def encode_openai_chat_tool_names(
-    body: JsonObject | dict[str, object], codec: OpenAIToolNameCodec
-) -> None:
+def encode_openai_chat_tool_names(body: JsonObject, codec: OpenAIToolNameCodec) -> None:
     """Encode canonical Chat tool-name locations at the provider boundary."""
     if not codec.has_aliases:
         return
 
+    def encode_function(entry: JsonValue) -> None:
+        if not isinstance(entry, dict):
+            return
+        function = entry.get("function")
+        if isinstance(function, dict) and isinstance(name := function.get("name"), str):
+            function["name"] = codec.encode(name)
+
     tools = body.get("tools")
     if isinstance(tools, list):
         for tool in tools:
-            if not isinstance(tool, dict):
-                continue
-            function = tool.get("function")
-            if not isinstance(function, dict):
-                continue
-            name = function.get("name")
-            if isinstance(name, str):
-                function["name"] = codec.encode(name)
+            encode_function(tool)
 
     messages = body.get("messages")
     if isinstance(messages, list):
@@ -89,17 +90,9 @@ def encode_openai_chat_tool_names(
             if not isinstance(message, dict):
                 continue
             tool_calls = message.get("tool_calls")
-            if not isinstance(tool_calls, list):
-                continue
-            for tool_call in tool_calls:
-                if not isinstance(tool_call, dict):
-                    continue
-                function = tool_call.get("function")
-                if not isinstance(function, dict):
-                    continue
-                name = function.get("name")
-                if isinstance(name, str):
-                    function["name"] = codec.encode(name)
+            if isinstance(tool_calls, list):
+                for call in tool_calls:
+                    encode_function(call)
 
     tool_choice = body.get("tool_choice")
     if not isinstance(tool_choice, dict):
@@ -119,7 +112,7 @@ def encode_openai_chat_tool_names(
 
 
 def _request_tool_names(request: MessagesRequest) -> Iterable[str]:
-    for tool in request.tools or ():
+    for tool in request.listed_tools:
         yield tool.name
 
     tool_choice = request.tool_choice
@@ -148,9 +141,9 @@ def _request_tool_names(request: MessagesRequest) -> Iterable[str]:
 
 
 def _unique_alias(name: str, reserved: set[str]) -> str:
-    readable = _INVALID_TOOL_NAME_CHARACTERS.sub("_", name).strip("_-") or "tool"
+    readable = text_or(_INVALID_TOOL_NAME_CHARACTERS.sub("_", name).strip("_-"), "tool")
     max_readable_length = OPENAI_TOOL_NAME_MAX_LENGTH - _ALIAS_DIGEST_LENGTH - 1
-    readable = readable[:max_readable_length].rstrip("_-") or "tool"
+    readable = text_or(readable[:max_readable_length].rstrip("_-"), "tool")
     attempt = 0
     while True:
         digest_input = name if attempt == 0 else f"{name}\0{attempt}"

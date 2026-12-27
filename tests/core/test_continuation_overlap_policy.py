@@ -72,7 +72,7 @@ def test_complete_prefix_match_releases_other_channels_before_item_closes(
     assert overlap.feed(more) == [more]
 
 
-def retained_parts(prefix: str, parts: list[str]):
+def retained_parts(prefix: str, parts: list[str]) -> list[str]:
     text = "".join(parts)
     overlap = max(
         size
@@ -192,7 +192,7 @@ def test_interleaved_parts_wait_for_the_earlier_open_part() -> None:
     released = []
     for event in [*source[:3], *later]:
         ready = overlap.feed(event)
-        if event in later and event["type"].endswith(".done"):
+        if event in later and string_payload(event["type"]).endswith(".done"):
             assert ready == []
         released.extend(ready)
     for event in [*earlier_done, *source[8:]]:
@@ -217,7 +217,7 @@ def test_late_snapshot_cannot_rewrite_a_decided_prefix(change: str) -> None:
     )
     overlap = ContinuationOverlap("Hello ")
     for event in source[:-1]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     terminal = source[-1]
     items = array_payload(object_payload(terminal["response"])["output"])
     if change == "prefix":
@@ -229,17 +229,17 @@ def test_late_snapshot_cannot_rewrite_a_decided_prefix(change: str) -> None:
         object_payload(extra)["id"] = "msg_late"
         items.insert(0, extra)
     with pytest.raises(ExecutionFailure, match=r"observed .* prefix"):
-        overlap.feed(terminal)
+        _ = overlap.feed(terminal)
 
 
 def test_terminal_cannot_omit_pending_source_text() -> None:
     source = responses_parts(["He"], representation="text_done")
     overlap = ContinuationOverlap("Hello ")
     for event in source[:-1]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     object_payload(source[-1]["response"])["output"] = []
     with pytest.raises(ExecutionFailure, match=r"observed .* prefix"):
-        overlap.feed(source[-1])
+        _ = overlap.feed(source[-1])
 
 
 def test_unresolved_frames_are_bounded_and_discarded_on_failure(
@@ -251,10 +251,10 @@ def test_unresolved_frames_are_bounded_and_discarded_on_failure(
     overlap = ContinuationOverlap("Hello ")
     source = responses_parts(["He"], representation="text_done")
     for event in source[:4]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     with pytest.raises(ExecutionFailure, match="retained-data limit"):
         for _ in range(30):
-            overlap.feed({"type": "ping", "padding": "x" * 60})
+            _ = overlap.feed({"type": "ping", "padding": "x" * 60})
     failure: JsonObject = {"type": "response.failed", "response": {"output": []}}
     assert overlap.feed(failure) == [failure]
 
@@ -289,7 +289,7 @@ def test_resolved_overlap_does_not_retain_unaffected_later_items(
     overlap = ContinuationOverlap("Hello ")
     source = responses_parts(["Hello world."], representation="text_done")
     for event in source[:-1]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     for index in range(1, 1000):
         event = {
             "type": "response.output_item.done",

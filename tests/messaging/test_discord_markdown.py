@@ -1,8 +1,9 @@
 """Tests for the Discord markdown dialect."""
 
+import pytest
+
 from free_claude_code.messaging.rendering.markdown import DISCORD_MARKDOWN
 from free_claude_code.messaging.rendering.markdown_tables import (
-    _is_gfm_table_header_line,
     normalize_gfm_tables,
 )
 
@@ -76,38 +77,22 @@ class TestFormatStatus:
         )
 
 
-class TestIsGfmTableHeaderLine:
-    """Tests for _is_gfm_table_header_line."""
-
-    def test_no_pipe_returns_false(self) -> None:
-        assert _is_gfm_table_header_line("hello world") is False
-
-    def test_separator_only_returns_false(self) -> None:
-        assert _is_gfm_table_header_line("|---|") is False
-        assert _is_gfm_table_header_line("|:---|:---|") is False
-
-    def test_valid_header(self) -> None:
-        assert _is_gfm_table_header_line("| A | B |") is True
-        assert _is_gfm_table_header_line("A | B") is True
-
-    def test_single_column_returns_false(self) -> None:
-        assert _is_gfm_table_header_line("| A |") is False
-
-
 class TestNormalizeGfmTables:
-    """Tests for _normalize_gfm_tables."""
+    @pytest.mark.parametrize("header", ["hello world", "|---|", "|:---|:---|", "| A |"])
+    def test_non_headers_do_not_start_tables(self, header: str) -> None:
+        text = f"para\n{header}\n|---|---|\n| 1 | 2 |"
+        assert normalize_gfm_tables(text) == text
+
+    @pytest.mark.parametrize("header", ["| A | B |", "A | B"])
+    def test_table_gets_blank_line_before(self, header: str) -> None:
+        table = f"{header}\n|---|---|\n| 1 | 2 |"
+        assert normalize_gfm_tables(f"para\n{table}") == f"para\n\n{table}"
 
     def test_single_line_unchanged(self) -> None:
         assert normalize_gfm_tables("hello") == "hello"
 
     def test_two_lines_no_table_unchanged(self) -> None:
         assert normalize_gfm_tables("a\nb") == "a\nb"
-
-    def test_table_gets_blank_line_before(self) -> None:
-        text = "para\n| A | B |\n|---|\n| 1 | 2 |"
-        result = normalize_gfm_tables(text)
-        assert "para" in result
-        assert "| A | B |" in result
 
     def test_table_inside_fence_unchanged(self) -> None:
         text = "```\n| A | B |\n|---|\n```"

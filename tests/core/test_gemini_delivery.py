@@ -13,7 +13,7 @@ def event(*parts: JsonObject, finish: str | None = None) -> JsonObject:
         "index": 0,
         "content": {"role": "model", "parts": list(parts)},
     }
-    if finish:
+    if finish not in (None, ""):
         candidate["finishReason"] = finish
     return {"responseId": "old", "modelVersion": "public", "candidates": [candidate]}
 

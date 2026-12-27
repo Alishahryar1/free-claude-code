@@ -9,23 +9,23 @@ import pytest
 from free_claude_code.cli.launchers import common, runner
 from free_claude_code.core.json_types import JsonValue
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import HARNESSES, launch, launcher
+from tests.cli.launchers import LAUNCHERS, launch
 from tests.wire_payload import object_payload
 
 
 @pytest.mark.parametrize(
     ("name", "output", "compatible"),
     [
-        ("opencode", "opencode v2.0.9", True),
-        ("opencode", "opencode version v2.0.10+build", True),
-        ("opencode", "opencode version 2.0.10", True),
-        ("opencode", "v2.0.10", True),
-        ("opencode", "2.0.10", True),
+        ("opencode", "opencode v2.1.3", False),
+        ("opencode", "opencode version v2.1.4+build", True),
+        ("opencode", "opencode version 2.1.4", True),
+        ("opencode", "v2.1.4", True),
+        ("opencode", "2.2.0", True),
         ("opencode", "1.18.18", False),
         ("opencode", "opencode version 1.19.0+build", False),
         ("opencode", "1.18.17", False),
         ("opencode", "1.18.18-beta.1", False),
-        ("opencode", "opencode v2.0.10-beta.1", False),
+        ("opencode", "opencode v2.1.4-beta.1", False),
         ("opencode", "opencode v3.0.0", False),
         ("opencode", "opaque upstream version output", False),
         ("cline", "cline 3.0.55", True),
@@ -83,11 +83,11 @@ def test_native_probe_failure_stops_before_fcc(
 ) -> None:
     with patch.object(subprocess, "run", side_effect=error):
         launch(name, [], exit_code=126)
-    assert not launch_capture.requests
-    assert not launch_capture.commands
+    assert launch_capture.requests == []
+    assert launch_capture.commands == []
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", LAUNCHERS)
 def test_missing_binary_does_not_read_settings(
     name: str, launch_capture: LaunchCapture, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -97,11 +97,11 @@ def test_missing_binary_does_not_read_settings(
     ):
         launch(name, [], exit_code=127)
     settings.assert_not_called()
-    assert not launch_capture.requests
+    assert launch_capture.requests == []
     assert "Install" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", LAUNCHERS)
 def test_settings_are_loaded_once_for_a_launch(
     name: str, launch_capture: LaunchCapture
 ) -> None:
@@ -114,11 +114,11 @@ def test_empty_token_stops_before_network(launch_capture: LaunchCapture) -> None
     settings = runner.get_settings().model_copy(update={"proxy_auth_token": "  "})
     with patch.object(runner, "get_settings", return_value=settings):
         launch("claude", [], exit_code=1)
-    assert not launch_capture.requests
+    assert launch_capture.requests == []
 
 
 @pytest.mark.parametrize(
-    "name", tuple(name for name in HARNESSES if name not in {"claude", "pi"})
+    "name", tuple(name for name in LAUNCHERS if name not in {"claude", "pi"})
 )
 @pytest.mark.parametrize(
     "payload", ({}, {"data": []}, {"data": [{"id": "no provider reference"}]})
@@ -128,7 +128,7 @@ def test_unusable_catalog_prevents_every_catalog_dependent_child(
 ) -> None:
     launch_capture.catalog = object_payload(payload)
     launch(name, [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_setup_error_reports_once_and_redacts_token(
@@ -148,4 +148,4 @@ def test_programming_errors_are_not_disguised_as_setup_failures(
 ) -> None:
     launch_capture.catalog_error = AssertionError("programming error")
     with pytest.raises(AssertionError, match="programming error"):
-        launcher("codex")([])
+        LAUNCHERS["codex"]([])

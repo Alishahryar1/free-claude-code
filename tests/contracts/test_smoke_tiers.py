@@ -21,7 +21,7 @@ def test_smoke_report_summary_counts_regression_classes(tmp_path: Path) -> None:
             {"classification": "upstream_unavailable"},
         ]
     }
-    (tmp_path / "report-one.json").write_text(json.dumps(report), encoding="utf-8")
+    _ = (tmp_path / "report-one.json").write_text(json.dumps(report), encoding="utf-8")
 
     summary = summarize_reports(tmp_path)
 

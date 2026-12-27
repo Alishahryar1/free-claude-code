@@ -5,6 +5,8 @@ from typing import Annotated
 
 from pydantic import BeforeValidator, SecretStr
 
+from free_claude_code.core.json_types import is_list_or_tuple
+
 
 def normalize_api_keys(value: object) -> tuple[SecretStr, ...]:
     """Accept a single key or array without discarding invalid entries."""
@@ -12,7 +14,7 @@ def normalize_api_keys(value: object) -> tuple[SecretStr, ...]:
         return ()
     if isinstance(value, str):
         value = value.strip()
-        if not value:
+        if value == "":
             return ()
         if value.startswith("["):
             try:
@@ -21,7 +23,7 @@ def normalize_api_keys(value: object) -> tuple[SecretStr, ...]:
                 raise ValueError("API keys must be a valid JSON array") from None
         else:
             value = [value]
-    if not isinstance(value, (list, tuple)):
+    if not is_list_or_tuple(value):
         raise ValueError("API keys must be a key or an array of keys")
     keys: list[SecretStr] = []
     seen: dict[str, int] = {}
@@ -30,7 +32,7 @@ def normalize_api_keys(value: object) -> tuple[SecretStr, ...]:
         if not isinstance(text, str):
             raise ValueError(f"Key {index + 1} must be a string")
         text = text.strip()
-        if not text:
+        if text == "":
             raise ValueError(f"Key {index + 1} cannot be blank")
         if text in seen:
             raise ValueError(f"Key {index + 1} duplicates Key {seen[text] + 1}")
@@ -44,7 +46,7 @@ type ApiKeyList = Annotated[tuple[SecretStr, ...], BeforeValidator(normalize_api
 
 def first_api_key(keys: ApiKeyList) -> str | None:
     """Select the first credential for default provider and voice resources."""
-    return keys[0].get_secret_value() if keys else None
+    return keys[0].get_secret_value() if len(keys) > 0 else None
 
 
 def selected_api_key(keys: ApiKeyList, number: int) -> str | None:
@@ -61,6 +63,6 @@ def encode_api_keys(keys: ApiKeyList) -> str | None:
     """Serialize a configured collection, leaving empty settings sparse."""
     return (
         json.dumps(api_key_values(keys), ensure_ascii=False, separators=(",", ":"))
-        if keys
+        if len(keys) > 0
         else None
     )

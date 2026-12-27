@@ -142,7 +142,7 @@ class OpenCodeProvider(BaseProvider):
             errors.append(exc)
         if len(errors) == 1:
             raise errors[0]
-        if errors:
+        if len(errors) > 0:
             raise ExceptionGroup("OpenCode provider cleanup failed", errors)
 
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
@@ -155,7 +155,11 @@ class OpenCodeProvider(BaseProvider):
         headers = {name.lower(): value for name, value in request_headers.items()}
         upstream_headers = {}
         user_agent = headers.get("user-agent")
-        if user_agent and user_agent.isascii() and user_agent.strip():
+        if (
+            user_agent not in (None, "")
+            and user_agent.isascii()
+            and user_agent.strip() != ""
+        ):
             upstream_headers["User-Agent"] = user_agent
         for name in (
             "x-opencode-session",
@@ -169,7 +173,7 @@ class OpenCodeProvider(BaseProvider):
             "x-fcc-launch-id",
         ):
             session_id = headers.get(name)
-            if session_id and session_id.strip():
+            if session_id not in (None, "") and session_id.strip() != "":
                 upstream_headers["x-opencode-session"] = session_id
                 break
         return upstream_headers

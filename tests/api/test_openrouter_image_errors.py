@@ -1,16 +1,25 @@
 import asyncio
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, _Call, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
+from openai.types.chat import ChatCompletionChunk
 
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_dict,
+    is_wire_list,
+)
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app
+from tests.mock_calls import MockCall
 from tests.providers.support import (
     SDKStreamDouble,
+    build_chat_provider,
     immediate_admission,
     make_provider_config,
     sdk_chat_chunk,
@@ -27,7 +36,7 @@ NOTE = (
 WIRES = [("messages", False), ("messages", True), ("responses", True)]
 
 
-def image_payload(wire: str, stream: bool):
+def image_payload(wire: str, stream: bool) -> JsonObject:
     payload: JsonObject = {"model": "open_router/test-model", "stream": stream}
     if wire == "messages":
         content = [
@@ -53,17 +62,19 @@ def image_payload(wire: str, stream: bool):
     return payload
 
 
-def sent_parts(call: _Call):
-    messages: list[JsonObject] = call.kwargs["messages"]
-    return [
-        part
-        for message in messages
-        if isinstance(message["content"], list)
-        for part in message["content"]
-    ]
+def sent_parts(call: MockCall) -> list[object]:
+    messages = call.kwargs["messages"]
+    assert is_wire_list(messages)
+    parts: list[object] = []
+    for message in messages:
+        assert is_wire_dict(message)
+        content = message["content"]
+        if is_wire_list(content):
+            parts.extend(content)
+    return parts
 
 
-async def answered():
+async def answered() -> AsyncIterator[ChatCompletionChunk]:
     for content, finish_reason in (("I cannot see the image.", None), (None, "stop")):
         yield sdk_chat_chunk(
             SimpleNamespace(
@@ -79,17 +90,17 @@ async def answered():
 
 
 def post(
-    provider: OpenRouterProvider,
     create: AsyncMock,
     wire: str,
     payload: Mapping[str, JsonValue],
-):
+) -> Response:
+    provider, sdk = build_chat_provider(openrouter)
     try:
         with (
             patch(
                 "free_claude_code.api.routes.resolve_provider", return_value=provider
             ),
-            patch.object(provider._client.chat.completions, "create", create),
+            patch.object(sdk.chat.completions, "create", create),
             TestClient(create_test_app()) as client,
         ):
             return client.post(f"/v1/{wire}", json=payload)
@@ -97,7 +108,7 @@ def post(
         asyncio.run(provider.cleanup())
 
 
-def openrouter():
+def openrouter() -> OpenRouterProvider:
     return OpenRouterProvider(
         make_provider_config("test-key", "https://openrouter.ai/api/v1"),
         admission=immediate_admission(),
@@ -115,7 +126,7 @@ def test_openrouter_image_rejection_is_retried_with_a_note(
         ]
     )
 
-    response = post(openrouter(), create, wire, image_payload(wire, stream))
+    response = post(create, wire, image_payload(wire, stream))
 
     assert response.status_code == 200, response.text
     assert "I cannot see the image." in response.text
@@ -130,7 +141,7 @@ def test_openrouter_unrelated_404_keeps_the_image(wire: str, stream: bool) -> No
     body = {"code": 404, "message": "Model not found"}
     create = AsyncMock(side_effect=routing_error(body))
 
-    response = post(openrouter(), create, wire, image_payload(wire, stream))
+    response = post(create, wire, image_payload(wire, stream))
 
     assert response.status_code == 404
     assert response.headers["x-should-retry"] == "false"

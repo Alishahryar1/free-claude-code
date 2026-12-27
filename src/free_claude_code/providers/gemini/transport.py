@@ -12,7 +12,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
-from free_claude_code.core.history_replay import HistoryReplayError
+from free_claude_code.core.history_replay import HistoryReplayError, ReplayOrigin
 from free_claude_code.core.json_types import JsonObject, normalize_empty_array_field
 from free_claude_code.core.stream_output import StreamOutput, completed_output
 from free_claude_code.providers.admission import ProviderAdmission
@@ -26,7 +26,7 @@ from free_claude_code.providers.attempt_loop import (
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.history_negotiation import HistoryModeCache
-from free_claude_code.providers.history_replay import ReplayOrigin, replay_origin
+from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.http import ProviderAttemptScope, maybe_await_aclose
 from free_claude_code.providers.openai_chat import (
     ChatStreamOutput,
@@ -111,14 +111,15 @@ class GeminiTransport:
                 ),
                 start=partial(
                     _GeminiAttempt,
-                    transport=self,
+                    client=self._client,
                     endpoint=endpoint,
                     response_model=call.response_model,
                     output_factory=output_factory,
                     include_thoughts=call.reasoning.output_enabled,
                 ),
+                history_cache=self._history_cache,
+                read_timeout_s=self._read_timeout,
                 reporting=FailureReporting(
-                    read_timeout_s=self._read_timeout,
                     # History the caller sent cannot be replayed; that is their error.
                     raise_unfinalized=(InvalidRequestError,),
                 ),
@@ -137,14 +138,14 @@ class _GeminiAttempt(TransportAttempt):
         self,
         context: AttemptContext,
         *,
-        transport: GeminiTransport,
+        client: httpx.AsyncClient,
         endpoint: RequestEndpoint,
         response_model: str,
         output_factory: Callable[[], ChatStreamOutput | None],
         include_thoughts: bool,
     ) -> None:
         super().__init__(context)
-        self._transport = transport
+        self._client = client
         self._endpoint = endpoint
         self._response_model = response_model
         self._output_factory = output_factory
@@ -163,22 +164,21 @@ class _GeminiAttempt(TransportAttempt):
         context = self.context
         snapshot = await self._endpoint.resolve()
         self._origin = replay_origin(
-            "GEMINI", "gemini", str(self.body["model"]), endpoint=snapshot
+            context.provider_name, "gemini", str(self.body["model"]), endpoint=snapshot
         )
         try:
             self.sent_body = context.history.prepare(
                 self.body,
                 self._origin,
-                self._transport._history_cache,
                 continuation=context.continuing,
             )
         except HistoryReplayError as error:
             raise InvalidRequestError(str(error)) from error
         model = str(self.sent_body["model"]).removeprefix("models/")
         headers = {"Accept": "text/event-stream", **snapshot.headers}
-        if snapshot.api_key:
+        if snapshot.api_key not in (None, ""):
             headers["x-goog-api-key"] = snapshot.api_key
-        self._request = self._transport._client.build_request(
+        self._request = self._client.build_request(
             "POST",
             f"{snapshot.base_url.rstrip('/')}/models/{quote(model, safe='')}:streamGenerateContent",
             params={"alt": "sse"},
@@ -194,11 +194,10 @@ class _GeminiAttempt(TransportAttempt):
         history = self.context.history
         source, paths = history.source, history.paths
         assert source is not None and paths is not None
-        client = self._transport._client
-        response = scope.retain(await client.send(self._request, stream=True))
+        response = scope.retain(await self._client.send(self._request, stream=True))
         if not response.is_success:
             await response.aread()
-            response.raise_for_status()
+            _ = response.raise_for_status()
         content_type: str = response.headers.get("content-type", "")
         if "text/event-stream" not in content_type.lower():
             raise RetryableProviderProtocolError(
@@ -214,9 +213,9 @@ class _GeminiAttempt(TransportAttempt):
                 if not isinstance(declaration, dict):
                     continue
                 name = str(declaration["name"])
-                parameters = declaration.get("parametersJsonSchema") or declaration.get(
-                    "parameters"
-                )
+                parameters = declaration.get("parametersJsonSchema")
+                if not bool(parameters):
+                    parameters = declaration.get("parameters")
                 properties = (
                     parameters.get("properties")
                     if isinstance(parameters, dict)
@@ -244,7 +243,7 @@ class _GeminiAttempt(TransportAttempt):
                 source_paths=paths,
             ),
         )
-        upstream = _events(response, read_timeout=self._transport._read_timeout)
+        upstream = _events(response, read_timeout=self.context.read_timeout_s)
         try:
             async for payload in upstream:
                 self.context.source.observe(
@@ -254,7 +253,7 @@ class _GeminiAttempt(TransportAttempt):
                 history.accepted()
                 if not scope.attempt.accepted:
                     await scope.attempt.accept()
-                if output:
+                if len(output) > 0:
                     yield completed_output(output, translated_chat=translated_chat)
         finally:
             await maybe_await_aclose(upstream)

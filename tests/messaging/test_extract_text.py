@@ -77,7 +77,7 @@ class TestExtractTextFromContent:
 # --- Parametrized Edge Case Tests ---
 
 
-def _make_block(text_val: JsonValue):
+def _make_block(text_val: JsonValue) -> MagicMock:
     b = MagicMock()
     b.text = text_val
     return b

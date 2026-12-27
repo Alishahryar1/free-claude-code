@@ -278,7 +278,7 @@ def test_responses_provider_request_rejects_unportable_tool_image(
     )
 
     with pytest.raises(ResponsesConversionError) as exc_info:
-        build_responses_provider_request(
+        _ = build_responses_provider_request(
             request,
             reasoning=ReasoningPolicy.provider_default(),
         )
@@ -497,7 +497,7 @@ def test_build_responses_provider_request_rejects_active_or_malformed_context(
     )
 
     with pytest.raises(ResponsesConversionError, match="context_management"):
-        build_responses_provider_request(
+        _ = build_responses_provider_request(
             request,
             reasoning=ReasoningPolicy.provider_default(),
         )
@@ -558,7 +558,7 @@ def test_build_responses_provider_request_rejects_unconsumed_output_config(
     )
 
     with pytest.raises(ResponsesConversionError, match=unsupported_path):
-        build_responses_provider_request(
+        _ = build_responses_provider_request(
             request,
             reasoning=ReasoningPolicy.provider_default(),
         )
@@ -643,7 +643,7 @@ def test_build_responses_provider_request_rejects_lossy_fields(
     }
 
     with pytest.raises(ResponsesConversionError, match=field):
-        build_responses_provider_request(
+        _ = build_responses_provider_request(
             MessagesRequest.model_validate(payload),
             reasoning=ReasoningPolicy.provider_default(),
         )
@@ -665,7 +665,7 @@ def test_build_responses_provider_request_rejects_provider_managed_tools() -> No
     )
 
     with pytest.raises(ResponsesConversionError, match="web_search_20250305"):
-        build_responses_provider_request(
+        _ = build_responses_provider_request(
             request,
             reasoning=ReasoningPolicy.provider_default(),
         )
@@ -681,7 +681,7 @@ def test_build_responses_provider_request_rejects_unknown_request_fields() -> No
     )
 
     with pytest.raises(ResponsesConversionError, match="future_field"):
-        build_responses_provider_request(
+        _ = build_responses_provider_request(
             request,
             reasoning=ReasoningPolicy.provider_default(),
         )

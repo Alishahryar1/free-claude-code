@@ -51,5 +51,5 @@ class KiloProvider(OpenAIChatProvider):
         payload = await self._list_models_payload()
         return extract_kilo_model_infos(
             payload,
-            provider_name=self._provider_name,
+            provider_name=self.profile.provider_name,
         )

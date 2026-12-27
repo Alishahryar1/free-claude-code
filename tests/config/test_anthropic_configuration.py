@@ -31,7 +31,7 @@ def test_save_remove_workspace_optional_and_local_token_independent() -> None:
     )
     assert FIELD_BY_KEY["ANTHROPIC_API_KEY"].secret
     assert FIELD_BY_KEY["ANTHROPIC_WORKSPACE_ID"].provider_ids == ("anthropic",)
-    values.pop("ANTHROPIC_API_KEY")
+    del values["ANTHROPIC_API_KEY"]
     store.commit(values)
     assert not has_provider_configuration(descriptor, store.read({}).settings)
 

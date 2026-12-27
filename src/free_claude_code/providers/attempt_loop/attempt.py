@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
-from typing import Any
 
 from free_claude_code.core.continuation_request import ContinuationRequest
 from free_claude_code.core.failures import ExecutionFailure
@@ -24,6 +23,8 @@ class AttemptContext:
     source: SourceRecoveryState
     # The request's continuation state, shared by every attempt.
     continuation: ContinuationRequest
+    provider_name: str
+    read_timeout_s: float
 
     @property
     def continuing(self) -> bool:
@@ -76,6 +77,6 @@ class TransportAttempt:
         """Frames that end the response so the client can run its tools."""
         return ()
 
-    def completed_fields(self) -> dict[str, Any]:
+    def completed_fields(self) -> JsonObject:
         """Extra fields for the completion trace."""
         return {}

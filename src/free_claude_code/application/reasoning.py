@@ -1,11 +1,10 @@
 """Resolve client reasoning input and FCC configuration exactly once."""
 
-from collections.abc import Mapping
-
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.models import MessagesRequest, ThinkingConfig
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     responses_reasoning_policy,
@@ -92,10 +91,10 @@ def prepare_fallback_request[
             for key in ("type", "enabled", "budget_tokens"):
                 thinking.pop(key, None)
             request.thinking = (
-                ThinkingConfig.model_validate(thinking) if thinking else None
+                ThinkingConfig.model_validate(thinking) if len(thinking) > 0 else None
             )
         if request.output_config is not None:
-            request.output_config.pop("effort", None)
+            _ = request.output_config.pop("effort", None)
     elif isinstance(request, GeminiRequest):
         thinking = request.generation_config.thinking_config
         thinking.thinking_budget = None
@@ -104,7 +103,7 @@ def prepare_fallback_request[
         request.reasoning_effort = None
         request.model_fields_set.discard("reasoning_effort")
     elif request.reasoning is not None:
-        request.reasoning.pop("effort", None)
+        _ = request.reasoning.pop("effort", None)
     return request
 
 
@@ -180,7 +179,7 @@ def _thinking_control(
 
 
 def _output_effort(value: object) -> tuple[ReasoningEffort | None, bool]:
-    if not isinstance(value, Mapping):
+    if not is_wire_mapping(value):
         return None, False
     raw = value.get("effort")
     if not isinstance(raw, str):

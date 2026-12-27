@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx2
 import pytest
@@ -25,17 +25,19 @@ from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     SDKStreamDouble,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
 from tests.wire_payload import array_payload, object_payload, string_payload
 
 
-@pytest.fixture
-def cline_pass_provider() -> OpenAIChatProvider:
+def _make_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "cline_pass",
         make_provider_config(
@@ -44,6 +46,11 @@ def cline_pass_provider() -> OpenAIChatProvider:
         ),
         admission=immediate_admission(provider_name="cline_pass"),
     )
+
+
+@pytest.fixture
+def cline_pass_provider() -> OpenAIChatProvider:
+    return _make_provider()
 
 
 def _provider_with_transport(
@@ -114,10 +121,11 @@ def _chunk(
 def test_init_uses_documented_cline_api(
     cline_pass_provider: OpenAIChatProvider,
 ) -> None:
-    assert cline_pass_provider._api_key == "test-cline-key"
-    assert cline_pass_provider._base_url == CLINE_DEFAULT_BASE
-    assert cline_pass_provider._provider_name == "CLINE_PASS"
-    assert cline_pass_provider._profile.user_agent is None
+    assert_chat_client(
+        cline_pass_provider, api_key="test-cline-key", base_url=CLINE_DEFAULT_BASE
+    )
+    assert cline_pass_provider.profile.provider_name == "CLINE_PASS"
+    assert cline_pass_provider.profile.user_agent is None
 
 
 def test_build_request_body_preserves_nested_model_images_tools_and_results(
@@ -177,9 +185,8 @@ def test_build_request_body_preserves_nested_model_images_tools_and_results(
         extra_body={"provider_option": "must-not-pass-through"},
     )
 
-    body = cline_pass_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(),
+    body = messages_chat_body(
+        cline_pass_provider, request, reasoning=ReasoningPolicy.on()
     )
 
     assert body["model"] == "cline-pass/kimi-k3"
@@ -232,10 +239,7 @@ def test_build_request_body_adds_no_undocumented_reasoning_control_or_default_ca
     cline_pass_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
 ) -> None:
-    body = cline_pass_provider._chat._build_request_body(
-        _request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(cline_pass_provider, _request(), reasoning=reasoning)
 
     assert "max_tokens" not in body
     assert "max_completion_tokens" not in body
@@ -275,9 +279,8 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
         ]
     )
 
-    body = cline_pass_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(),
+    body = messages_chat_body(
+        cline_pass_provider, request, reasoning=ReasoningPolicy.on()
     )
     assistant = next(
         message
@@ -290,7 +293,7 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
     assert object_payload(assistant)["reasoning"] == "Need a tool."
     assert "reasoning_content" not in object_payload(assistant)
     assert (
-        cline_pass_provider._profile.native_reasoning_delta(
+        cline_pass_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning="next thought", reasoning_content="ignored")
         )[1]
         == "next thought"
@@ -298,9 +301,7 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
 
 
 @pytest.mark.asyncio
-async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
-    cline_pass_provider: OpenAIChatProvider,
-) -> None:
+async def test_stream_uses_upstream_sse_and_preserves_reasoning_details() -> None:
     detail: JsonObject = {
         "type": "reasoning.text",
         "text": "plan ",
@@ -314,12 +315,8 @@ async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
             _chunk(content="done", finish_reason="stop"),
         ]
     )
-    create = AsyncMock(return_value=stream)
-    with patch.object(
-        cline_pass_provider._client.chat.completions,
-        "create",
-        create,
-    ):
+    async with scripted_chat(_make_provider) as (cline_pass_provider, create):
+        create.return_value = stream
         event_text = "".join(
             [
                 frame

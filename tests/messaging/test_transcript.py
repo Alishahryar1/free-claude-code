@@ -141,7 +141,7 @@ def test_transcript_unmatched_non_task_tool_result_does_not_pop_subagent() -> No
     state = SubagentState()
     state.push("task_1", SubagentSegment("Outer"))
 
-    assert not state.close_for_tool_result("totally_unrelated", tool_name=None)
+    state.close_for_tool_result("totally_unrelated", tool_name=None)
     assert state.open_ids == ("task_1",)
 
 

@@ -2,29 +2,29 @@
 
 from copy import deepcopy
 from itertools import pairwise
+from typing import TYPE_CHECKING
 
 import pytest
+from starlette.responses import Response
 
-from free_claude_code.api.request_outcomes import _observe_event
+from free_claude_code.api.request_outcomes import RequestOutcomeMiddleware
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.continuation_stream import ContinuationStream
-from free_claude_code.core.json_types import JsonObject
-from free_claude_code.core.request_outcomes import (
-    RequestOutcome,
-    current_request_outcome,
-)
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderExecution,
     ProviderExecutionState,
 )
+from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
-from tests.providers.test_history_transports import _harness
+from tests.providers.history_support import history_harness
 from tests.wire_payload import (
     array_payload,
     int_payload,
@@ -33,8 +33,11 @@ from tests.wire_payload import (
     string_payload,
 )
 
+if TYPE_CHECKING:
+    from loguru import Record
 
-def assert_unavailable_snapshot(events: list[SSEEvent]):
+
+def assert_unavailable_snapshot(events: list[SSEEvent]) -> None:
     assert events[-1].event == "response.failed"
     assert events[-1].data["type"] == "response.failed"
     assert sum(event.event == "response.failed" for event in events) == 1
@@ -68,11 +71,11 @@ async def test_retention_failure_does_not_claim_a_partial_final_snapshot(
         "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 1200
     )
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         text = "First " if continuing and len(bodies) == 1 else "x" * 2000
         return 200, text_events(protocol, text, complete=False)
 
-    async with _harness(protocol, reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "write"}]), wire)
     events = parse_sse_text(raw)
     assert len(bodies) == (2 if continuing else 1)
@@ -88,7 +91,10 @@ async def test_retention_failure_does_not_claim_a_partial_final_snapshot(
 @pytest.mark.parametrize("limited", [False, True])
 @pytest.mark.parametrize("code", [None, "context_length_exceeded"])
 async def test_failed_frame_keeps_error_category_and_finishes_execution(
-    monkeypatch: pytest.MonkeyPatch, limited: bool, code: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    outcomes: list[Record],
+    limited: bool,
+    code: str | None,
 ) -> None:
     if limited:
         monkeypatch.setattr(
@@ -103,7 +109,7 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         request_id: str | None = None,
         model: str | None = None,
         api_key_number: int = 1,
-    ):
+    ) -> ProviderExecution:
         execution = original(
             self, request_id=request_id, model=model, api_key_number=api_key_number
         )
@@ -118,7 +124,7 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         "message": "Provider rejected the request.",
     }
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "First ", complete=False)
         events = text_events("responses", "x" * 2000)
@@ -126,7 +132,7 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         object_payload(events[-1]["response"]).update(status="failed", error=error)
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "write"}]), "responses"
         )
@@ -140,13 +146,14 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
     assert string_payload(
         object_payload(object_payload(failure)["error"])["message"]
     ).startswith(error["message"])
-    outcome = RequestOutcome()
-    token = current_request_outcome.set(outcome)
-    try:
-        _observe_event(events[-1])
-    finally:
-        current_request_outcome.reset(token)
-    assert outcome.failure_reason == (code or error["type"])
+
+    # Observe the wire alone. A live execution records its own failure reason first.
+    replay = Response(raw, media_type="text/event-stream")
+    _ = await serve_response(RequestOutcomeMiddleware(replay), path="/v1/responses")
+    assert len(outcomes) == 1
+    fields = outcomes[0]["extra"]
+    assert fields["outcome"] == "failure"
+    assert fields["failure_reason"] == (code if code is not None else error["type"])
     if limited:
         assert_unavailable_snapshot(events)
     else:
@@ -169,21 +176,21 @@ async def test_production_cap_during_closures_does_not_count_as_new_output(
     # The production holdback releases this prefix by size before the disconnect.
     prefix = "A" * 400_000
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, text_events(
             "responses",
             prefix if len(bodies) == 1 else candidate,
             complete=len(bodies) > 1,
         )
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "write"}]), "responses"
         )
     events = parse_sse_text(raw)
     assert len(bodies) == 2
     assert public_text(events, "responses") == prefix + candidate
-    if candidate:
+    if candidate != "":
         assert_completed(events, "responses")
     else:
         assert_unavailable_snapshot(events)
@@ -196,7 +203,7 @@ async def test_cap_during_closures_does_not_turn_pure_echo_into_success(
     monkeypatch.setattr(
         "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 1200
     )
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -222,13 +229,15 @@ async def test_cap_failure_formatting_does_not_reenter_a_failed_mapper(
     )
     original = ContinuationStream.prepare
 
-    def prepare(self: ContinuationStream, payload: JsonObject):
+    def prepare(
+        self: ContinuationStream, payload: JsonObject
+    ) -> list[DecimalJsonObject]:
         if payload["type"] == "response.output_text.done":
             raise ValueError("public processing failed")
         return original(self, object_payload(payload))
 
     monkeypatch.setattr(ContinuationStream, "prepare", prepare)
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -270,7 +279,7 @@ async def test_annotated_part_blocks_continuation_before_its_item_snapshot(
 ) -> None:
     annotated_attempt = 2 if continuing else 1
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if continuing and len(bodies) == 1:
             return 200, text_events("responses", "First ", complete=False)
         if len(bodies) != annotated_attempt:
@@ -281,7 +290,7 @@ async def test_annotated_part_blocks_continuation_before_its_item_snapshot(
         ] = [ANNOTATION]
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "cite"}]), wire)
     events = parse_sse_text(raw)
     assert len(bodies) == annotated_attempt
@@ -301,7 +310,11 @@ async def test_healthy_original_response_preserves_annotations(annotated: bool) 
     if annotated:
         object_payload(source[2]["part"])["annotations"] = [ANNOTATION]
         object_payload(source[5]["part"])["annotations"] = [ANNOTATION]
-    async with _harness("responses", lambda _: (200, source)) as (send, bodies, _):
+    async with history_harness("responses", lambda _: (200, source)) as (
+        send,
+        bodies,
+        _,
+    ):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "cite"}]), "responses"
         )

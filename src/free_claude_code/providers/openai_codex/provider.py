@@ -15,6 +15,7 @@ from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.json_types import is_wire_list, is_wire_mapping
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
@@ -40,8 +41,7 @@ from free_claude_code.providers.stream_failure_resolution import (
     repairs,
 )
 
-from .auth import OpenAIAuthManager
-from .endpoint import CodexEndpointContext
+from .endpoint import CodexCredentials, CodexEndpointContext
 from .login import OPENAI_CODEX_ORIGINATOR
 
 try:
@@ -57,7 +57,7 @@ class OpenAICodexProvider(BaseProvider):
         self,
         config: ProviderConfig,
         *,
-        auth: OpenAIAuthManager,
+        auth: CodexCredentials,
         admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
@@ -235,34 +235,32 @@ async def _endpoint_required() -> str:
 
 
 def _model_infos(payload: object) -> frozenset[ProviderModelInfo]:
-    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+    models = payload.get("models") if is_wire_mapping(payload) else None
+    if not is_wire_list(models):
         raise ValueError("OpenAI model-list response is missing the models array.")
     infos: set[ProviderModelInfo] = set()
-    for model in payload["models"]:
-        if not isinstance(model, dict):
+    for model in models:
+        if not is_wire_mapping(model):
             continue
         model_id = model.get("slug")
         visibility = model.get("visibility")
         if (
             not isinstance(model_id, str)
-            or not model_id.strip()
+            or model_id.strip() == ""
             or visibility != "list"
         ):
             continue
-        efforts = model.get(
-            "supported_reasoning_levels",
-            model.get("supported_reasoning_efforts"),
+        efforts = _reasoning_efforts(
+            model.get(
+                "supported_reasoning_levels", model.get("supported_reasoning_efforts")
+            )
         )
         infos.add(
             ProviderModelInfo(
                 model_id=model_id,
-                supports_thinking=_supports_reasoning(efforts),
+                supports_thinking=bool(efforts) if efforts is not None else None,
                 reasoning_capability=reasoning_capability_from_options(
-                    {
-                        "supported_efforts": [level["effort"] for level in efforts]
-                        if _supports_reasoning(efforts) is not None
-                        else None,
-                    }
+                    {"supported_efforts": efforts}
                 ),
                 input_modalities=optional_input_modalities(
                     model.get("input_modalities")
@@ -272,18 +270,20 @@ def _model_infos(payload: object) -> frozenset[ProviderModelInfo]:
                 ),
             )
         )
-    if not infos:
+    if len(infos) == 0:
         raise ValueError("OpenAI did not advertise any visible models.")
     return frozenset(infos)
 
 
-def _supports_reasoning(levels: object) -> bool | None:
-    if not isinstance(levels, list):
+def _reasoning_efforts(levels: object) -> list[str] | None:
+    if not is_wire_list(levels):
         return None
+    efforts: list[str] = []
     for level in levels:
-        if not isinstance(level, dict):
+        if not is_wire_mapping(level):
             return None
         effort = level.get("effort")
-        if not isinstance(effort, str) or not effort.strip():
+        if not isinstance(effort, str) or effort.strip() == "":
             return None
-    return bool(levels)
+        efforts.append(effort)
+    return efforts

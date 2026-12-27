@@ -36,7 +36,7 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
-from tests.application.test_execution import stream_routed_request
+from tests.application.execution_support import stream_routed_request
 from tests.providers.support import assistant_history_text, immediate_admission
 from tests.providers.test_custom_provider import completion, definition, provider
 from tests.web_tools_support import StubWebToolsClient
@@ -55,7 +55,7 @@ async def test_classifier_fallback_keeps_manual_thinking_compatible(
 ) -> None:
     captured = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         captured.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -78,7 +78,9 @@ async def test_classifier_fallback_keeps_manual_thinking_compatible(
         ],
     )
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        provider_id: str, _api_key_number: int
+    ) -> ControlledFallbackProvider | CustomProvider:
         return primary if provider_id == "nvidia_nim" else fallback
 
     handler = MessagesHandler(
@@ -110,7 +112,7 @@ async def test_fallback_effort_replaces_budget_and_preserves_wire_options(
 ) -> None:
     captured = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         captured.append(decode_object(request.content))
         response = completion(egress)
         if egress == "openai_chat":
@@ -148,7 +150,9 @@ async def test_fallback_effort_replaces_budget_and_preserves_wire_options(
         ],
     )
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        provider_id: str, _api_key_number: int
+    ) -> ControlledFallbackProvider | CustomProvider:
         return primary if provider_id == "nvidia_nim" else fallback
 
     executor = ProviderExecutor(
@@ -219,7 +223,7 @@ async def test_candidate_efforts_survive_retry_and_continuation(
     bodies = []
     attempts = {"primary": 0, "low": 0, "inherited": 0}
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         model = string_payload(body["model"])
