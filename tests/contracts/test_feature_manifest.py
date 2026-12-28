@@ -22,6 +22,7 @@ from free_claude_code.providers.openai_chat import (
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
 from free_claude_code.providers.opencode import OpenCodeProvider
 from free_claude_code.providers.vertex import VertexProvider
+from free_claude_code.providers.xindu import XinduProvider
 from smoke.features import FEATURE_INVENTORY
 
 
@@ -86,6 +87,7 @@ def test_provider_and_platform_registries_include_builtins() -> None:
         "groq": GroqProvider,
         "gemini": GeminiProvider,
         "vertex": VertexProvider,
+        "xindu": XinduProvider,
     }
     assert set(OPENAI_CHAT_PROFILES).isdisjoint(specialized_provider_classes)
     assert set(PROVIDER_CATALOG) == (

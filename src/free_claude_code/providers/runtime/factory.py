@@ -77,6 +77,7 @@ _IMPLEMENTATIONS: dict[str, _Implementation] = {
             "location": settings.providers["vertex"].options["location"],
         },
     ),
+    "xindu": _Implementation("free_claude_code.providers.xindu:XinduProvider"),
     "groq": _Implementation("free_claude_code.providers.groq:GroqProvider"),
     "opencode_zen": _Implementation(
         "free_claude_code.providers.opencode:create_opencode_provider",

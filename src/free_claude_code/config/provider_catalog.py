@@ -93,6 +93,8 @@ CHEAPERINFERENCE_DEFAULT_BASE = "https://api.cheaperinference.com/v1"
 ORCAROUTER_DEFAULT_BASE = "https://api.orcarouter.ai/v1"
 # Atlas Cloud OpenAI-compatible multi-provider gateway.
 ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
+# Xindu Chat Completions and Responses gateway.
+XINDU_DEFAULT_BASE = "https://xindu.xyz/v1"
 # xKiro OpenAI-compatible multi-provider gateway.
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
@@ -765,6 +767,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://console.atlascloud.ai/api-keys",
         default_base_url=ATLASCLOUD_DEFAULT_BASE,
         proxy_env="ATLASCLOUD_PROXY",
+    ),
+    "xindu": ProviderDescriptor(
+        provider_id="xindu",
+        display_name="Xindu",
+        website_url="https://xindu.xyz",
+        logo_filename="xindu.svg",
+        credential_env="XINDU_API_KEY",
+        credential_url="https://xindu.xyz",
+        default_base_url=XINDU_DEFAULT_BASE,
+        proxy_env="XINDU_PROXY",
     ),
     "xkiro": ProviderDescriptor(
         provider_id="xkiro",

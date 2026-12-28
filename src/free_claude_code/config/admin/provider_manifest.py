@@ -307,6 +307,13 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "api.atlascloud.ai/v1; create one at console.atlascloud.ai/api-keys."
         ),
     },
+    "XINDU_API_KEY": {
+        "label": "Xindu API Keys",
+        "description": (
+            "API key for xindu.xyz/v1. The model list depends on the key. "
+            "Create a key at xindu.xyz."
+        ),
+    },
     "XKIRO_API_KEY": {
         "label": "xKiro API Keys",
         "description": (

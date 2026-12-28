@@ -61,6 +61,7 @@ _EXPECTED_PROVIDER_ORDER: tuple[str, ...] = (
     "cheaperinference",
     "orcarouter",
     "atlascloud",
+    "xindu",
     "xkiro",
     "opper",
     "ollama_cloud",
