@@ -1892,16 +1892,69 @@ function Ensure-Uv {
     Confirm-Uv
 }
 
+function Ensure-Git {
+    if (Get-ApplicationCommand "git") { return }
+
+    $directories = @()
+    if ($env:LOCALAPPDATA) {
+        $directories += Join-Path $env:LOCALAPPDATA "Programs\Git\cmd"
+    }
+    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432)) {
+        if ($root) {
+            $directories += Join-Path $root "Git\cmd"
+        }
+    }
+    foreach ($directory in $directories) {
+        foreach ($name in @("git.exe", "git.cmd", "git.bat")) {
+            if (Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf) {
+                Add-PathEntry $directory
+                break
+            }
+        }
+    }
+    if (Get-ApplicationCommand "git") { return }
+
+    $winget = Get-ApplicationCommand "winget"
+    if (-not $winget) {
+        if ($DryRun) {
+            Write-Host "Git is required for the FCC source. Install Git for Windows before continuing."
+            return
+        }
+        throw "Git is required to install Free Claude Code from the fork. Install Git for Windows and rerun the installer."
+    }
+
+    Invoke-NativeCommand -FilePath $winget.Source -Arguments @(
+        "install",
+        "--id",
+        "Git.Git",
+        "--exact",
+        "--scope",
+        "user",
+        "--silent",
+        "--accept-source-agreements",
+        "--accept-package-agreements"
+    )
+    if ($DryRun) { return }
+
+    foreach ($directory in $directories) {
+        Add-PathEntry $directory
+    }
+    if (-not (Get-ApplicationCommand "git")) {
+        throw "Git installation completed, but git was not found. Open a new terminal or install Git for Windows manually."
+    }
+}
+
 function Get-PackageSpec {
     $spec = if ($VoiceLocal) { "free-claude-code[voice_local]" } else { "free-claude-code" }
-    if ($FccInstallVersion) { $spec += "==$FccInstallVersion" }
-    elseif ($DryRun) { $spec += "==<selected-release>" }
     return $spec
 }
 
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
+    Ensure-Git
     $packageSpec = Get-PackageSpec
+    $installRef = if ($FccInstallVersion) { "v$FccInstallVersion" } else { "main" }
+    $packageRequirement = "$packageSpec @ git+https://github.com/hsxtheemperor/free-claude-code@$installRef"
     $arguments = @(
         "tool",
         "install",
@@ -1913,7 +1966,7 @@ function Install-FreeClaudeCode {
     if (-not [string]::IsNullOrWhiteSpace($TorchBackend)) {
         $arguments += @("--torch-backend", $TorchBackend)
     }
-    $arguments += $packageSpec
+    $arguments += $packageRequirement
 
     $uvPath = "uv"
     if (-not $DryRun) {
@@ -2299,6 +2352,7 @@ if (-not $DryRun) {
     if (-not $installerRelease) {
         $installerParameters = @{} + $PSBoundParameters
         Invoke-SelectedReleaseInstaller -InstallerArguments $installerParameters
+        if ($FccInstallVersion) { return }
         # Releases not published yet; continue installing from the main branch.
     }
     if ($Update -and -not (Test-FccUpdateNeeded)) {
@@ -2347,6 +2401,7 @@ try {
     }
 
     $script:InstallSteps["uv"] = "Not attempted"
+    $script:InstallSteps["Git"] = "Not attempted"
     $selectedAgents = @()
     foreach ($choice in @(
         @("Claude Code", $script:InstallClaudeCode), @("Codex", $script:InstallCodex),
@@ -2383,6 +2438,9 @@ try {
 
     Start-InstallStep "uv" "Ensuring uv $MinUvVersion or newer is installed"
     Ensure-Uv
+
+    Start-InstallStep "Git" "Ensuring Git is installed for the FCC source"
+    Ensure-Git
 
     Ensure-SelectedCodingAgents
 

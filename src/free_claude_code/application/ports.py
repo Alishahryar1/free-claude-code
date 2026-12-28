@@ -36,11 +36,7 @@ class ProviderCall:
     @property
     def session_id(self) -> str | None:
         """Return the best available stable client-session identifier."""
-        headers = {
-            key.lower(): value
-            for key, value in self.request_headers.items()
-            if isinstance(value, str)
-        }
+        headers = {key.lower(): value for key, value in self.request_headers.items()}
         for key in (
             "x-claude-code-session-id",
             "anthropic-session-id",
@@ -49,7 +45,7 @@ class ProviderCall:
             "x-claude-session-id",
             "x-fcc-launch-id",
         ):
-            if value := headers.get(key):
+            if (value := headers.get(key)) is not None and value != "":
                 return value
         return None
 

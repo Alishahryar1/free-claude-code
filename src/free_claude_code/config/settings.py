@@ -646,8 +646,8 @@ class Settings(BaseModel):
     def validate_safety_classifier_allow_list(cls, v: str | None) -> str | None:
         if v is None:
             return None
-        patterns = [p.strip() for p in v.split(",") if p.strip()]
-        if not patterns:
+        patterns = [p.strip() for p in v.split(",") if len(p.strip()) > 0]
+        if len(patterns) == 0:
             raise ValueError(
                 "SAFETY_CLASSIFIER_ALLOW_LIST must list at least one pattern"
             )
@@ -721,7 +721,7 @@ def _env_key_by_setting() -> Mapping[str, str]:
         alias = field.validation_alias
         if isinstance(alias, AliasChoices):
             # canonical = first choice; all choices also registered as env keys later
-            keys[name] = str(alias.choices[0]) if alias.choices else ""
+            keys[name] = str(alias.choices[0]) if len(alias.choices) > 0 else ""
         elif isinstance(alias, str):
             keys[name] = alias
         else:

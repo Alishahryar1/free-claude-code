@@ -89,7 +89,7 @@ class RequestOutcomeMiddleware:
             body_value = message.get("body")
             body = body_value if isinstance(body_value, bytes) else b""
             send_started = monotonic() if body_message else None
-            if body:
+            if len(body) > 0:
                 response_body_chunks += 1
                 response_body_bytes += len(body)
                 if time_to_first_body_ms is None and send_started is not None:
@@ -110,7 +110,7 @@ class RequestOutcomeMiddleware:
                     send_wait_ms = (send_completed_at - send_started) * 1000
                     response_send_wait_ms += send_wait_ms
                     response_send_max_ms = max(response_send_max_ms, send_wait_ms)
-                    if body:
+                    if len(body) > 0:
                         last_body_send_completed_at = send_completed_at
             if message["type"] == "http.response.start":
                 status_code = message["status"]

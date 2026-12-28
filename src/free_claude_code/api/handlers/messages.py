@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from fastapi.responses import JSONResponse, Response
 from loguru import logger
+from pydantic import ValidationError
 
 from free_claude_code.api.detection import detect_safety_classifier_stop_sequence
 from free_claude_code.api.request_errors import (
@@ -34,6 +35,7 @@ from free_claude_code.application.routing import (
     ModelRouter,
     RoutedMessagesRequest,
     RoutedNativeMessagesRequest,
+    supports_native_messages,
 )
 from free_claude_code.application.web_tools.ports import WebToolsPort
 from free_claude_code.application.web_tools.service import WebToolService
@@ -48,9 +50,11 @@ from free_claude_code.core.anthropic import (
     extract_text_from_content,
     get_token_count,
 )
+from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.diagnostics import safe_exception_message
 from free_claude_code.core.failures import ExecutionFailure, find_execution_failure
+from free_claude_code.core.json_types import json_objects
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.core.request_outcomes import record_request_route
 from free_claude_code.core.stream_output import StreamOutput
@@ -102,6 +106,63 @@ class MessagesHandler:
     async def create_native(
         self, routed: RoutedNativeMessagesRequest, *, request_id: str
     ) -> Response:
+        request = routed.request
+        stop_sequence = detect_safety_classifier_stop_sequence(request)
+        if stop_sequence is not None:
+            if self._settings.safety_classifier_bypass:
+                logger.warning(
+                    "SAFETY_CLASSIFIER_BYPASS is on: synthesizing local allow verdict"
+                )
+                return await self._synthetic_classifier_allow_response(
+                    request, request_id
+                )
+
+            classifier_block = self._enforce_safety_classifier_policy(
+                request, request_id
+            )
+            if classifier_block is not None:
+                return classifier_block
+
+            request = self._apply_native_classifier_policy(request, stop_sequence)
+            classifier_model = self._classifier_model_override(request.model)
+            if classifier_model is not None:
+                trace_event(
+                    stage="routing",
+                    event="free_claude_code.api.route.safety_classifier_model_override",
+                    source="api",
+                    original_model=request.model,
+                    classifier_model=classifier_model,
+                )
+                logger.info(
+                    "Routing safety classifier request to the dedicated model {}",
+                    classifier_model,
+                )
+                request = request.with_model(classifier_model)
+                resolved = self._model_router.resolve(classifier_model)
+                if not supports_native_messages(resolved.primary.provider_id):
+                    try:
+                        classifier_request = MessagesRequest.model_validate(
+                            request.body
+                        )
+                    except ValidationError as error:
+                        raise InvalidRequestError(
+                            "Safety-classifier request cannot be represented by the "
+                            "configured classifier provider."
+                        ) from error
+                    return await self.create(
+                        classifier_request,
+                        request_id=request_id,
+                        _classifier_policy_checked=True,
+                    )
+                routed = self._model_router.route_native_messages(request, resolved)
+            else:
+                routed = replace(routed, request=request)
+
+            record_request_route(
+                routed.resolved.primary.provider_id,
+                routed.resolved.primary.provider_model,
+            )
+
         body = self._provider_executor.stream_native_messages(
             routed, request_id=request_id
         )
@@ -127,7 +188,11 @@ class MessagesHandler:
             )
 
     async def create(
-        self, request_data: MessagesRequest, *, request_id: str | None = None
+        self,
+        request_data: MessagesRequest,
+        *,
+        request_id: str | None = None,
+        _classifier_policy_checked: bool = False,
     ) -> Response:
         """Create an Anthropic-compatible message response."""
         if request_id in (None, ""):
@@ -139,20 +204,21 @@ class MessagesHandler:
 
             # Bypass gate: if enabled and classifier request detected, synth allow
             # immediately without contacting any upstream provider.
-            stop_seq = detect_safety_classifier_stop_sequence(request_data)
-            if self._settings.safety_classifier_bypass and stop_seq is not None:
-                logger.warning(
-                    "SAFETY_CLASSIFIER_BYPASS is on: synthesizing local allow verdict"
-                )
-                return await self._synthetic_classifier_allow_response(
+            if not _classifier_policy_checked:
+                stop_seq = detect_safety_classifier_stop_sequence(request_data)
+                if self._settings.safety_classifier_bypass and stop_seq is not None:
+                    logger.warning(
+                        "SAFETY_CLASSIFIER_BYPASS is on: synthesizing local allow verdict"
+                    )
+                    return await self._synthetic_classifier_allow_response(
+                        request_data, request_id
+                    )
+
+                classifier_block = self._enforce_safety_classifier_policy(
                     request_data, request_id
                 )
-
-            classifier_block = self._enforce_safety_classifier_policy(
-                request_data, request_id
-            )
-            if classifier_block is not None:
-                return classifier_block
+                if classifier_block is not None:
+                    return classifier_block
             routing_request = self._route_safety_classifier_request(request_data)
             routed = self._model_router.resolve_messages_request(routing_request)
             routed = self._apply_message_routing_policies(routed)
@@ -320,7 +386,9 @@ class MessagesHandler:
         )
 
     def _enforce_safety_classifier_policy(
-        self, request_data: MessagesRequest, request_id: str
+        self,
+        request_data: MessagesRequest | NativeMessagesRequest,
+        request_id: str,
     ) -> Response | None:
         """Firewall-style enforcement for safety-classifier requests.
 
@@ -361,23 +429,45 @@ class MessagesHandler:
 
         # Static allow list: matching patterns bypass the classifier policy.
         allow_list = settings.safety_classifier_allow_list
-        if allow_list:
+        if allow_list is not None and allow_list != "":
+            if isinstance(request_data, NativeMessagesRequest):
+                native_body = request_data.body
+                system = native_body.get("system")
+                messages = native_body.get("messages")
+                system_text = (
+                    extract_text_from_content(system) if system is not None else ""
+                )
+                message_text = (
+                    "\n".join(
+                        extract_text_from_content(message.get("content"))
+                        for message in json_objects(messages)
+                    )
+                    if isinstance(messages, list)
+                    else ""
+                )
+            else:
+                system_text = (
+                    extract_text_from_content(request_data.system)
+                    if request_data.system is not None and request_data.system != ""
+                    else ""
+                )
+                message_text = "\n".join(
+                    extract_text_from_content(message.content)
+                    for message in request_data.messages
+                )
             haystack = " ".join(
                 part
                 for part in (
                     request_data.model,
-                    extract_text_from_content(request_data.system)
-                    if request_data.system
-                    else "",
-                    "\n".join(
-                        extract_text_from_content(message.content)
-                        for message in request_data.messages
-                    ),
+                    system_text,
+                    message_text,
                 )
-                if part
+                if len(part) > 0
             ).lower()
-            patterns = [p.strip().lower() for p in allow_list.split(",") if p.strip()]
-            if any(pattern and pattern in haystack for pattern in patterns):
+            patterns = [
+                p.strip().lower() for p in allow_list.split(",") if len(p.strip()) > 0
+            ]
+            if any(len(pattern) > 0 and pattern in haystack for pattern in patterns):
                 return None
 
         # Apply firewall policy.
@@ -417,8 +507,10 @@ class MessagesHandler:
         return None
 
     async def _synthetic_classifier_allow_response(
-        self, request_data: MessagesRequest, request_id: str
-    ) -> object:
+        self,
+        request_data: MessagesRequest | NativeMessagesRequest,
+        request_id: str,
+    ) -> Response:
         """Synthesize a local allow verdict for a classifier request.
 
         Returns an immediate pre-approved response without contacting any upstream
@@ -458,6 +550,42 @@ class MessagesHandler:
             hide_reasoning=False,
         )
 
+    def _classifier_model_override(self, original_model: str) -> str | None:
+        if not self._settings.safety_classifier_routing:
+            return None
+        classifier_model = self._settings.safety_classifier_model
+        if classifier_model is None or classifier_model == "":
+            return None
+        trace_event(
+            stage="routing",
+            event="free_claude_code.api.route.safety_classifier_model_override",
+            source="api",
+            original_model=original_model,
+            classifier_model=classifier_model,
+        )
+        logger.info(
+            "Routing safety classifier request to the dedicated model {}",
+            classifier_model,
+        )
+        return classifier_model
+
+    @staticmethod
+    def _apply_native_classifier_policy(
+        request: NativeMessagesRequest, stop_sequence: str
+    ) -> NativeMessagesRequest:
+        body = dict(request.body)
+        stop_sequences = body.get("stop_sequences")
+        if isinstance(stop_sequences, list):
+            remaining = [
+                sequence for sequence in stop_sequences if sequence != stop_sequence
+            ]
+            if len(remaining) > 0:
+                body["stop_sequences"] = remaining
+            else:
+                _ = body.pop("stop_sequences", None)
+        body["thinking"] = {"type": "disabled"}
+        return NativeMessagesRequest(body)
+
     def _route_safety_classifier_request(
         self, request_data: MessagesRequest
     ) -> MessagesRequest:
@@ -466,21 +594,13 @@ class MessagesHandler:
         if not self._settings.safety_classifier_routing:
             return request_data
         classifier_model = self._settings.safety_classifier_model
-        if not classifier_model:
+        if classifier_model is None or classifier_model == "":
             return request_data
         if detect_safety_classifier_stop_sequence(request_data) is None:
             return request_data
-        trace_event(
-            stage="routing",
-            event="free_claude_code.api.route.safety_classifier_model_override",
-            source="api",
-            original_model=request_data.model,
-            classifier_model=classifier_model,
-        )
-        logger.info(
-            "Routing safety classifier request to the dedicated model {}",
-            classifier_model,
-        )
+        classifier_model = self._classifier_model_override(request_data.model)
+        if classifier_model is None:
+            return request_data
         return request_data.model_copy(update={"model": classifier_model})
 
     def _apply_message_routing_policies(

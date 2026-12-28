@@ -51,24 +51,24 @@ _TABLES = (
 
 def upgrade(connection: sqlite3.Connection) -> None:
     for statement in _TABLES:
-        connection.execute(statement)
+        _ = connection.execute(statement)
     for table in ("code_sessions", "code_runs", "code_items", "code_prompts"):
-        connection.execute(f"INSERT INTO {table}_new SELECT * FROM {table}")
+        _ = connection.execute(f"INSERT INTO {table}_new SELECT * FROM {table}")
     for table in ("code_prompts", "code_items", "code_runs", "code_sessions"):
-        connection.execute(f"DROP TABLE {table}")
+        _ = connection.execute(f"DROP TABLE {table}")
     for table in ("code_sessions", "code_runs", "code_items", "code_prompts"):
-        connection.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
-    connection.execute(
+        _ = connection.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+    _ = connection.execute(
         "CREATE INDEX code_sessions_recent ON code_sessions(updated_at DESC, id DESC)"
     )
-    connection.execute(
+    _ = connection.execute(
         "CREATE UNIQUE INDEX code_one_active_run ON code_runs(session_id) "
         "WHERE status IN ('preparing','running','stopping')"
     )
-    connection.execute(
+    _ = connection.execute(
         "CREATE INDEX code_items_run ON code_items(session_id,run_id,sequence)"
     )
-    connection.execute(
+    _ = connection.execute(
         "CREATE INDEX code_prompts_active ON code_prompts(session_id,id) "
         "WHERE status IN ('pending','answering')"
     )

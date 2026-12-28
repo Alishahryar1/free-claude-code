@@ -490,6 +490,7 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
             "Total tries per model for one request, including the first. Retries, "
             "mid-stream continuations, and model discovery all count against it. "
             "Automatic Provider Recovery caps this at four total tries."
+            " The first five requests corrected by FCC do not count against this limit."
         ),
     ),
     ConfigFieldSpec(

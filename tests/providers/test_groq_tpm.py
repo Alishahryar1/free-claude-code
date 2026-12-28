@@ -316,14 +316,16 @@ async def test_tpm_correction_is_one_shot_per_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_tpm_correction_respects_physical_attempt_ceiling() -> None:
+async def test_tpm_correction_does_not_use_an_attempt() -> None:
     async with scripted_chat(groq_provider, max_attempts=1) as (provider, create):
-        create.side_effect = groq_status_error()
+        create.side_effect = [
+            groq_status_error(),
+            SDKStreamDouble(_successful_stream()),
+        ]
 
-        with pytest.raises(ExecutionFailure):
-            await _drain(provider)
+        await _drain(provider)
 
-        assert create.await_count == 1
+        assert create.await_count == 2
 
 
 def _reasoning_error() -> openai.APIStatusError:

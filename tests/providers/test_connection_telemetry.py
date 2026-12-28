@@ -1,4 +1,5 @@
 import asyncio
+from typing import cast
 
 import httpx2
 import pytest
@@ -43,15 +44,15 @@ async def test_request_hook_without_attempt_context_does_not_add_trace() -> None
 async def test_httpcore_trace_distinguishes_new_and_reused_local_connections() -> None:
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            while await reader.readline():
+            while len(line := await reader.readline()) > 0:
                 headers: dict[bytes, bytes] = {}
-                while line := await reader.readline():
+                while len(line := await reader.readline()) > 0:
                     if line == b"\r\n":
                         break
                     name, _, value = line.partition(b":")
                     headers[name.lower()] = value.strip()
                 body_size = int(headers.get(b"content-length", b"0"))
-                if body_size:
+                if body_size > 0:
                     await reader.readexactly(body_size)
                 writer.write(
                     b"HTTP/1.1 200 OK\r\n"
@@ -67,7 +68,7 @@ async def test_httpcore_trace_distinguishes_new_and_reused_local_connections() -
     assert server.sockets is not None
     address: object = server.sockets[0].getsockname()
     assert isinstance(address, tuple)
-    port_value = address[1]
+    port_value = cast(tuple[object, ...], address)[1]
     assert isinstance(port_value, int)
     async with (
         server,

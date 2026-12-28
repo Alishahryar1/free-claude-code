@@ -39,6 +39,7 @@ from free_claude_code.harnesses.claude import (
 )
 
 _EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
+_STREAM_READER_LIMIT = 1024 * 1024
 
 
 class ClaudeCodeConnection:
@@ -75,13 +76,13 @@ class ClaudeCodeConnection:
         return NativeThread(self.thread_id, permission_defaults={})
 
     async def resume_thread(self, thread_id: str) -> NativeThread:
-        self._transcript_path(thread_id)
+        _ = self._transcript_path(thread_id)
         self.thread_id = thread_id
         self._has_run = True
         return NativeThread(thread_id, permission_defaults={})
 
     async def read_thread(self, thread_id: str) -> NativeThread:
-        self._transcript_path(thread_id)
+        _ = self._transcript_path(thread_id)
         return NativeThread(thread_id, permission_defaults={})
 
     async def start_turn(
@@ -94,7 +95,7 @@ class ClaudeCodeConnection:
         del client_id, permission_defaults
         if self._closed or self._task is not None:
             raise CodeConflictError("Claude Code already has an active turn.")
-        if not self.thread_id:
+        if self.thread_id is None or self.thread_id == "":
             raise CodeUnavailableError("Claude Code session has not been started.")
         if not self.supports(selection):
             raise CodeUnavailableError(
@@ -122,6 +123,9 @@ class ClaudeCodeConnection:
         else:
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGINT)
+
+    async def emit(self, event: HarnessEvent) -> None:
+        await self._sink(event)
 
     def prepare_answer(self, request_id: str | int, answer: JsonObject) -> JsonObject:
         del request_id, answer
@@ -160,6 +164,10 @@ class ClaudeCodeConnection:
         message: str | None = None
         details: JsonObject = {}
         try:
+            if self._closed:
+                status = "interrupted"
+                message = "Claude Code turn was interrupted."
+                return
             self._stderr_tail.clear()
             command = [
                 self._binary,
@@ -179,12 +187,23 @@ class ClaudeCodeConnection:
                 command.extend(("--permission-mode", "acceptEdits"))
             elif selection.mode == "full_access":
                 command.append("--dangerously-skip-permissions")
-            if selection.reasoning_effort and selection.reasoning_effort != "off":
+            if (
+                selection.reasoning_effort is not None
+                and selection.reasoning_effort != ""
+                and selection.reasoning_effort != "off"
+            ):
                 command.extend(("--effort", selection.reasoning_effort))
             if self._has_run:
-                command.extend(("--resume", self.thread_id or ""))
+                command.extend(
+                    ("--resume", self.thread_id if self.thread_id is not None else "")
+                )
             else:
-                command.extend(("--session-id", self.thread_id or ""))
+                command.extend(
+                    (
+                        "--session-id",
+                        self.thread_id if self.thread_id is not None else "",
+                    )
+                )
             self._process = await asyncio.create_subprocess_exec(
                 *command,
                 cwd=self._cwd,
@@ -194,8 +213,14 @@ class ClaudeCodeConnection:
                 stderr=asyncio.subprocess.PIPE,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 start_new_session=os.name != "nt",
+                limit=_STREAM_READER_LIMIT,
             )
             register_pid(self._process.pid)
+            if self._closed:
+                self._stopping = True
+                status = "interrupted"
+                message = "Claude Code turn was interrupted."
+                return
             assert self._process.stdin is not None
             self._process.stdin.write(
                 (
@@ -211,7 +236,7 @@ class ClaudeCodeConnection:
             )
             await self._process.stdin.drain()
             self._process.stdin.close()
-            await self._sink(
+            await self.emit(
                 HarnessEvent(
                     self.generation, self.thread_id, "turn_started", turn_id=turn_id
                 )
@@ -221,33 +246,36 @@ class ClaudeCodeConnection:
             output = _StreamOutput(self, turn_id)
             result_error: str | None = None
             async for line in self._process.stdout:
-                if not line.strip():
+                if len(line.strip()) == 0:
                     continue
                 try:
                     value = load_json_value(line)
                 except ValueError:
                     continue
                 if isinstance(value, dict):
-                    result_error = await output.consume(value) or result_error
+                    new_result_error = await output.consume(value)
+                    if new_result_error is not None and new_result_error != "":
+                        result_error = new_result_error
             return_code = await self._process.wait()
             await stderr_task
+            self._has_run = self._has_saved_transcript()
             if self._stopping:
                 status = "interrupted"
-            elif result_error:
+            elif result_error is not None and result_error != "":
                 status, message = "failed", self._redact(result_error)
             elif return_code != 0:
                 status = "failed"
+                stderr_message = self._redact(
+                    self._stderr_tail.decode("utf-8", errors="replace").strip()
+                )
                 message = (
-                    self._redact(
-                        self._stderr_tail.decode("utf-8", errors="replace").strip()
-                    )
-                    or f"Claude Code exited with status {return_code}."
+                    stderr_message
+                    if len(stderr_message) > 0
+                    else f"Claude Code exited with status {return_code}."
                 )
             elif not output.has_text and not output.has_tool:
                 status = "failed"
                 message = "Claude Code returned no response."
-            else:
-                self._has_run = True
             details = {"exit_code": return_code}
         except asyncio.CancelledError:
             status, message = "interrupted", "Claude Code turn was interrupted."
@@ -265,9 +293,16 @@ class ClaudeCodeConnection:
                 if process.returncode is None:
                     await _kill_process_tree(process)
                 unregister_pid(process.pid)
+            if self.thread_id is not None:
+                try:
+                    self._has_run = self._has_saved_transcript()
+                except CodeUnavailableError as error:
+                    self._has_run = False
+                    status = "failed"
+                    message = str(error)
             self._process = None
             self._task = None
-            await self._sink(
+            await self.emit(
                 HarnessEvent(
                     self.generation,
                     self.thread_id,
@@ -281,13 +316,13 @@ class ClaudeCodeConnection:
 
     async def _read_stderr(self, process: asyncio.subprocess.Process) -> None:
         assert process.stderr is not None
-        while chunk := await process.stderr.read(8192):
+        while len(chunk := await process.stderr.read(8192)) > 0:
             self._stderr_tail.extend(chunk)
             del self._stderr_tail[:-8192]
 
     def _redact(self, text: str) -> str:
         for key, value in self._env.items():
-            if value and any(
+            if len(value) > 0 and any(
                 part in key.upper()
                 for part in ("TOKEN", "API_KEY", "PASSWORD", "SECRET")
             ):
@@ -296,7 +331,7 @@ class ClaudeCodeConnection:
 
     def _transcript_path(self, thread_id: str) -> Path:
         try:
-            uuid.UUID(thread_id)
+            _ = uuid.UUID(thread_id)
         except ValueError:
             raise NativeHistoryMissing(
                 "Claude Code conversation was not found."
@@ -318,15 +353,25 @@ class ClaudeCodeConnection:
             raise CodeUnavailableError(
                 "Claude Code conversation ID is ambiguous across project history."
             )
-        if matches:
+        if len(matches) > 0:
             return matches[0]
         raise NativeHistoryMissing("Claude Code conversation was not found.")
+
+    def _has_saved_transcript(self) -> bool:
+        if self.thread_id is None:
+            return False
+        try:
+            _ = self._transcript_path(self.thread_id)
+        except NativeHistoryMissing:
+            return False
+        return True
 
 
 class _StreamOutput:
     def __init__(self, connection: ClaudeCodeConnection, turn_id: str) -> None:
         self.connection = connection
         self.turn_id = turn_id
+        self.message_index: int = 0
         self.blocks: dict[int, tuple[str, str, str]] = {}
         self.texts: dict[int, str] = {}
         self.has_text = False
@@ -342,12 +387,12 @@ class _StreamOutput:
             result = value.get("result")
             return (
                 result
-                if isinstance(result, str) and result
+                if isinstance(result, str) and len(result) > 0
                 else "Claude Code reported an error."
             )
         if kind == "result" and not self.has_text:
             result = value.get("result")
-            if isinstance(result, str) and result:
+            if isinstance(result, str) and len(result) > 0:
                 self.has_text = True
                 await self._item(
                     ItemUpdate(
@@ -358,6 +403,11 @@ class _StreamOutput:
 
     async def _stream_event(self, event: JsonObject) -> str | None:
         kind = event.get("type")
+        if kind == "message_start":
+            self.message_index += 1
+            self.blocks.clear()
+            self.texts.clear()
+            return None
         index = event.get("index")
         if not isinstance(index, int):
             return None
@@ -381,7 +431,7 @@ class _StreamOutput:
                 await self._item(
                     ItemUpdate(
                         self.turn_id,
-                        f"text-{index}",
+                        f"text-{self.message_index}-{index}",
                         "text",
                         text=self.texts[index],
                     )
@@ -409,7 +459,7 @@ class _StreamOutput:
                 await self._item(
                     ItemUpdate(
                         self.turn_id,
-                        f"text-{index}",
+                        f"text-{self.message_index}-{index}",
                         "text",
                         text=self.texts[index],
                         complete=True,
@@ -419,7 +469,7 @@ class _StreamOutput:
         return None
 
     async def _item(self, item: ItemUpdate) -> None:
-        await self.connection._sink(
+        await self.connection.emit(
             HarnessEvent(
                 self.connection.generation,
                 self.connection.thread_id,
@@ -458,7 +508,9 @@ class ClaudeCodeHarnessFactory:
         self._env = env
 
     def availability(self) -> tuple[bool, str | None]:
-        if self._binary or shutil.which(CLAUDE_BINARY_NAME):
+        if (self._binary is not None and self._binary != "") or shutil.which(
+            CLAUDE_BINARY_NAME
+        ) is not None:
             return True, None
         return (
             False,
@@ -484,10 +536,17 @@ class ClaudeCodeHarnessFactory:
     async def prepare(
         self, model: str, reasoning_effort: str | None, mode: CodeMode
     ) -> _ClaudeCodeSelection:
-        binary = self._binary or shutil.which(CLAUDE_BINARY_NAME)
+        binary = (
+            self._binary
+            if self._binary is not None and self._binary != ""
+            else shutil.which(CLAUDE_BINARY_NAME)
+        )
         if binary is None:
+            _available, unavailable_message = self.availability()
             raise CodeUnavailableError(
-                self.availability()[1] or "Claude Code is not installed."
+                unavailable_message
+                if unavailable_message is not None and unavailable_message != ""
+                else "Claude Code is not installed."
             )
         snapshot = await self._runtime.wait_for_model_catalog(model)
         settings = snapshot.settings
@@ -513,7 +572,11 @@ class ClaudeCodeHarnessFactory:
             raise CodeValidationError(
                 "This effort is unavailable. Choose another effort."
             )
-        effort = reasoning_effort or option.default_reasoning_effort
+        effort = (
+            reasoning_effort
+            if reasoning_effort is not None and reasoning_effort != ""
+            else option.default_reasoning_effort
+        )
         proxy_root = local_proxy_root_url(settings)
         env = build_claude_proxy_env(
             proxy_root_url=proxy_root,
@@ -535,10 +598,17 @@ class ClaudeCodeHarnessFactory:
         )
 
     async def open_history(self, cwd: str, sink: EventSink) -> ClaudeCodeConnection:
-        binary = self._binary or shutil.which(CLAUDE_BINARY_NAME)
+        binary = (
+            self._binary
+            if self._binary is not None and self._binary != ""
+            else shutil.which(CLAUDE_BINARY_NAME)
+        )
         if binary is None:
+            _available, unavailable_message = self.availability()
             raise CodeUnavailableError(
-                self.availability()[1] or "Claude Code is not installed."
+                unavailable_message
+                if unavailable_message is not None and unavailable_message != ""
+                else "Claude Code is not installed."
             )
         settings = self._runtime.current_settings()
         proxy_root = local_proxy_root_url(settings)

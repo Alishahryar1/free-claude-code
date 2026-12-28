@@ -10,16 +10,16 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
 from free_claude_code.core.json_types import JsonObject, load_json_value
 
 _MAX_CONFIG_BYTES = 1_048_576
-_MAX_HISTORY_BYTES = 2_097_152
 _MAX_HISTORY_FILES = 400
 _MAX_JSONL_LINES = 80
+_MAX_JSONL_LINE_CHARS = 131_072
 _MAX_SKILL_HEADER_BYTES = 8192
 _MAX_ARTIFACT_BYTES = 524_288
 _SECRET_TEXT = re.compile(
@@ -96,6 +96,12 @@ def _safe_yaml(path: Path) -> object | None:
         return None
 
 
+def _json_mapping(value: object) -> Mapping[str, object] | None:
+    if not isinstance(value, Mapping):
+        return None
+    return cast(Mapping[str, object], value)
+
+
 def _walk_files(
     root: Path, pattern: str, *, limit: int = _MAX_HISTORY_FILES
 ) -> Iterator[Path]:
@@ -134,21 +140,25 @@ def _text_from(value: object, *, depth: int = 0) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, list):
+        items = cast(list[object], value)
         return "\n".join(
-            text for item in value if (text := _text_from(item, depth=depth + 1))
+            text for item in items if len(text := _text_from(item, depth=depth + 1)) > 0
         )
-    if isinstance(value, Mapping):
+    mapping = _json_mapping(value)
+    if mapping is not None:
         for key in ("text", "content", "message", "parts", "input"):
-            if key in value:
-                text = _text_from(value[key], depth=depth + 1)
-                if text:
+            if key in mapping:
+                text = _text_from(mapping[key], depth=depth + 1)
+                if len(text) > 0:
                     return text
     return ""
 
 
 def _short_title(value: str, fallback: str) -> str:
-    cleaned = " ".join(char for char in value.replace("\x00", " ").split() if char)
-    return cleaned[:120] or fallback
+    cleaned = " ".join(
+        char for char in value.replace("\x00", " ").split() if len(char) > 0
+    )
+    return cleaned[:120] if len(cleaned) > 0 else fallback
 
 
 def _path_id(editor_id: str, path: Path) -> str:
@@ -158,14 +168,17 @@ def _path_id(editor_id: str, path: Path) -> str:
 
 def _jsonl_records(path: Path) -> list[JsonObject]:
     try:
-        if path.is_symlink() or path.stat().st_size > _MAX_HISTORY_BYTES:
+        if path.is_symlink():
             return []
         records: list[JsonObject] = []
         with path.open(encoding="utf-8") as stream:
-            for index, line in enumerate(stream):
-                if index >= _MAX_JSONL_LINES:
+            for _ in range(_MAX_JSONL_LINES):
+                line = stream.readline(_MAX_JSONL_LINE_CHARS + 1)
+                if len(line) == 0:
                     break
-                if len(line) > 131_072:
+                if len(line) > _MAX_JSONL_LINE_CHARS:
+                    while len(line) > 0 and not line.endswith("\n"):
+                        line = stream.readline(_MAX_JSONL_LINE_CHARS + 1)
                     continue
                 try:
                     value = load_json_value(line)
@@ -183,17 +196,17 @@ def _first_user_text(records: list[JsonObject]) -> str:
         kind = record.get("type")
         if kind == "user":
             text = _text_from(record.get("message", record.get("content")))
-            if text:
+            if len(text) > 0:
                 return text
         payload = record.get("payload")
         if isinstance(payload, dict):
             if payload.get("role") == "user":
                 text = _text_from(payload.get("content", payload.get("message")))
-                if text:
+                if len(text) > 0:
                     return text
             if payload.get("type") == "user_message":
                 text = _text_from(payload.get("message"))
-                if text:
+                if len(text) > 0:
                     return text
     return ""
 
@@ -211,9 +224,18 @@ def _jsonl_session(
             if isinstance(candidate, dict):
                 metadata = candidate
                 break
-    cwd = metadata.get("cwd")
-    if not isinstance(cwd, str):
-        cwd = ""
+    cwd_value = metadata.get("cwd")
+    cwd = cwd_value if isinstance(cwd_value, str) else ""
+    if len(cwd) == 0:
+        for record in records:
+            for source in (record, record.get("payload")):
+                if isinstance(source, dict):
+                    candidate = source.get("cwd")
+                    if isinstance(candidate, str) and len(candidate) > 0:
+                        cwd = candidate
+                        break
+            if len(cwd) > 0:
+                break
     title = _short_title(_first_user_text(records), f"{editor_name} session")
     try:
         updated_at = int(path.stat().st_mtime * 1000)
@@ -242,7 +264,7 @@ def _discover_jsonl(
     sessions = [
         _jsonl_session(editor_id, editor_name, path, records)
         for path in _walk_files(root, "*.jsonl")
-        if (records := _jsonl_records(path))
+        if len(records := _jsonl_records(path)) > 0
     ]
     return sessions
 
@@ -259,15 +281,15 @@ def _discover_opencode(project_path: Path | None) -> list[JsonObject]:
     root = _xdg_data() / "opencode/storage/session"
     sessions: list[JsonObject] = []
     for path in _walk_files(root, "*.json"):
-        value = _safe_json(path)
-        if not isinstance(value, dict):
+        value = _json_mapping(_safe_json(path))
+        if value is None:
             continue
         identifier = value.get("id")
         if not isinstance(identifier, str):
             continue
         directory = value.get("directory")
-        time_value = value.get("time")
-        updated = time_value.get("updated") if isinstance(time_value, dict) else None
+        time_value = _json_mapping(value.get("time"))
+        updated = time_value.get("updated") if time_value is not None else None
         try:
             file_updated = int(path.stat().st_mtime * 1000)
         except OSError:
@@ -291,47 +313,77 @@ def _discover_opencode(project_path: Path | None) -> list[JsonObject]:
 
 def _workspace_path(session_path: Path) -> str:
     workspace_file = session_path.parent.parent / "workspace.json"
-    value = _safe_json(workspace_file)
-    if not isinstance(value, dict):
+    value = _json_mapping(_safe_json(workspace_file))
+    if value is None:
         return ""
     folder = value.get("folder")
     if not isinstance(folder, str):
         return ""
     parsed = urlsplit(folder)
-    return parsed.path if parsed.scheme == "file" else folder
+    if parsed.scheme != "file":
+        return folder
+    decoded_path = unquote(parsed.path)
+    if len(parsed.netloc) > 0 and parsed.netloc != "localhost":
+        return f"//{parsed.netloc}{decoded_path}"
+    if re.match(r"^/[A-Za-z]:/", decoded_path) is not None:
+        return decoded_path[1:]
+    return decoded_path
 
 
 def _discover_vscode(project_path: Path | None) -> list[JsonObject]:
     sessions: list[JsonObject] = []
+    scanned_files = 0
     for user_root in _vscode_user_roots():
         storage = user_root / "workspaceStorage"
-        for path in _walk_files(storage, "*.json"):
-            if path.parent.name != "chatSessions":
-                continue
-            value = _safe_json(path)
-            if not isinstance(value, dict):
-                continue
-            title = value.get("title") or value.get("name")
-            try:
-                updated_at = int(path.stat().st_mtime * 1000)
-            except OSError:
-                updated_at = 0
-            sessions.append(
-                {
-                    "id": _path_id("vscode_copilot", path),
-                    "editor_id": "vscode_copilot",
-                    "editor_name": "VS Code / Copilot",
-                    "title": _short_title(
-                        title if isinstance(title, str) else "", "VS Code chat"
-                    ),
-                    "cwd": _workspace_path(path),
-                    "updated_at": updated_at,
-                    "source_path": str(path),
-                    "read_only": True,
-                    "can_resume": False,
-                    "prompt_editor": "VS Code / Copilot",
-                }
-            )
+        if storage.is_symlink() or not storage.is_dir():
+            continue
+        try:
+            workspace_dirs = os.scandir(storage)
+        except OSError:
+            continue
+        with workspace_dirs:
+            scanned_workspaces = 0
+            for workspace in workspace_dirs:
+                if scanned_files >= _MAX_HISTORY_FILES or scanned_workspaces >= 10_000:
+                    break
+                scanned_workspaces += 1
+                try:
+                    if not workspace.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                chat_sessions = Path(workspace.path) / "chatSessions"
+                remaining = _MAX_HISTORY_FILES - scanned_files
+                for path in _walk_files(chat_sessions, "*.json", limit=remaining):
+                    scanned_files += 1
+                    if path.parent.name != "chatSessions":
+                        continue
+                    value = _json_mapping(_safe_json(path))
+                    if value is None:
+                        continue
+                    title = value.get("title")
+                    if not isinstance(title, str) or len(title) == 0:
+                        title = value.get("name")
+                    try:
+                        updated_at = int(path.stat().st_mtime * 1000)
+                    except OSError:
+                        updated_at = 0
+                    sessions.append(
+                        {
+                            "id": _path_id("vscode_copilot", path),
+                            "editor_id": "vscode_copilot",
+                            "editor_name": "VS Code / Copilot",
+                            "title": _short_title(
+                                title if isinstance(title, str) else "", "VS Code chat"
+                            ),
+                            "cwd": _workspace_path(path),
+                            "updated_at": updated_at,
+                            "source_path": str(path),
+                            "read_only": True,
+                            "can_resume": False,
+                            "prompt_editor": "VS Code / Copilot",
+                        }
+                    )
     return sessions
 
 
@@ -346,26 +398,38 @@ def _discover_cline(project_path: Path | None) -> list[JsonObject]:
     sessions: list[JsonObject] = []
     for metadata_path in _cline_roots():
         value = _safe_json(metadata_path)
-        entries = (
-            value
-            if isinstance(value, list)
-            else (value.get("tasks") if isinstance(value, dict) else None)
-        )
+        if isinstance(value, list):
+            entries: list[object] | None = cast(list[object], value)
+        else:
+            mapping = _json_mapping(value)
+            raw_entries = mapping.get("tasks") if mapping is not None else None
+            entries = (
+                cast(list[object], raw_entries)
+                if isinstance(raw_entries, list)
+                else None
+            )
         if not isinstance(entries, list):
             continue
         for entry in entries[:_MAX_HISTORY_FILES]:
-            if not isinstance(entry, dict):
+            entry = _json_mapping(entry)
+            if entry is None:
                 continue
-            identifier = entry.get("taskId") or entry.get("id")
-            if not isinstance(identifier, str) or not re.fullmatch(
-                r"[A-Za-z0-9_-]{1,128}", identifier
+            identifier = entry.get("taskId")
+            if not bool(identifier):
+                identifier = entry.get("id")
+            if (
+                not isinstance(identifier, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier) is None
             ):
                 continue
             task_path = metadata_path.parent / identifier / "ui_messages.json"
             if task_path.is_symlink() or not task_path.is_file():
                 continue
-            title = entry.get("title") or entry.get("task")
+            title = entry.get("title")
+            if not bool(title):
+                title = entry.get("task")
             timestamp = entry.get("ts")
+            cwd = entry.get("cwd")
             sessions.append(
                 {
                     "id": _path_id("cline", task_path),
@@ -374,9 +438,7 @@ def _discover_cline(project_path: Path | None) -> list[JsonObject]:
                     "title": _short_title(
                         title if isinstance(title, str) else "", "Cline task"
                     ),
-                    "cwd": entry.get("cwd")
-                    if isinstance(entry.get("cwd"), str)
-                    else "",
+                    "cwd": cwd if isinstance(cwd, str) else "",
                     "updated_at": timestamp if isinstance(timestamp, int) else 0,
                     "source_path": str(task_path),
                     "read_only": True,
@@ -391,13 +453,18 @@ def _discover_continue(project_path: Path | None) -> list[JsonObject]:
     root = _home() / ".continue/sessions"
     sessions: list[JsonObject] = []
     for path in _walk_files(root, "*.json"):
-        value = _safe_json(path)
-        if not isinstance(value, dict):
+        value = _json_mapping(_safe_json(path))
+        if value is None:
             continue
-        identifier = value.get("sessionId") or value.get("id")
+        identifier = value.get("sessionId")
+        if not bool(identifier):
+            identifier = value.get("id")
         if not isinstance(identifier, str):
             continue
-        title = value.get("title") or value.get("name")
+        title = value.get("title")
+        if not bool(title):
+            title = value.get("name")
+        cwd = value.get("workspaceDirectory")
         try:
             updated_at = int(path.stat().st_mtime * 1000)
         except OSError:
@@ -410,9 +477,7 @@ def _discover_continue(project_path: Path | None) -> list[JsonObject]:
                 "title": _short_title(
                     title if isinstance(title, str) else "", "Continue session"
                 ),
-                "cwd": value.get("workspaceDirectory")
-                if isinstance(value.get("workspaceDirectory"), str)
-                else "",
+                "cwd": cwd if isinstance(cwd, str) else "",
                 "updated_at": updated_at,
                 "source_path": str(path),
                 "read_only": True,
@@ -569,7 +634,7 @@ def read_editor_session(
 
 
 def _validated_project(value: str | None) -> Path | None:
-    if not value:
+    if value is None or value == "":
         return None
     try:
         path = Path(value).expanduser().resolve(strict=True)
@@ -579,7 +644,7 @@ def _validated_project(value: str | None) -> Path | None:
 
 
 def resolve_project_path(value: str | None) -> str | None:
-    if not value:
+    if value is None or value == "":
         return None
     path = _validated_project(value)
     if path is None:
@@ -608,7 +673,7 @@ def _skill_roots(project: Path | None) -> tuple[tuple[Path, str, str], ...]:
             (project / ".continue/skills", "continue", "project"),
             (project / ".cline/skills", "cline", "project"),
         )
-        if project
+        if project is not None
         else ()
     )
     return (*global_roots, *project_roots)
@@ -625,14 +690,14 @@ def _skill_metadata(path: Path) -> tuple[str | None, str | None]:
     except OSError:
         return None, None
     lines = content.splitlines()
-    if not lines or lines[0].strip() != "---":
+    if len(lines) == 0 or lines[0].strip() != "---":
         return None, None
     fields: dict[str, str] = {}
     for line in lines[1:]:
         if line.strip() == "---":
             break
         key, separator, raw = line.partition(":")
-        if separator and key.strip() in {"name", "description"}:
+        if len(separator) > 0 and key.strip() in {"name", "description"}:
             value = raw.strip().strip("\"'").replace("\x00", " ")
             value = " ".join(value.split())
             fields[key.strip()] = _SECRET_TEXT.sub(r"\1\2[redacted]", value)[:256]
@@ -665,7 +730,7 @@ def _scan_skills(project: Path | None, warnings: list[str]) -> list[JsonObject]:
             seen.add(skill_file)
             skills.append(
                 {
-                    "name": name or child.name,
+                    "name": name if name is not None and name != "" else child.name,
                     "description": description,
                     "editor_id": editor_id,
                     "scope": scope,
@@ -676,11 +741,12 @@ def _scan_skills(project: Path | None, warnings: list[str]) -> list[JsonObject]:
 
 
 def _server_entries(value: object) -> Mapping[str, object]:
-    if not isinstance(value, dict):
+    mapping = _json_mapping(value)
+    if mapping is None:
         return {}
-    for key in ("mcpServers", "mcp_servers", "mcp"):
-        candidate = value.get(key)
-        if isinstance(candidate, dict):
+    for key in ("mcpServers", "mcp_servers", "mcp", "servers"):
+        candidate = _json_mapping(mapping.get(key))
+        if candidate is not None:
             return candidate
     return {}
 
@@ -710,7 +776,8 @@ def _mcp_entries_from_config(
         if format == "yaml"
         else _safe_json(path)
     )
-    if not isinstance(value, dict):
+    value = _json_mapping(value)
+    if value is None:
         try:
             exists = path.exists() and not path.is_symlink()
         except OSError:
@@ -723,12 +790,13 @@ def _mcp_entries_from_config(
     for name, config in servers.items():
         if (
             not isinstance(name, str)
-            or not name.strip()
+            or len(name.strip()) == 0
             or len(name) > 128
             or any(ord(char) < 32 for char in name)
         ):
             continue
-        config = config if isinstance(config, dict) else {}
+        config_mapping = _json_mapping(config)
+        config = config_mapping if config_mapping is not None else {}
         command = config.get("command")
         declared_transport = config.get("type")
         transport = (
@@ -736,14 +804,14 @@ def _mcp_entries_from_config(
             if isinstance(declared_transport, str)
             and declared_transport in {"stdio", "remote", "http", "sse"}
             else "stdio"
-            if command
+            if bool(command)
             else "remote"
         )
         host = _endpoint_host(config.get("url"))
         try:
             command_name = (
                 Path(shlex.split(command)[0]).name
-                if isinstance(command, str) and command.strip()
+                if isinstance(command, str) and len(command.strip()) > 0
                 else None
             )
         except ValueError:
@@ -789,7 +857,7 @@ def _mcp_config_paths(
             )
         )
     project_configs: list[tuple[Path, str, str, str]] = []
-    if project:
+    if project is not None:
         project_configs.extend(
             [
                 (project / ".mcp.json", "claude_code", "project", "json"),
@@ -825,7 +893,7 @@ def _scan_mcp(project: Path | None, warnings: list[str]) -> list[JsonObject]:
 
 def _project_plans(project: Path | None) -> list[JsonObject]:
     paths: list[tuple[Path, str]] = [(_home() / ".claude/plans", "global")]
-    if project:
+    if project is not None:
         paths.extend(
             (project / plan_directory, "project")
             for plan_directory in (".claude/plans", ".agents/plans", "plans")
@@ -884,7 +952,7 @@ def environment_snapshot(project_path: str | None = None) -> JsonObject:
 
     project = _validated_project(project_path)
     warnings: list[str] = []
-    sessions = discover_editor_sessions(str(project) if project else None)
+    sessions = discover_editor_sessions(str(project) if project is not None else None)
     session_counts: dict[str, int] = {}
     for session in sessions:
         editor_id = session.get("editor_id")
@@ -897,7 +965,7 @@ def environment_snapshot(project_path: str | None = None) -> JsonObject:
             "installed": adapter.detect(),
             "history_count": session_counts.get(adapter.id, 0),
             "history_status": "available"
-            if session_counts.get(adapter.id, 0)
+            if session_counts.get(adapter.id, 0) > 0
             else "no supported local history found",
             "native_resume": adapter.native_resume,
             "session_source": "read-only local history",
@@ -909,7 +977,7 @@ def environment_snapshot(project_path: str | None = None) -> JsonObject:
         "skills": _scan_skills(project, warnings),
         "mcp_servers": _scan_mcp(project, warnings),
         "plans": _project_plans(project),
-        "project_path": str(project) if project else None,
+        "project_path": str(project) if project is not None else None,
         "warnings": warnings,
     }
 

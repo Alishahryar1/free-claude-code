@@ -383,7 +383,8 @@ async def test_retry_after_extends_past_the_capped_backoff(
         jitter=10.0,
     )
 
-    def replace_uniform(low: object, high: float):
+    def replace_uniform(low: float, high: float) -> float:
+        del low
         return high
 
     monkeypatch.setattr(admission.random, "uniform", replace_uniform)
@@ -391,14 +392,17 @@ async def test_retry_after_extends_past_the_capped_backoff(
     second = await _attempt(controller.start_execution(model="m"))
     exhausted_error = http_status_error(503)
     await _fail(first, exhausted_error)
-    assert controller._episodes["m"].terminal_until == 160.0
+    episode = controller.recovery_snapshot("m")
+    assert episode is not None
+    assert episode.terminal_until == 160.0
 
     cooldown_error = http_status_error(429, retry_after="65")
     decision, rows = await _fail(second, cooldown_error)
 
     assert [row["event"] for row in rows] == ["provider.recovery.cooldown"]
     assert rows[0]["delay_s"] == 65.0
-    episode = controller._episodes["m"]
+    episode = controller.recovery_snapshot("m")
+    assert episode is not None
     assert episode.terminal_until == 165.0
     assert episode.reports_cooldown
     assert episode.last_error is cooldown_error

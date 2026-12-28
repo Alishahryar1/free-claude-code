@@ -11,14 +11,16 @@ DEFAULT_AUTO_PROMPTER_PLAN_MAX_ITERATIONS = 0
 # Client context allocation when the provider reports no model limit.
 DEFAULT_MODEL_CONTEXT_TOKENS = 200_000
 
+# Total upstream tries per model for one request, including the first.
+# The first five rejected requests that FCC corrects do not count.
+PROVIDER_MAX_ATTEMPTS_DEFAULT = 5
+
 # Auto-Restarter defaults.
 DEFAULT_AUTO_RESTARTER_MODEL = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
 DEFAULT_AUTO_RESTARTER_MAX_CONSECUTIVE_5XX = 10
 DEFAULT_AUTO_RESTARTER_RESTART_SERVER = False
 
 # Auto-Prompter plan supervision defaults.
-PROVIDER_MAX_ATTEMPTS_DEFAULT = 5
-
 # Automatic recovery waits, in seconds.
 PROVIDER_RECOVERY_BASE_DELAY_DEFAULT = 2.0
 PROVIDER_RECOVERY_MAX_DELAY_DEFAULT = 60.0

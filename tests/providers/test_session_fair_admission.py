@@ -1,5 +1,7 @@
 import asyncio
-from typing import TYPE_CHECKING
+from collections import deque
+from collections.abc import Callable
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from loguru import logger
@@ -8,6 +10,8 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderAttempt,
+    ProviderExecution,
     ProviderOperationKind,
 )
 from free_claude_code.providers.admission_capacity import (
@@ -18,6 +22,10 @@ from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 
 if TYPE_CHECKING:
     from loguru import Message
+
+
+def _private_attribute(value: object, name: str) -> object:
+    return getattr(value, name)
 
 
 def _controller(*, max_concurrency: int = 1) -> ProviderAdmissionController:
@@ -34,7 +42,7 @@ async def _open(
     controller: ProviderAdmissionController,
     request_id: str,
     session_id: str,
-):
+) -> tuple[ProviderExecution, ProviderAttempt]:
     execution = controller.start_execution(
         request_id=request_id, model="test-model", session_id=session_id
     )
@@ -48,8 +56,16 @@ async def _wait_queued(
     count: int,
 ) -> None:
     session_hash = hash_session_id(session_id)
+    capacity = cast(
+        ProviderCapacityLimiter, _private_attribute(controller, "_capacity")
+    )
+    session_queues = cast(
+        dict[str, list[object]],
+        _private_attribute(capacity, "_session_queues"),
+    )
+    assert session_hash is not None
     for _ in range(100):
-        queued = controller._capacity._session_queues.get(session_hash or "", ())
+        queued = session_queues.get(session_hash, ())
         if len(queued) >= count:
             return
         await asyncio.sleep(0)
@@ -64,12 +80,56 @@ def test_fair_scheduler_setting_defaults_off() -> None:
 def test_fair_scheduler_flag_only_enables_nim_capacity() -> None:
     settings = Settings.model_validate({"NIM_SESSION_FAIR_SCHEDULER": True})
     limits = ProviderAdmissionLimits.from_settings(settings)
-    assert ProviderCapacityLimiter(
-        limits, provider_name="nvidia_nim"
-    )._fair_queue_enabled
-    assert not ProviderCapacityLimiter(
-        limits, provider_name="openai"
-    )._fair_queue_enabled
+    nim_capacity = ProviderCapacityLimiter(limits, provider_name="nvidia_nim")
+    openai_capacity = ProviderCapacityLimiter(limits, provider_name="openai")
+    assert cast(bool, _private_attribute(nim_capacity, "_fair_queue_enabled"))
+    assert not cast(bool, _private_attribute(openai_capacity, "_fair_queue_enabled"))
+
+
+def test_expired_ticket_metrics_are_removed_but_live_session_metrics_remain() -> None:
+    capacity = ProviderCapacityLimiter(
+        ProviderAdmissionLimits(
+            rate_limit=100,
+            rate_window=60,
+            max_concurrency=1,
+            max_attempts=1,
+            nim_session_fair_scheduler=True,
+        ),
+        provider_name="nvidia_nim",
+    )
+    now = 1000.0
+    ticket_orders = cast(
+        dict[tuple[str, str], tuple[int, float]],
+        _private_attribute(capacity, "_ticket_orders"),
+    )
+    wait_samples = cast(
+        dict[str, deque[float]],
+        _private_attribute(capacity, "_session_wait_samples"),
+    )
+    starvation_events = cast(
+        dict[str, int],
+        _private_attribute(capacity, "_starvation_events"),
+    )
+    purge = cast(
+        Callable[[float], None], _private_attribute(capacity, "_purge_old_tickets")
+    )
+    ticket_orders[("expired", "old-ticket")] = (
+        1,
+        now - 3601,
+    )
+    wait_samples["expired"] = deque([0.5])
+    starvation_events["expired"] = 2
+    ticket_orders[("active", "new-ticket")] = (2, now - 1)
+    wait_samples["active"] = deque([0.25])
+    starvation_events["active"] = 1
+
+    purge(now)
+
+    assert ("expired", "old-ticket") not in ticket_orders
+    assert "expired" not in wait_samples
+    assert "expired" not in starvation_events
+    assert "active" in wait_samples
+    assert "active" in starvation_events
 
 
 @pytest.mark.asyncio
@@ -103,8 +163,6 @@ async def test_queue_metrics_use_hashed_session_id_and_include_wait_summary() ->
 
     def sink(message: Message) -> None:
         extra = message.record["extra"]
-        if not isinstance(extra, dict):
-            return
         event = extra.get("event")
         if not isinstance(event, str) or event != "provider.session_queue.metrics":
             return
@@ -183,7 +241,14 @@ async def test_all_full_session_queues_drain_without_deadlock() -> None:
 
     completed = await asyncio.wait_for(asyncio.gather(*queued), 2)
     assert len(completed) == 16
-    assert not controller._capacity._session_queues
+    capacity = cast(
+        ProviderCapacityLimiter, _private_attribute(controller, "_capacity")
+    )
+    session_queues = cast(
+        dict[str, list[object]],
+        _private_attribute(capacity, "_session_queues"),
+    )
+    assert len(session_queues) == 0
     controller.close()
 
 
@@ -199,12 +264,19 @@ async def test_dynamic_session_cap_shrinks_as_sessions_become_active() -> None:
 
     a3_task = asyncio.create_task(_open(controller, "a3", "session-a"))
     await _wait_queued(controller, "session-a", 1)
-    assert controller._capacity._session_concurrency_limit() == 2
+    capacity = cast(
+        ProviderCapacityLimiter, _private_attribute(controller, "_capacity")
+    )
+    session_concurrency_limit = cast(
+        Callable[[], int],
+        _private_attribute(capacity, "_session_concurrency_limit"),
+    )
+    assert session_concurrency_limit() == 2
     assert not a3_task.done()
 
     e1_execution, e1 = await asyncio.wait_for(_open(controller, "e1", "session-e"), 1)
     e2_execution, e2 = await asyncio.wait_for(_open(controller, "e2", "session-e"), 1)
-    assert controller._capacity._session_concurrency_limit() == 2
+    assert session_concurrency_limit() == 2
     assert not a3_task.done()
 
     await a1.aclose()
@@ -229,12 +301,19 @@ async def test_cancelled_waiter_is_removed_and_does_not_deadlock_queue() -> None
     _, active = await _open(controller, "active", "session-a")
     cancelled = asyncio.create_task(_open(controller, "cancelled", "session-b"))
     await _wait_queued(controller, "session-b", 1)
-    cancelled.cancel()
+    _ = cancelled.cancel()
     with pytest.raises(asyncio.CancelledError):
         await cancelled
-    assert not controller._capacity._session_queues.get(
-        hash_session_id("session-b") or ""
+    capacity = cast(
+        ProviderCapacityLimiter, _private_attribute(controller, "_capacity")
     )
+    session_queues = cast(
+        dict[str, list[object]],
+        _private_attribute(capacity, "_session_queues"),
+    )
+    session_hash = hash_session_id("session-b")
+    assert session_hash is not None
+    assert len(session_queues.get(session_hash, ())) == 0
 
     next_execution_task = asyncio.create_task(_open(controller, "next", "session-b"))
     await _wait_queued(controller, "session-b", 1)

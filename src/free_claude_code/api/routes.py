@@ -68,11 +68,11 @@ def _unique_json_fields(pairs: list[tuple[str, JsonValue]]) -> JsonObject:
     return result
 
 
-def _editor_profile(
+def editor_profile(
     settings: Settings, headers: Mapping[str, str] | None
 ) -> tuple[Settings, str | None]:
     profile_id = headers.get("x-fcc-editor-profile") if headers is not None else None
-    if not profile_id:
+    if profile_id is None or profile_id == "":
         return settings, None
     profile = decode_editor_model_profiles(settings.editor_model_profiles).get(
         profile_id
@@ -142,7 +142,7 @@ async def create_gemini_response(
         ) from error
     lease = await services.requests.acquire()
     try:
-        settings, profile_model = _editor_profile(lease.settings, request.headers)
+        settings, profile_model = editor_profile(lease.settings, request.headers)
         if profile_model is not None:
             data = data.model_copy(update={"model": profile_model})
         await lease.wait_for_token_estimation()
@@ -187,7 +187,7 @@ async def create_chat_completion(
 ) -> Response:
     lease = await services.requests.acquire()
     try:
-        settings, profile_model = _editor_profile(lease.settings, request.headers)
+        settings, profile_model = editor_profile(lease.settings, request.headers)
         if profile_model is not None:
             request_data = request_data.model_copy(update={"model": profile_model})
         await lease.wait_for_token_estimation()
@@ -222,7 +222,7 @@ async def _create_messages_response(
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
-        settings, profile_model = _editor_profile(lease.settings, request_headers)
+        settings, profile_model = editor_profile(lease.settings, request_headers)
         model_router = ModelRouter(settings)
         raw: JsonObject = (
             request_data.model_dump(mode="json", exclude_unset=True)
@@ -304,7 +304,7 @@ async def _create_responses_response(
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
-        settings, profile_model = _editor_profile(lease.settings, request_headers)
+        settings, profile_model = editor_profile(lease.settings, request_headers)
         if profile_model is not None:
             request_data = request_data.model_copy(update={"model": profile_model})
         await lease.wait_for_token_estimation()
@@ -390,7 +390,7 @@ async def count_tokens(
     """Count tokens for a request."""
     lease = await services.requests.acquire()
     try:
-        settings, profile_model = _editor_profile(lease.settings, request.headers)
+        settings, profile_model = editor_profile(lease.settings, request.headers)
         model_router = ModelRouter(settings)
         model = request_data.get("model")
         if profile_model is not None:

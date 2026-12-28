@@ -3,6 +3,7 @@ import re
 import sys
 import uuid
 from pathlib import Path
+from typing import TypedDict, cast
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -28,6 +29,11 @@ from tests.wire_payload import (
     response_payload,
     string_payload,
 )
+
+
+class _Bounds(TypedDict):
+    x: float
+    width: float
 
 
 def test_model_picker_uses_application_order_and_keeps_configured_selection(
@@ -2338,7 +2344,7 @@ def fulfill(route: Route, payload: object, status: int = 200) -> None:
 
 
 def mock_environment(page: Page) -> None:
-    page.route(
+    _ = page.route(
         re.compile(r".*/admin/api/environment(?:\?.*)?$"),
         lambda route: fulfill(
             route,
@@ -2355,7 +2361,7 @@ def mock_environment(page: Page) -> None:
 
 def mock_sessions(page: Page, entries: list[dict[str, object]]) -> None:
     mock_environment(page)
-    page.route(
+    _ = page.route(
         re.compile(r".*/admin/api/environment/sessions(?:\?.*)?$"),
         lambda route: fulfill(route, {"sessions": entries}),
     )
@@ -2385,7 +2391,7 @@ def test_sessions_group_filter_and_search_by_editor(
     expect(page.locator(".code-session-card")).to_contain_text("Review release notes")
 
     page.get_by_role("searchbox", name="Search editor histories").fill("")
-    page.get_by_role("combobox", name="Filter by editor").select_option("codex")
+    _ = page.get_by_role("combobox", name="Filter by editor").select_option("codex")
     expect(page.locator(".code-session-card")).to_have_count(1)
     expect(page.locator(".code-session-card")).to_contain_text("Review release notes")
 
@@ -2401,7 +2407,7 @@ def test_history_and_plan_open_in_read_only_dialog(
         cwd="/workspace/repository",
     )
     mock_sessions(page, [entry])
-    page.route(
+    _ = page.route(
         re.compile(r".*/admin/api/environment/sessions/[^?]+(?:\?.*)?$"),
         lambda route: fulfill(
             route,
@@ -2419,7 +2425,7 @@ def test_history_and_plan_open_in_read_only_dialog(
             },
         ),
     )
-    page.route(
+    _ = page.route(
         re.compile(r".*/admin/api/environment/plans/[^?]+(?:\?.*)?$"),
         lambda route: fulfill(
             route,
@@ -2469,9 +2475,9 @@ def test_project_scan_and_refresh_recover_from_errors(
         if not retry_allowed:
             fulfill(route, {"detail": "Temporary history scan failure"}, status=503)
         else:
-            fulfill(route, {"sessions": [entry] if scope else []})
+            fulfill(route, {"sessions": [entry] if len(scope) > 0 else []})
 
-    page.route(
+    _ = page.route(
         re.compile(r".*/admin/api/environment/sessions(?:\?.*)?$"),
         scan,
     )
@@ -2500,8 +2506,10 @@ def test_sessions_layout_aligns_at_desktop_and_mobile_widths(
 
     for width in (1440, 900, 390):
         page.set_viewport_size({"width": width, "height": 900})
-        bounds = page.evaluate(
-            """() => {
+        bounds = cast(
+            dict[str, _Bounds],
+            page.evaluate(
+                """() => {
               const selectors = [
                 ".code-session-page",
                 ".code-session-header",
@@ -2514,8 +2522,9 @@ def test_sessions_layout_aligns_at_desktop_and_mobile_widths(
                 return [selector, {x, width}];
               }));
             }"""
+            ),
         )
-        reference = bounds[".code-session-page"]
+        reference: _Bounds = bounds[".code-session-page"]
         for selector, box in bounds.items():
             assert abs(box["x"] - reference["x"]) <= 1, selector
             assert abs(box["width"] - reference["width"]) <= 1, selector
@@ -2541,4 +2550,4 @@ def test_deep_links_return_to_read_only_library_without_legacy_code_api(
     expect(page.locator(".code-session-empty")).to_contain_text(
         "No local editor histories were found"
     )
-    assert not legacy_requests
+    assert len(legacy_requests) == 0

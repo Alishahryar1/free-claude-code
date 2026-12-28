@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from free_claude_code.api.routes import _editor_profile
+from free_claude_code.api.routes import editor_profile
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config.reasoning import ReasoningPreference
@@ -20,7 +20,7 @@ def test_editor_profile_overrides_model_and_default_effort() -> None:
         }
     )
 
-    routed_settings, routed_model = _editor_profile(
+    routed_settings, routed_model = editor_profile(
         settings, {"x-fcc-editor-profile": "opencode"}
     )
 
@@ -34,7 +34,7 @@ def test_editor_profile_overrides_model_and_default_effort() -> None:
 def test_unprofiled_requests_keep_existing_settings() -> None:
     settings = Settings()
 
-    routed_settings, routed_model = _editor_profile(settings, {})
+    routed_settings, routed_model = editor_profile(settings, {})
 
     assert routed_settings is settings
     assert routed_model is None
@@ -46,7 +46,7 @@ def test_unknown_editor_profile_is_rejected() -> None:
     )
 
     with pytest.raises(InvalidRequestError, match="Unknown FCC editor"):
-        _editor_profile(settings, {"x-fcc-editor-profile": "other"})
+        _ = editor_profile(settings, {"x-fcc-editor-profile": "other"})
 
 
 @pytest.mark.parametrize(
@@ -61,4 +61,4 @@ def test_unknown_editor_profile_is_rejected() -> None:
 )
 def test_editor_model_profiles_reject_invalid_configuration(value: str) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({"EDITOR_MODEL_PROFILES": value})
+        _ = Settings.model_validate({"EDITOR_MODEL_PROFILES": value})

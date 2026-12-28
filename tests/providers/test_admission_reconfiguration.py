@@ -200,11 +200,11 @@ async def test_auto_recovery_timing_is_applied_and_can_be_turned_off() -> None:
         ProviderAdmissionLimits.from_settings(Settings(provider_auto_recovery=True))
     )
     controller = registry.get("test")
-    assert controller._timing == RecoveryTiming(150, 180, 0)
+    assert controller.recovery_timing == RecoveryTiming(150, 180, 0)
 
     registry.reconfigure(ProviderAdmissionLimits.from_settings(Settings()))
 
-    assert controller._timing == RecoveryTiming(2, 60, 1)
+    assert controller.recovery_timing == RecoveryTiming(2, 60, 1)
     assert controller.start_execution().max_attempts == PROVIDER_MAX_ATTEMPTS_DEFAULT
     registry.close()
 

@@ -275,7 +275,11 @@ class ModelRouter:
             )
             append_candidate(default)
 
-        for entry in self._settings.model_fallbacks or ():
+        for entry in (
+            self._settings.model_fallbacks
+            if self._settings.model_fallbacks is not None
+            else ()
+        ):
             candidate = ProviderModelCandidate(
                 self._target_from_ref(entry.model, entry.api_key_number),
                 entry.reasoning,

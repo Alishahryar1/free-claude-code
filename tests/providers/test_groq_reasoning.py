@@ -643,15 +643,17 @@ async def test_advertised_current_value_does_not_retry_or_cache() -> None:
 
 
 @pytest.mark.asyncio
-async def test_last_attempt_learns_but_does_not_exceed_budget() -> None:
+async def test_a_single_attempt_still_corrects_and_learns() -> None:
     async with scripted_chat(_provider, max_attempts=1) as (provider, create):
         policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
-        create.side_effect = _vocabulary_error()
+        create.side_effect = [
+            _vocabulary_error(),
+            SDKStreamDouble(_successful_stream()),
+        ]
 
-        with pytest.raises(ExecutionFailure):
-            await _drain(provider, policy)
+        await _drain(provider, policy)
 
-        assert create.await_count == 1
+        assert create.await_count == 2
         assert_cached_efforts(provider, enabled="default", disabled="none")
 
 

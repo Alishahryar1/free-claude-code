@@ -50,13 +50,6 @@ IMPORT_EXCEPTIONS: dict[tuple[str, str], str] = {
         "Owner: installed server command. "
         "Reason: the command delegates construction to the process composition root."
     ),
-    (
-        "free_claude_code.api.admin_routes",
-        "free_claude_code.runtime.editor_environment",
-    ): (
-        "Owner: admin editor-environment endpoints. "
-        "Reason: these routes manage the server's persistent editor environment."
-    ),
 }
 
 FACADE_ONLY_BOUNDARIES = {
