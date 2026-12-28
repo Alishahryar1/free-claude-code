@@ -111,9 +111,21 @@ class AutoPrompter:
         self._config = AutoPrompterConfig(
             enabled=settings.auto_prompter_enabled,
             restarter_enabled=settings.auto_restarter_enabled,
-            model=settings.auto_prompter_model,
-            base_delay_seconds=settings.auto_prompter_base_delay_seconds,
-            max_delay_seconds=settings.auto_prompter_max_delay_seconds,
+            model=(
+                settings.auto_restarter_model
+                if settings.auto_restarter_enabled
+                else settings.auto_prompter_model
+            ),
+            base_delay_seconds=(
+                settings.auto_restarter_base_delay_seconds
+                if settings.auto_restarter_enabled
+                else settings.auto_prompter_base_delay_seconds
+            ),
+            max_delay_seconds=(
+                settings.auto_restarter_max_delay_seconds
+                if settings.auto_restarter_enabled
+                else settings.auto_prompter_max_delay_seconds
+            ),
             plan_enabled=settings.auto_prompter_plan_enabled,
             plan_discovery_mode=settings.auto_prompter_plan_discovery_mode,
             plan_max_iterations=settings.auto_prompter_plan_max_iterations,
@@ -219,11 +231,7 @@ class AutoPrompter:
 
         # Auto-Restarter owns the recovery model; plan evaluation uses the
         # separate Auto-Prompter model.
-        model_ref = (
-            self._settings.auto_restarter_model
-            if self._settings.auto_restarter_enabled
-            else self._settings.auto_prompter_model
-        )
+        model_ref = self._config.model
         try:
             continuation = await self._classify_with_model(
                 request,
@@ -382,19 +390,11 @@ class AutoPrompter:
             attempt = 1
 
         exponent = max(0, attempt - 1)
-        base_delay = (
-            self._settings.auto_restarter_base_delay_seconds
-            if self._settings.auto_restarter_enabled
-            else self._config.base_delay_seconds
-        )
-        max_delay = (
-            self._settings.auto_restarter_max_delay_seconds
-            if self._settings.auto_restarter_enabled
-            else self._config.max_delay_seconds
-        )
-        backoff = min(base_delay * (2.0**exponent), max_delay)
-        # Poisson deviation: the mean is controlled by the jitter config. The deviation
-        # factor is 1 + noise/10 so the delay stays close to the exponential schedule.
+        base_delay = self._config.base_delay_seconds
+        max_delay = self._config.max_delay_seconds
+        # Apply jitter to the uncapped exponential backoff so the deviation factor
+        # always has effect, then cap the final result at max_delay.
+        backoff = base_delay * (2.0**exponent)
         noise = poisson_sample(random.Random(), self._config.jitter)
         deviation_factor = 1.0 + noise / 10.0
         return min(max_delay, max(0.1, backoff * deviation_factor))
@@ -437,9 +437,21 @@ def get_auto_prompter(
     desired_config = AutoPrompterConfig(
         enabled=settings.auto_prompter_enabled,
         restarter_enabled=settings.auto_restarter_enabled,
-        model=settings.auto_prompter_model,
-        base_delay_seconds=settings.auto_prompter_base_delay_seconds,
-        max_delay_seconds=settings.auto_prompter_max_delay_seconds,
+        model=(
+            settings.auto_restarter_model
+            if settings.auto_restarter_enabled
+            else settings.auto_prompter_model
+        ),
+        base_delay_seconds=(
+            settings.auto_restarter_base_delay_seconds
+            if settings.auto_restarter_enabled
+            else settings.auto_prompter_base_delay_seconds
+        ),
+        max_delay_seconds=(
+            settings.auto_restarter_max_delay_seconds
+            if settings.auto_restarter_enabled
+            else settings.auto_prompter_max_delay_seconds
+        ),
         plan_enabled=settings.auto_prompter_plan_enabled,
         plan_discovery_mode=settings.auto_prompter_plan_discovery_mode,
         plan_max_iterations=settings.auto_prompter_plan_max_iterations,

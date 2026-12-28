@@ -157,6 +157,11 @@ class ClaudeCodeConnection:
         if process is not None and process.returncode is None:
             self._stopping = True
             await _kill_process_tree(process)
+        elif process is None:
+            # close() raced with start_turn(): the turn task was created but
+            # _run() has not yet assigned _process. Cancel the task so the
+            # never-started subprocess is not left running.
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
     async def _run(self, text: str, selection: HarnessSelection, turn_id: str) -> None:

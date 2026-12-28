@@ -322,6 +322,10 @@ class ProviderCapacityLimiter:
             _ = self._session_queues.pop(waiter.session_hash, None)
             with suppress(ValueError):
                 self._session_rotation.remove(waiter.session_hash)
+            # Evict per-session wait-sample / starvation telemetry once the
+            # session queue drains so finished sessions do not accumulate forever.
+            _ = self._session_wait_samples.pop(waiter.session_hash, None)
+            _ = self._starvation_events.pop(waiter.session_hash, None)
         elif rotate:
             with suppress(ValueError):
                 self._session_rotation.remove(waiter.session_hash)

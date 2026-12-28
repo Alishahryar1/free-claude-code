@@ -1959,7 +1959,6 @@ function Install-FreeClaudeCode {
         "tool",
         "install",
         "--refresh-package",
-        "free-claude-code",
         "--python",
         $PythonRequest
     )
