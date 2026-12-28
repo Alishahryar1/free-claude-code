@@ -144,6 +144,31 @@ def test_blank_duplicates_and_cancel_preserve_the_whole_draft(
     expect(page.locator("#saveProvider")).to_be_disabled()
 
 
+@pytest.mark.parametrize("existing_error", [False, True])
+def test_blank_key_error_stays_in_the_provider_dialog(
+    page: Page, admin_base_url: str, existing_error: bool
+) -> None:
+    assert_page_loaded(page.goto(admin_base_url + "/admin"))
+    message = page.locator("#messageArea")
+    expect(message).to_have_text("")
+    if existing_error:
+        page.locator("#field-PROVIDER_MAX_CONCURRENCY").fill("0")
+        page.locator("#applyButton").click()
+        expect(message).to_contain_text("PROVIDER_MAX_CONCURRENCY")
+    previous = message.inner_text()
+
+    dialog = open_provider(page, "nvidia_nim")
+    add_key(dialog, "")
+    dialog.get_by_role("button", name="Save", exact=True).click()
+    expect(dialog.locator("#providerMessage")).to_have_text(
+        "Check the highlighted API key rows."
+    )
+    expect(dialog.locator('.api-key-row input[aria-invalid="true"]')).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(dialog).not_to_be_visible()
+    expect(message).to_have_text(previous)
+
+
 def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
