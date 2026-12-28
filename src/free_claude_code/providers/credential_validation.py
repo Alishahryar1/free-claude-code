@@ -17,6 +17,7 @@ from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonValue
 from free_claude_code.core.text import text_or
+from free_claude_code.providers.model_listing import model_list_has_error
 
 REQUEST_TIMEOUT = 5.0
 MAX_CONCURRENCY = 8
@@ -43,6 +44,11 @@ def _field(payload: JsonValue, name: str) -> JsonValue:
 
 def _list_field(name: str) -> Callable[[JsonValue], bool]:
     return lambda payload: isinstance(_field(payload, name), list)
+
+
+def _model_list_field(name: str) -> Callable[[JsonValue], bool]:
+    has_list = _list_field(name)
+    return lambda payload: not model_list_has_error(payload) and has_list(payload)
 
 
 def _identity(name: str) -> Callable[[JsonValue], bool]:
@@ -94,7 +100,7 @@ class _Probe:
 
 
 _AUTH_401 = _rejects_api_error(401)
-_MODELS = _list_field("data")
+_MODELS = _model_list_field("data")
 
 # Sources document both authenticated reads and (where enabled) rejection codes.
 # https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
@@ -171,7 +177,7 @@ _PROBES = (
     _Probe(
         "gemini",
         "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
-        _list_field("models"),
+        _model_list_field("models"),
         rejects=_invalid_google_key,
         headers=lambda credential, _: {"x-goog-api-key": credential},
     ),
@@ -193,7 +199,7 @@ _PROBES = (
     _Probe(
         "cohere",
         "https://api.cohere.com/v1/models?page_size=1",
-        _list_field("models"),
+        _model_list_field("models"),
         _rejects_api_error(401, 498),
     ),
     _Probe(

@@ -9,7 +9,35 @@ from free_claude_code.providers.model_listing import (
     RequiredPathValues,
     extract_openai_model_infos,
     extract_tool_capable_model_infos,
+    merge_model_list_pages,
 )
+
+
+def test_top_level_error_rejects_partial_model_list() -> None:
+    with pytest.raises(ModelListResponseError, match="top-level error") as exc:
+        _ = extract_openai_model_infos(
+            {"error": {"message": "upstream detail"}, "data": [{"id": "partial"}]},
+            provider_name="TEST",
+        )
+
+    assert "upstream detail" not in str(exc.value)
+
+
+def test_error_on_later_page_rejects_the_whole_model_list() -> None:
+    with pytest.raises(ModelListResponseError, match="top-level error"):
+        _ = merge_model_list_pages(
+            [{"data": [{"id": "first"}]}, {"error": "page failed", "data": []}],
+            provider_name="TEST",
+            collection_field="data",
+        )
+
+
+@pytest.mark.parametrize("error", [None, False, ""])
+def test_empty_error_marker_allows_model_list(error: object) -> None:
+    assert extract_openai_model_infos(
+        {"error": error, "data": [{"id": "chat"}]},
+        provider_name="TEST",
+    ) == frozenset({ProviderModelInfo("chat")})
 
 
 def test_required_path_values_match_nested_json_scalars() -> None:

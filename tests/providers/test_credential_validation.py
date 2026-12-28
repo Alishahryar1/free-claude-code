@@ -219,6 +219,24 @@ async def test_documented_probe_acceptance_and_rejection(
     ("provider_id", "status", "body", "expected"),
     [
         (
+            "opper",
+            200,
+            {"error": {"message": "catalog incomplete"}, "data": [{"id": "partial"}]},
+            validation.CredentialStatus.UNVERIFIED,
+        ),
+        (
+            "gemini",
+            200,
+            {"error": {"message": "unavailable"}, "models": []},
+            validation.CredentialStatus.UNVERIFIED,
+        ),
+        (
+            "groq",
+            200,
+            {"error": None, "data": []},
+            validation.CredentialStatus.VERIFIED,
+        ),
+        (
             "gemini",
             400,
             {"error": {"message": "Bad request"}},
@@ -238,7 +256,7 @@ async def test_documented_probe_acceptance_and_rejection(
         ),
     ],
 )
-async def test_rejection_requires_provider_evidence(
+async def test_probe_status_requires_provider_evidence(
     monkeypatch: pytest.MonkeyPatch,
     provider_id: str,
     status: int,

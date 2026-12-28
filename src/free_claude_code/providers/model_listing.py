@@ -290,6 +290,11 @@ def reasoning_capability_from_options(options: object) -> ReasoningCapability:
     return ReasoningCapability.OPTIONAL if can_disable else ReasoningCapability.UNKNOWN
 
 
+def model_list_has_error(payload: object) -> bool:
+    """A successful HTTP response can carry an error alongside partial results."""
+    return bool(wire_field(payload, "error"))
+
+
 def model_list_items(
     payload: object,
     *,
@@ -297,6 +302,8 @@ def model_list_items(
     collection_field: str | None = "data",
 ) -> tuple[object, ...]:
     """Return a validated OpenAI-shaped model-list data array."""
+    if model_list_has_error(payload):
+        raise _malformed(provider_name, "unexpected top-level error")
     data = (
         payload if collection_field is None else wire_field(payload, collection_field)
     )
