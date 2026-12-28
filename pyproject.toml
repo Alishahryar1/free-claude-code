@@ -43,8 +43,10 @@ dependencies = [
     "grpcio-tools>=1.85.1",
     "nvidia-riva-client>=2.28.0",
     "pyperclip>=1.11.0",
+    "pyyaml>=6.0.3",
     "sqlalchemy>=2.1.8",
     "ruamel-yaml>=0.19.1",
+    "textual>=1.0.0",
 ]
 
 [project.scripts]

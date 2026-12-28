@@ -274,6 +274,18 @@ def test_admin_page_is_loopback_only(
     assert remote_client.get(path).status_code == 403
 
 
+def test_admin_server_telemetry_is_loopback_only() -> None:
+    app = create_test_app()
+    response = _local_client(app).get("/admin/api/server-telemetry")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert isinstance(response_object(response).get("snapshot"), dict)
+
+    remote_client = TestClient(app, client=("203.0.113.10", 50000))
+    assert remote_client.get("/admin/api/server-telemetry").status_code == 403
+
+
 def test_admin_logs_reads_a_bounded_redacted_tail(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

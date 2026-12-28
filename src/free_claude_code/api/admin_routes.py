@@ -34,6 +34,7 @@ from free_claude_code.config.provider_catalog import (
     ProviderAuthKind,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
+from free_claude_code.core.server_telemetry import telemetry
 from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 from free_claude_code.runtime.editor_environment import (
@@ -252,6 +253,13 @@ async def admin_status(
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
     return await services.admin.admin_status()
+
+
+@router.get("/admin/api/server-telemetry", response_model=None)
+def admin_server_telemetry(request: Request, response: Response) -> dict[str, object]:
+    require_loopback_admin(request)
+    response.headers["Cache-Control"] = "no-store"
+    return {"snapshot": telemetry.snapshot()}
 
 
 @router.get("/admin/api/logs")

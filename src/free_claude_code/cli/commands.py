@@ -1,13 +1,17 @@
 """Implementations for installed Free Claude Code commands."""
 
 import errno
+import os
 import socket
+import sys
 import threading
 import time
 import webbrowser
 from collections.abc import Callable
+from contextlib import suppress
 from enum import StrEnum
-from typing import TYPE_CHECKING, NamedTuple
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple, cast
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -20,19 +24,48 @@ from free_claude_code.config.loader import (
     clear_settings_cache,
     get_settings,
 )
-from free_claude_code.config.paths import managed_env_path, server_owner_lock_path
+from free_claude_code.config.logging_config import configure_logging
+from free_claude_code.config.paths import (
+    managed_env_path,
+    server_log_path,
+    server_owner_lock_path,
+)
 from free_claude_code.config.server_urls import local_admin_url, local_proxy_root_url
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.server_telemetry import Snapshot
 
 from .server_socket import ServerSockets
 
 if TYPE_CHECKING:
     import uvicorn
 
-SERVER_GRACEFUL_SHUTDOWN_SECONDS = 5
+SERVER_GRACEFUL_SHUTDOWN_SECONDS = 30
 _BROWSER_HANDOFF_SECONDS = 5.0
+
+
+def _graceful_shutdown_seconds() -> int:
+    """Return the graceful shutdown timeout, honoring ``FCC_GRACEFUL_SHUTDOWN_SECONDS``."""
+    try:
+        return max(
+            1,
+            int(
+                os.environ.get(
+                    "FCC_GRACEFUL_SHUTDOWN_SECONDS", SERVER_GRACEFUL_SHUTDOWN_SECONDS
+                )
+            ),
+        )
+    except TypeError, ValueError:
+        return SERVER_GRACEFUL_SHUTDOWN_SECONDS
+
+
+def _shutdown_warning_seconds() -> int:
+    """Return the shutdown warning duration, honoring ``FCC_SHUTDOWN_WARNING_SECONDS``."""
+    try:
+        return max(0, int(os.environ.get("FCC_SHUTDOWN_WARNING_SECONDS", 30)))
+    except TypeError, ValueError:
+        return 30
 
 
 def _start_admin_browser(
@@ -69,8 +102,27 @@ def _start_admin_browser(
 
 
 def serve(*, console_logging: bool = True) -> None:
-    """Start and supervise the FastAPI server."""
+    """Start and supervise the FastAPI server.
+
+    When attached to a TTY (and not overridden by ``FCC_TERMINAL_UI=0``), the
+    server runs on a background thread and a colourful Textual health dashboard
+    runs on the main thread. Otherwise behaviour is unchanged: plain log output
+    and blocking supervision.
+    """
     try:
+        if _should_use_terminal_ui():
+            settings = get_settings()
+            if _server_owner_lock_is_held():
+                status = _external_fcc_status(settings, timeout=1.5)
+                if status is None or not status.running:
+                    raise OSError(
+                        errno.EADDRINUSE,
+                        "An FCC server owns the lock but cannot be attached to.",
+                    )
+                _run_attached_terminal_ui(settings)
+                return
+            _run_with_terminal_ui(console_logging=False)
+            return
         ServerSupervisor(console_logging=console_logging).run()
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE:
@@ -78,6 +130,104 @@ def serve(*, console_logging: bool = True) -> None:
         else:
             logger.error("Could not start FCC: {}", exc)
         raise SystemExit(1) from None
+
+
+def _should_use_terminal_ui() -> bool:
+    """Decide whether to launch the Textual dashboard instead of plain logs."""
+    forced = os.environ.get("FCC_TERMINAL_UI")
+    if forced is not None:
+        return forced not in {"0", "false", "no", "off", ""}
+    return sys.stdout.isatty() and sys.stderr.isatty()
+
+
+def _server_owner_lock_is_held() -> bool:
+    owner_lock = InterprocessFileLock(server_owner_lock_path())
+    if not owner_lock.acquire():
+        return True
+    owner_lock.release()
+    return False
+
+
+def _run_with_terminal_ui(*, console_logging: bool) -> None:
+    """Run the server on a background thread and the TUI on the main thread."""
+
+    from free_claude_code.cli.server_tui import FCCDashboard
+
+    # Capture recent log records for the logs pane without disturbing the file
+    # sink already installed by the logging configuration.
+    from free_claude_code.core.log_capture import log_capture
+
+    settings = get_settings()
+    configure_logging(
+        Path(os.getenv("LOG_FILE", server_log_path())),
+        level=settings.log_level,
+        verbose_third_party=settings.log_raw_api_payloads,
+    )
+    _ = logger.add(log_capture, level="INFO")
+    supervisor = ServerSupervisor(console_logging=console_logging)
+    _ = supervisor.start()
+
+    # The supervisor runs the owner-lock acquisition in a background thread.
+    # If another process took the lock between our pre-check and the thread's
+    # attempt, the thread stores the error instead of crashing. Give it a
+    # moment, then check: if startup failed, attach to the existing server.
+    time.sleep(0.2)
+    if supervisor.startup_error is not None:
+        status = _external_fcc_status(settings, timeout=1.5)
+        if status is not None and status.running:
+            _run_attached_terminal_ui(settings)
+            return
+        raise supervisor.startup_error
+
+    try:
+        app = FCCDashboard(supervisor)
+        _ = app.run()
+    except KeyboardInterrupt:
+        # Ctrl+C while the TUI has focus: detach, server keeps serving.
+        pass
+
+    if not supervisor.stop_event.is_set() and supervisor.is_running:
+        # Detached via Ctrl+C: the server is still serving in the background.
+        settings = get_settings()
+        pid = os.getpid()
+        logger.warning(
+            "FCC dashboard detached. Server (PID {}) still serving at {}. "
+            "Run 'fcc-doctor' or kill PID {} to stop it.",
+            pid,
+            local_proxy_root_url(settings),
+            pid,
+        )
+
+    # Graceful shutdown wait (covers the ``q`` path).
+    _ = supervisor.join(timeout=_graceful_shutdown_seconds())
+
+
+def _run_attached_terminal_ui(settings: Settings) -> None:
+    """Show a read-only dashboard for a server owned by another process."""
+    from free_claude_code.cli.server_tui import FCCDashboard
+
+    app = FCCDashboard(
+        ServerSupervisor(console_logging=False),
+        attached=True,
+        snapshot_provider=lambda: _external_server_snapshot(settings),
+    )
+    with suppress(KeyboardInterrupt):
+        _ = app.run()
+
+
+def _external_server_snapshot(settings: Settings) -> Snapshot:
+    """Fetch telemetry from the loopback-protected admin API."""
+    url = f"{local_proxy_root_url(settings)}/admin/api/server-telemetry"
+    with open_local_request(
+        Request(url, headers={"Cache-Control": "no-store"}), timeout=1.5
+    ) as response:
+        payload = load_json_value(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("FCC telemetry response must be an object.")
+    snapshot = payload.get("snapshot")
+    if not isinstance(snapshot, dict):
+        raise ValueError("FCC telemetry response has no snapshot.")
+    return cast(Snapshot, snapshot)
 
 
 def _log_port_in_use(settings: Settings) -> None:
@@ -126,6 +276,7 @@ class ServerStatus(StrEnum):
 
     STARTING = "Starting"
     RUNNING = "Running"
+    DRAINING = "Draining"
     STOPPING = "Stopping"
     STOPPED = "Stopped"
 
@@ -139,6 +290,7 @@ class ServerSupervisor:
         self._server: uvicorn.Server | None = None
         self._run_scheduled = False
         self._running = False
+        self._draining = False
         self.stop_event = threading.Event()
         self._ready_settings: Settings | None = None
         self._ready_instance_id: str | None = None
@@ -146,6 +298,10 @@ class ServerSupervisor:
         self._auto_browser_opened = False
         self._owned_server = False
         self._restart_generation = 0
+        self._server_thread: threading.Thread | None = None
+        self._active_requests = 0
+        self._drain_started_at: float | None = None
+        self._startup_error: Exception | None = None
 
     @property
     def status(self) -> ServerStatus:
@@ -154,6 +310,8 @@ class ServerSupervisor:
                 return ServerStatus.STARTING
             if not self._running:
                 return ServerStatus.STOPPED
+            if self._draining:
+                return ServerStatus.DRAINING
             if self._server is None:
                 return ServerStatus.STARTING
             if self._server.should_exit:
@@ -161,6 +319,40 @@ class ServerSupervisor:
             if self._server.started:
                 return ServerStatus.RUNNING
             return ServerStatus.STARTING
+
+    @property
+    def draining(self) -> bool:
+        """Return True while the server is draining in-flight requests."""
+        with self._lock:
+            return self._draining
+
+    @property
+    def active_requests(self) -> int:
+        """Return the number of in-flight requests being drained."""
+        with self._lock:
+            return self._active_requests
+
+    @property
+    def drain_started_at(self) -> float | None:
+        """Return the monotonic timestamp when draining began, or None."""
+        with self._lock:
+            return self._drain_started_at
+
+    @property
+    def shutdown_warning_seconds(self) -> int:
+        """Return the configured shutdown warning duration in seconds."""
+        return _shutdown_warning_seconds()
+
+    def begin_request(self) -> None:
+        """Mark one request as in-flight (for graceful drain tracking)."""
+        with self._lock:
+            self._active_requests += 1
+
+    def end_request(self) -> None:
+        """Mark one in-flight request as complete."""
+        with self._lock:
+            if self._active_requests > 0:
+                self._active_requests -= 1
 
     def schedule_run(self) -> bool:
         """Reserve a worker run before its thread starts."""
@@ -197,10 +389,13 @@ class ServerSupervisor:
                         load_server_settings()
                     ):
                         return
-                    raise OSError(
+                    # Store the error instead of raising: the caller may want to
+                    # attach to the existing server rather than crash.
+                    self._startup_error = OSError(
                         errno.EADDRINUSE,
                         "Another FCC server already owns this configuration.",
                     )
+                    return
                 while not self._is_stop_requested():
                     with self._lock:
                         restart_generation = self._restart_generation
@@ -256,13 +451,78 @@ class ServerSupervisor:
             return True
 
     def request_stop(self) -> None:
-        """Permanently stop this supervisor after graceful runtime cleanup."""
+        """Permanently stop this supervisor after graceful runtime cleanup.
+
+        Enters a draining state so in-flight requests can complete before the
+        server fully stops, avoiding hard API errors on active sessions.
+        """
 
         with self._lock:
+            self._draining = True
+            self._drain_started_at = time.monotonic()
             self.stop_event.set()
             self._run_scheduled = False
             if self._server is not None:
                 self._server.should_exit = True
+
+    @property
+    def is_running(self) -> bool:
+        """Return True while the server loop is running (including starting/stopping)."""
+        with self._lock:
+            return self._running
+
+    @property
+    def startup_error(self) -> Exception | None:
+        """Return an exception raised while starting the server, if any."""
+        with self._lock:
+            return self._startup_error
+
+    def start(self) -> bool:
+        """Start the server loop on a background thread if not already running.
+
+        Clears any prior stop request so the server can be started again after
+        it has been stopped. Returns False if the server is already running or
+        a start is already scheduled.
+        """
+        with self._lock:
+            if self._running or self._run_scheduled:
+                return False
+            self.stop_event.clear()
+            self._draining = False
+            self._drain_started_at = None
+        self._server_thread = threading.Thread(
+            target=self.run, name="fcc-server", daemon=False
+        )
+        self._server_thread.start()
+        return True
+
+    def stop(self) -> None:
+        """Request a graceful server stop (same as :meth:`request_stop`)."""
+        self.request_stop()
+
+    def restart(self) -> None:
+        """Request a server restart.
+
+        Enters a draining state so in-flight requests complete before the
+        server reloads settings and reinitializes the provider runtime on the
+        next loop iteration, picking up any new installation or config.
+        """
+
+        with self._lock:
+            self._draining = True
+            self._drain_started_at = time.monotonic()
+        _ = self.request_restart()
+
+    def join(self, timeout: float | None = None) -> bool:
+        """Wait for the server thread to finish.
+
+        Returns True if the thread finished within the timeout, False otherwise.
+        """
+        thread = self._server_thread
+        if thread is None:
+            return True
+        thread.join(timeout=timeout)
+        return not thread.is_alive()
 
     def _is_stop_requested(self) -> bool:
         with self._lock:
@@ -306,6 +566,11 @@ class ServerSupervisor:
             self._owned_server = True
             if self.stop_event.is_set():
                 return False
+            # A fresh server instance is starting: clear the draining flag so
+            # the TUI status reflects that the server is accepting requests again.
+            with self._lock:
+                self._draining = False
+                self._drain_started_at = None
             return self._run_bound(
                 settings,
                 listeners.sockets,
@@ -337,7 +602,7 @@ class ServerSupervisor:
             port=settings.port,
             log_level="debug",
             log_config=uvicorn_log_config(console=self._console_logging),
-            timeout_graceful_shutdown=SERVER_GRACEFUL_SHUTDOWN_SECONDS,
+            timeout_graceful_shutdown=_graceful_shutdown_seconds(),
         )
 
         def on_started() -> None:

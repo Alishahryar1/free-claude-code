@@ -2,7 +2,8 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable, Mapping
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from types import MappingProxyType
 
 from loguru import logger
@@ -25,6 +26,7 @@ from free_claude_code.core.openai_responses import (
     estimate_responses_input_tokens,
 )
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.server_telemetry import telemetry
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
@@ -165,6 +167,7 @@ class ProviderExecutor:
             ingress_count_name="message_count",
             ingress_count=len(messages),
             request_id=request_id,
+            input_tokens=0,
             open_candidate=open_candidate,
         )
 
@@ -277,6 +280,7 @@ class ProviderExecutor:
                     ingress_count_name="message_count",
                     ingress_count=len(routed.request.messages),
                     request_id=request_id,
+                    input_tokens=input_tokens,
                     open_candidate=open_candidate,
                 )
                 run_outcome = ""
@@ -580,6 +584,7 @@ class ProviderExecutor:
             ingress_count_name="input_item_count",
             ingress_count=input_item_count,
             request_id=request_id,
+            input_tokens=input_tokens,
             open_candidate=open_candidate,
         )
 
@@ -641,6 +646,7 @@ class ProviderExecutor:
             ingress_count_name="content_count",
             ingress_count=len(routed.request.contents),
             request_id=request_id,
+            input_tokens=input_tokens,
             open_candidate=open_candidate,
         )
 
@@ -701,6 +707,7 @@ class ProviderExecutor:
             ingress_count_name="message_count",
             ingress_count=len(routed.request.messages),
             request_id=request_id,
+            input_tokens=input_tokens,
             open_candidate=open_candidate,
         )
 
@@ -740,6 +747,7 @@ class ProviderExecutor:
         ingress_count_name: str,
         ingress_count: int,
         request_id: str,
+        input_tokens: int = 0,
         open_candidate: CandidateStreamOpener,
     ) -> AsyncIterator[StreamOutput]:
         """Compose request observations and the candidate response stream."""
@@ -747,6 +755,13 @@ class ProviderExecutor:
         primary = resolved.primary
         candidates = (ProviderModelCandidate(primary), *resolved.fallbacks)
         gateway_model = resolved.original_model
+        start_time = time.monotonic()
+        telemetry.request_started(
+            provider=primary.provider_id,
+            model=gateway_model,
+            wire_api=wire_api,
+            input_tokens=input_tokens,
+        )
         route_trace: dict[str, object] = {
             "request_id": request_id,
             "provider_id": primary.provider_id,
@@ -797,7 +812,7 @@ class ProviderExecutor:
         if self._generation_id is not None:
             stream_trace["generation_id"] = self._generation_id
 
-        return traced_async_stream(
+        stream = traced_async_stream(
             stream_model_candidates(
                 candidates,
                 open_candidate,
@@ -820,4 +835,147 @@ class ProviderExecutor:
             ),
             chunk_event=None,
             extra=stream_trace,
+        )
+        return self._instrument_stream(
+            stream,
+            provider=primary.provider_id,
+            model=gateway_model,
+            wire_api=wire_api,
+            request_id=request_id,
+            input_tokens=input_tokens,
+            start_time=start_time,
+        )
+
+    def _instrument_stream(
+        self,
+        stream: AsyncIterator[StreamOutput],
+        *,
+        provider: str,
+        model: str,
+        wire_api: str,
+        request_id: str,
+        input_tokens: int,
+        start_time: float,
+    ) -> AsyncIterator[StreamOutput]:
+        """Wrap a response stream to record throughput, latency and outcome."""
+
+        return _InstrumentedStream(
+            stream,
+            provider=provider,
+            model=model,
+            wire_api=wire_api,
+            request_id=request_id,
+            input_tokens=input_tokens,
+            start_time=start_time,
+        )
+
+
+class _InstrumentedStream:
+    """Meter a provider stream and forward lifecycle close to the inner stream.
+
+    Iterating the wrapper drives a single metering generator; closing the
+    wrapper (explicitly or because iteration was cancelled) closes the inner
+    stream exactly once.
+    """
+
+    def __init__(
+        self,
+        stream: AsyncIterator[StreamOutput],
+        *,
+        provider: str,
+        model: str,
+        wire_api: str,
+        request_id: str,
+        input_tokens: int,
+        start_time: float,
+    ) -> None:
+        self._stream = stream
+        self._provider = provider
+        self._model = model
+        self._wire_api = wire_api
+        self._request_id = request_id
+        self._input_tokens = input_tokens
+        self._start_time = start_time
+        self._meter: AsyncGenerator[StreamOutput] | None = None
+        self._closed = False
+
+    def __aiter__(self) -> AsyncIterator[StreamOutput]:
+        return self
+
+    async def __anext__(self) -> StreamOutput:
+        if self._meter is None:
+            self._meter = self._metered()
+        try:
+            return await self._meter.__anext__()
+        except BaseException:
+            # Iteration ended early (cancellation or upstream failure): release
+            # the inner stream before propagating.
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._meter is not None:
+            await self._meter.aclose()
+        await try_close_async_iterator(self._stream)
+
+    async def _metered(self) -> AsyncGenerator[StreamOutput]:
+        first_frame_ms: float | None = None
+        bytes_out = 0
+        outcome = "ok"
+        try:
+            async for chunk in self._stream:
+                if first_frame_ms is None and any(chunk.frames):
+                    first_frame_ms = (time.monotonic() - self._start_time) * 1000
+                    telemetry.first_frame_latency_ms(first_frame_ms)
+                bytes_out += sum(
+                    len(frame.encode("utf-8", errors="replace"))
+                    for frame in chunk.frames
+                )
+                yield chunk
+        except BaseException:
+            outcome = "error"
+            raise
+        finally:
+            self._record(bytes_out, first_frame_ms, outcome)
+
+    def _record(
+        self, bytes_out: int, first_frame_ms: float | None, outcome: str
+    ) -> None:
+        duration_ms = (time.monotonic() - self._start_time) * 1000
+        # Output tokens are estimated from streamed bytes (~4 bytes/token) so
+        # the dashboard has a readable throughput figure without parsing
+        # provider-specific usage frames.
+        tokens_out = max(0, bytes_out // 4)
+        if outcome == "ok":
+            telemetry.request_completed(
+                provider=self._provider,
+                model=self._model,
+                wire_api=self._wire_api,
+                duration_ms=duration_ms,
+                tokens_out=tokens_out,
+                bytes_out=bytes_out,
+                first_frame_ms=first_frame_ms,
+            )
+        else:
+            telemetry.request_failed(
+                provider=self._provider,
+                model=self._model,
+                wire_api=self._wire_api,
+                reason="stream_error",
+            )
+            telemetry.streaming_bytes(bytes_out)
+        telemetry.history_entry(
+            started_at=self._start_time,
+            provider=self._provider,
+            model=self._model,
+            wire_api=self._wire_api,
+            duration_ms=duration_ms if outcome == "ok" else None,
+            tokens_in=self._input_tokens,
+            tokens_out=tokens_out,
+            bytes_out=bytes_out,
+            first_frame_ms=first_frame_ms,
+            outcome=outcome,
         )

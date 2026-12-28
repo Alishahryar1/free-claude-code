@@ -78,6 +78,17 @@ Windows PowerShell:
 
 When prompted, choose at least one coding agent and optionally enable [RTK](https://github.com/rtk-ai/rtk) + [Headroom](https://github.com/headroomlabs-ai/headroom) token optimization for supported agents.
 
+To install the current checkout instead of the published release, clone the
+repository and run:
+
+```bash
+./scripts/install-local.sh
+```
+
+This installs the checkout into the global `uv` tool environment. Stop FCC and
+its launchers first; `--dry-run` prints the install command without replacing
+anything. Add `--voice-local` to include local Whisper support.
+
 ### 2. Start FCC
 
 #### Windows

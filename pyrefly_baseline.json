@@ -1197,6 +1197,11 @@
       "name": "unknown-attribute-access"
     },
     {
+      "column": 7,
+      "path": "src/free_claude_code/cli/server_tui_textual.py",
+      "name": "partially-unknown-type"
+    },
+    {
       "column": 12,
       "path": "src/free_claude_code/config/editor_profiles.py",
       "name": "partially-unknown-type"
@@ -3197,6 +3202,101 @@
       "name": "protected-access"
     },
     {
+      "column": 52,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 1,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "partially-unknown-type"
+    },
+    {
+      "column": 59,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "implicit-any-parameter"
+    },
+    {
+      "column": 17,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "unknown-attribute-access"
+    },
+    {
+      "column": 15,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "unannotated-return"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 35,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 1,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "partially-unknown-type"
+    },
+    {
+      "column": 62,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "implicit-any-parameter"
+    },
+    {
+      "column": 17,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "unknown-attribute-access"
+    },
+    {
+      "column": 15,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "unannotated-return"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 21,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
+      "column": 35,
+      "path": "tests/application/test_execution_telemetry.py",
+      "name": "not-required-key-access"
+    },
+    {
       "column": 15,
       "path": "tests/application/test_model_candidate_execution.py",
       "name": "unannotated-return"
@@ -3237,6 +3337,11 @@
       "name": "protected-access"
     },
     {
+      "column": 5,
+      "path": "tests/cli/test_local_installer.py",
+      "name": "unused-call-result"
+    },
+    {
       "column": 13,
       "path": "tests/cli/test_managed_session_shutdown.py",
       "name": "protected-access"
@@ -3274,6 +3379,196 @@
     {
       "column": 28,
       "path": "tests/cli/test_server_logging.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 43,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 14,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 29,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unnecessary-comparison"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 37,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unnecessary-comparison"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 23,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 5,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "unused-call-result"
+    },
+    {
+      "column": 9,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 18,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 35,
+      "path": "tests/cli/test_server_tui.py",
+      "name": "protected-access"
+    },
+    {
+      "column": 16,
+      "path": "tests/cli/test_server_tui.py",
       "name": "protected-access"
     },
     {
