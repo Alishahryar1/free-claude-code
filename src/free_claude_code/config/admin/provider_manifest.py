@@ -231,6 +231,14 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "tool-capable models across its EU-hosted model pools."
         ),
     },
+    "CHEAPESTINFERENCE_API_KEY": {
+        "label": "Cheapestinference API Key",
+        "description": (
+            "Cheapestinference subscription key for api.cheapestinference.com/v1: "
+            "flat monthly plans with unlimited tokens on open-weight models. "
+            "Create one in the dashboard at cheapestinference.com."
+        ),
+    },
     "SCW_SECRET_KEY": {
         "label": "Scaleway API Keys",
         "description": (

@@ -799,6 +799,26 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         model_listing=OpenAIModelListing(path="/models"),
     ),
+    # https://cheapestinference.com/docs: reasoning is off unless requested,
+    # ``reasoning_effort`` takes low, medium or high on every model, and replies
+    # carry ``reasoning_content``. ``/models`` publishes ``context_length`` and,
+    # where the model maker states one, ``max_output_tokens``.
+    "cheapestinference": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "CHEAPESTINFERENCE",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(
+            _LOW_MEDIUM_HIGH,
+            enabled_value="medium",
+        ),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            context_window_tokens_path=("context_length",),
+            max_output_tokens_path=("max_output_tokens",),
+        ),
+    ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "OLLAMA_CLOUD",

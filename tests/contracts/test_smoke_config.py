@@ -653,6 +653,23 @@ def test_opper_provider_smoke_uses_documented_agent_model(
     assert models[0].source == "provider_default"
 
 
+def test_cheapestinference_provider_smoke_uses_core_pool_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_CHEAPESTINFERENCE", raising=False)
+    config = _smoke_config(
+        settings=_settings(
+            CHEAPESTINFERENCE_API_KEY="cheapestinference-key",
+        )
+    )
+
+    models = config.provider_smoke_models()
+
+    assert [model.provider for model in models] == ["cheapestinference"]
+    assert models[0].full_model == "cheapestinference/deepseek-v4.1-flash"
+    assert models[0].source == "provider_default"
+
+
 def test_featherless_provider_smoke_uses_documented_agent_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
