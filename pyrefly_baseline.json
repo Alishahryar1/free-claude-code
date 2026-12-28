@@ -617,6 +617,21 @@
       "name": "protected-access"
     },
     {
+      "path": "tests/cli/test_server_tui.py",
+      "column": 32,
+      "name": "protected-access"
+    },
+    {
+      "path": "tests/cli/test_server_tui.py",
+      "column": 32,
+      "name": "protected-access"
+    },
+    {
+      "path": "tests/cli/test_server_tui.py",
+      "column": 32,
+      "name": "protected-access"
+    },
+    {
       "column": 16,
       "path": "tests/cli/test_server_tui.py",
       "name": "protected-access"
@@ -1269,6 +1284,21 @@
     {
       "column": 26,
       "path": "tests/test_thread_diagnostics.py",
+      "name": "protected-access"
+    },
+    {
+      "path": "tests/cli/test_server_tui.py",
+      "column": 32,
+      "name": "protected-access"
+    },
+    {
+      "path": "tests/cli/test_server_tui.py",
+      "column": 32,
+      "name": "protected-access"
+    },
+    {
+      "path": "tests/cli/test_server_tui.py",
+      "column": 32,
       "name": "protected-access"
     }
   ]

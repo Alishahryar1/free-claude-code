@@ -12,8 +12,8 @@ implementation in :mod:`free_claude_code.cli.server_tui_textual`.
 
 Key bindings:
     ``q``           Stop the server gracefully and exit the process.
-    ``Ctrl+C``      Detach the dashboard; the server keeps serving in the
-                    background and a hint line shows how to stop it.
+    ``Ctrl+C``      Detach the dashboard; the server is stopped so this process
+                    can return the terminal.
     ``s``           Toggle server stop/start.
     ``r``           Restart the server (drain/wait).
     ``l`` / ``t``   Toggle between the analytics and logs panes.
@@ -354,7 +354,7 @@ class FCCDashboard:
             return
 
         title_attr = self._attr("title")
-        hint = "q stop · ^C detach · s switch · r restart · l logs · T theme"
+        hint = "q stop · ^C stop · s switch · r restart · l logs · T theme"
         if self._attached:
             hint = "q detach · ^C detach · l logs · server keeps running"
         title = "Free Claude Code · Server Health Dashboard" + (

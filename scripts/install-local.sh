@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-PYTHON_VERSION=3.14.10
+PYTHON_VERSION=3.15.2
 voice_local=0
 dry_run=0
 

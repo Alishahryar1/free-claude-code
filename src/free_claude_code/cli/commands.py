@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 SERVER_GRACEFUL_SHUTDOWN_SECONDS = 30
 _BROWSER_HANDOFF_SECONDS = 5.0
+_STARTUP_POLL_DEADLINE_SECONDS = 0.5
 
 
 def _graceful_shutdown_seconds() -> int:
@@ -167,38 +168,45 @@ def _run_with_terminal_ui(*, console_logging: bool) -> None:
     supervisor = ServerSupervisor(console_logging=console_logging)
     _ = supervisor.start()
 
-    # The supervisor runs the owner-lock acquisition in a background thread.
-    # If another process took the lock between our pre-check and the thread's
-    # attempt, the thread stores the error instead of crashing. Give it a
-    # moment, then check: if startup failed, attach to the existing server.
-    time.sleep(0.2)
+    # Poll briefly for startup failures raised on the supervisor's background
+    # thread (owner-lock conflicts, port-bind failures). A single short sleep
+    # is racy: a conflict that lands just after it expires would otherwise
+    # launch a dashboard reporting "Running" while the server is already dead.
+    deadline = time.monotonic() + _STARTUP_POLL_DEADLINE_SECONDS
+    while time.monotonic() < deadline:
+        if supervisor.startup_error is not None:
+            break
+        if supervisor.status in (ServerStatus.RUNNING, ServerStatus.STOPPED):
+            break
+        _ = supervisor.stop_event.wait(0.05)
+
     if supervisor.startup_error is not None:
         status = _external_fcc_status(settings, timeout=1.5)
         if status is not None and status.running:
             _run_attached_terminal_ui(settings)
             return
         raise supervisor.startup_error
+    if supervisor.status == ServerStatus.STOPPED:
+        raise RuntimeError(
+            "FCC server exited during startup; see the server log for details."
+        )
 
     try:
         app = FCCDashboard(supervisor)
         _ = app.run()
     except KeyboardInterrupt:
-        # Ctrl+C while the TUI has focus: detach, server keeps serving.
+        # Defensive: FCCDashboard.run swallows Ctrl+C internally, but if it
+        # ever propagates, the detach path below handles it.
         pass
 
+    # If the dashboard exited without stopping the server (Ctrl+C detach),
+    # stop it now so this process can return the terminal. The server runs in
+    # this process and cannot truly outlive the dashboard, so stopping it is
+    # the honest behaviour; a detached server can be started directly.
     if not supervisor.stop_event.is_set() and supervisor.is_running:
-        # Detached via Ctrl+C: the server is still serving in the background.
-        settings = get_settings()
-        pid = os.getpid()
-        logger.warning(
-            "FCC dashboard detached. Server (PID {}) still serving at {}. "
-            "Run 'fcc-doctor' or kill PID {} to stop it.",
-            pid,
-            local_proxy_root_url(settings),
-            pid,
-        )
+        supervisor.stop()
 
-    # Graceful shutdown wait (covers the ``q`` path).
+    # Graceful shutdown wait (covers both the ``q`` and Ctrl+C paths).
     _ = supervisor.join(timeout=_graceful_shutdown_seconds())
 
 

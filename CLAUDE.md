@@ -14,7 +14,7 @@ The experimental Rust/React migration (`rust-backend/`, `web/`) continues on the
 
 ### Python application
 
-Use `uv` for all Python commands. The project requires Python 3.14.10; `uv` installs the required interpreter automatically.
+Use `uv` for all Python commands. The project requires Python 3.15.2; `uv` installs the required interpreter automatically.
 
 ```bash
 uv run fcc-server          # Start the full application on port 8082
@@ -69,7 +69,7 @@ Keep shared Anthropic protocol behavior in `core/anthropic/`; do not import it f
 
 ## Project Conventions
 
-- Target Python 3.14 native lazy annotations; do not add `from __future__ import annotations`.
+- Target Python 3.15 native lazy annotations; do not add `from __future__ import annotations`.
 - CI rejects `# type: ignore`, `# ty: ignore`, and `# pyrefly: ignore`; fix typing/import-boundary problems instead of suppressing them.
 - Follow Ruff formatting and import ordering, and keep Pyrefly strict-mode output warning-free.
 - Add focused tests for behavior changes. Preserve the public Claude Code and Codex workflows and protocol error contracts.

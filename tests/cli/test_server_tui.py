@@ -7,11 +7,14 @@ a stub supervisor. A pty-based smoke test lives outside CI.
 """
 
 import curses
+import errno
 import re
 import sys
+import threading
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from typing import override
 
 import pytest
 
@@ -32,6 +35,25 @@ class _ExternalStatusStub:
     def __init__(self, instance_id: str, running: bool) -> None:
         self.instance_id = instance_id
         self.running = running
+
+
+def _no_external_status(*args: object, **kwargs: object) -> None:
+    return None
+
+
+def _null_dashboard(_supervisor: object) -> SimpleNamespace:
+    return SimpleNamespace(run=lambda: None)
+
+
+def _external_status_running(*args: object, **kwargs: object) -> _ExternalStatusStub:
+    return _ExternalStatusStub("a" * 32, True)
+
+
+def _stub_server_supervisor(stub: object) -> object:
+    def factory(*args: object, **kwargs: object) -> object:
+        return stub
+
+    return factory
 
 
 class _Supervisor:
@@ -157,8 +179,8 @@ def test_tui_configures_file_logging_before_starting_server_thread(
     class Supervisor:
         def __init__(self, *, console_logging: bool) -> None:
             self.stop_event = Event()
-            self.status = "Stopped"
-            self._started = False
+            self.status = "Running"
+            self._started = True
             self._draining = False
             self._active_requests = 0
             self._drain_started_at: float | None = None
@@ -175,6 +197,9 @@ def test_tui_configures_file_logging_before_starting_server_thread(
             thread = Thread(target=self.run)
             thread.start()
             return True
+
+        def stop(self) -> None:
+            self.stop_event.set()
 
         def join(self, timeout: float | None = None) -> bool:
             return True
@@ -241,6 +266,132 @@ def test_tui_configures_file_logging_before_starting_server_thread(
 
     assert events[:3] == ["configure", "capture", "thread-start"]
     assert events[-1] == "dashboard-run"
+
+
+# -- startup failure detection -------------------------------------------------
+
+
+def _log_setup_stubs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> SimpleNamespace:
+    settings = SimpleNamespace(
+        log_level="INFO",
+        log_raw_api_payloads=False,
+        host="127.0.0.1",
+        port=8082,
+    )
+
+    def configure_logging_stub(*args: object, **kwargs: object) -> None:
+        pass
+
+    def logger_add_stub(*args: object, **kwargs: object) -> None:
+        pass
+
+    monkeypatch.setattr(commands, "get_settings", lambda: settings)
+    monkeypatch.setattr(commands, "server_log_path", lambda: tmp_path / "server.log")
+    monkeypatch.delenv("LOG_FILE", raising=False)
+    monkeypatch.setattr(commands, "configure_logging", configure_logging_stub)
+    monkeypatch.setattr(commands.logger, "add", logger_add_stub)
+    return settings
+
+
+class _LateStartupErrorSupervisor(_Supervisor):
+    """Supervisor whose startup error appears after a short delay."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.status = "Starting"
+        threading.Timer(
+            0.05,
+            lambda: setattr(
+                self,
+                "_startup_error",
+                OSError(errno.EADDRINUSE, "address already in use"),
+            ),
+        ).start()
+
+
+def test_tui_polls_for_late_startup_error_instead_of_one_shot_sleep(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _ = _log_setup_stubs(monkeypatch, tmp_path)
+
+    def supervisor_stub(*args: object, **kwargs: object) -> _LateStartupErrorSupervisor:
+        return _LateStartupErrorSupervisor()
+
+    monkeypatch.setattr(commands, "ServerSupervisor", supervisor_stub)
+    monkeypatch.setattr(server_tui, "FCCDashboard", _null_dashboard)
+    monkeypatch.setattr(commands, "_external_fcc_status", _no_external_status)
+
+    run_terminal_ui = commands._run_with_terminal_ui
+    with pytest.raises(OSError) as exc_info:
+        run_terminal_ui(console_logging=False)
+
+    assert exc_info.value.errno == errno.EADDRINUSE
+
+
+def test_tui_attaches_to_external_owner_after_startup_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings = _log_setup_stubs(monkeypatch, tmp_path)
+    attached: list[object] = []
+
+    supervisor = _LateStartupErrorSupervisor()
+    monkeypatch.setattr(
+        commands, "ServerSupervisor", _stub_server_supervisor(supervisor)
+    )
+
+    def run_attached_terminal_ui_stub(current_settings: object) -> None:
+        attached.append(current_settings)
+
+    monkeypatch.setattr(
+        commands, "_run_attached_terminal_ui", run_attached_terminal_ui_stub
+    )
+    monkeypatch.setattr(commands, "_external_fcc_status", _external_status_running)
+    monkeypatch.setattr(server_tui, "FCCDashboard", _null_dashboard)
+
+    run_terminal_ui = commands._run_with_terminal_ui
+    run_terminal_ui(console_logging=False)
+
+    assert attached == [settings]
+
+
+class _StopSpySupervisor(_Supervisor):
+    def __init__(self) -> None:
+        super().__init__()
+        self.stop_calls = 0
+        self.join_timeouts: list[float | None] = []
+
+    @override
+    def stop(self) -> None:
+        self.stop_calls += 1
+        self.stop_event.set()
+
+    @override
+    def join(self, timeout: float | None = None) -> bool:
+        self.join_timeouts.append(timeout)
+        return True
+
+
+def test_tui_stops_server_when_dashboard_exits_without_stopping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _ = _log_setup_stubs(monkeypatch, tmp_path)
+
+    supervisor = _StopSpySupervisor()
+    monkeypatch.setattr(
+        commands, "ServerSupervisor", _stub_server_supervisor(supervisor)
+    )
+    monkeypatch.setattr(server_tui, "FCCDashboard", _null_dashboard)
+    monkeypatch.setattr(commands, "_external_fcc_status", _no_external_status)
+
+    run_terminal_ui = commands._run_with_terminal_ui
+    run_terminal_ui(console_logging=False)
+
+    assert supervisor.stop_calls == 1
+    assert len(supervisor.join_timeouts) == 1
+    timeout = supervisor.join_timeouts[0]
+    assert timeout is not None and timeout > 0
 
 
 # -- pure render helpers ------------------------------------------------------

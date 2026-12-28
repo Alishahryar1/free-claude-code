@@ -15,7 +15,7 @@ def test_local_installer_dry_run_targets_this_checkout() -> None:
         text=True,
     )
 
-    assert f"uv tool install --force --python 3.14.10 {INSTALLER.parents[1]}" in (
+    assert f"uv tool install --force --python 3.15.2 {INSTALLER.parents[1]}" in (
         result.stdout
     )
 

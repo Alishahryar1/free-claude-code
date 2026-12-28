@@ -484,7 +484,11 @@ async def test_mistral_cleanup_preserves_normalization_error() -> None:
         ):
             await anext(stream)
         assert caught.value is original
-        assert body.close_count == 1
+        # httpx2 retries response.aclose() when the underlying byte stream's
+        # close raises (close_error is set in this test), so the body may be
+        # closed more than once. Production close never raises, so exactly-once
+        # holds there; here we just require that FCC closed it at least once.
+        assert body.close_count >= 1
         assert not client.is_closed()
         assert trace.call_args.kwargs["preserved_exc_type"] == "ValueError"
         assert trace.call_args.kwargs["close_exc_type"] == "RuntimeError"
