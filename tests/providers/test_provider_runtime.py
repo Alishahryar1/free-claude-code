@@ -18,6 +18,7 @@ from free_claude_code.config.provider_catalog import (
     ATLASCLOUD_DEFAULT_BASE,
     BEDROCK_DEFAULT_BASE,
     CHEAPERINFERENCE_DEFAULT_BASE,
+    CHEAPESTINFERENCE_DEFAULT_BASE,
     CHUTES_DEFAULT_BASE,
     CLINE_DEFAULT_BASE,
     COHERE_DEFAULT_BASE,
@@ -107,6 +108,7 @@ _BASE_ENV: dict[str, object] = {
     "NEBIUS_API_KEY": "test_nebius_key",
     "SCW_SECRET_KEY": "test_scw_key",
     "OPPER_API_KEY": "test_opper_key",
+    "CHEAPESTINFERENCE_API_KEY": "test_cheapestinference_key",
     "CHUTES_API_KEY": "test_chutes_key",
     "FEATHERLESS_API_KEY": "test_featherless_key",
     "MISTRAL_API_KEY": "test_mistral_key",
@@ -642,6 +644,32 @@ async def test_opper_provider_config_uses_key_base_and_proxy() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cheapestinference_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["cheapestinference"]
+    settings = _make_settings(
+        CHEAPESTINFERENCE_API_KEY="cheapestinference-token",
+        CHEAPESTINFERENCE_PROXY="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "cheapestinference",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "Cheapestinference"
+    assert descriptor.credential_env == "CHEAPESTINFERENCE_API_KEY"
+    assert descriptor.credential_url == "https://cheapestinference.com/"
+    assert descriptor.base_url_env is None
+    assert config.api_key == "cheapestinference-token"
+    assert config.base_url == CHEAPESTINFERENCE_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+@pytest.mark.asyncio
 async def test_chutes_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["chutes"]
     settings = _make_settings(
@@ -1128,6 +1156,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "nebius": OpenAIChatProvider,
         "scaleway": OpenAIChatProvider,
         "opper": OpenAIChatProvider,
+        "cheapestinference": OpenAIChatProvider,
         "chutes": OpenAIChatProvider,
         "featherless": OpenAIChatProvider,
         "azure_openai": OpenAIChatProvider,

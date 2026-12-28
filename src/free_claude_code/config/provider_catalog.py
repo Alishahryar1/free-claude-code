@@ -97,6 +97,8 @@ ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
 OPPER_DEFAULT_BASE = "https://api.opper.ai/v3/compat"
+# Cheapestinference OpenAI-compatible flat-rate subscription gateway.
+CHEAPESTINFERENCE_DEFAULT_BASE = "https://api.cheapestinference.com/v1"
 # Agnes AI OpenAI-compatible Chat Completions API.
 AGNES_DEFAULT_BASE = "https://apihub.agnes-ai.com/v1"
 # ZenMux OpenAI-compatible Chat Completions gateway.
@@ -785,6 +787,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://platform.opper.ai/",
         default_base_url=OPPER_DEFAULT_BASE,
         proxy_env="OPPER_PROXY",
+    ),
+    "cheapestinference": ProviderDescriptor(
+        provider_id="cheapestinference",
+        display_name="Cheapestinference",
+        website_url="https://cheapestinference.com/",
+        logo_filename="cheapestinference.svg",
+        credential_env="CHEAPESTINFERENCE_API_KEY",
+        credential_url="https://cheapestinference.com/",
+        default_base_url=CHEAPESTINFERENCE_DEFAULT_BASE,
+        proxy_env="CHEAPESTINFERENCE_PROXY",
     ),
     "ollama_cloud": ProviderDescriptor(
         provider_id="ollama_cloud",
