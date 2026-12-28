@@ -231,6 +231,18 @@ async def test_documented_probe_acceptance_and_rejection(
             validation.CredentialStatus.UNVERIFIED,
         ),
         (
+            "anthropic",
+            200,
+            {"error": {}, "data": [{"id": "partial"}], "has_more": False},
+            validation.CredentialStatus.UNVERIFIED,
+        ),
+        (
+            "opper",
+            200,
+            {"error": {}, "data": [{"id": "partial"}]},
+            validation.CredentialStatus.UNVERIFIED,
+        ),
+        (
             "groq",
             200,
             {"error": None, "data": []},

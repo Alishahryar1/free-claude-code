@@ -14,6 +14,7 @@ from free_claude_code.providers.admission import (
 from free_claude_code.providers.model_listing import (
     ModelListResponseError,
     extract_openai_model_infos,
+    model_list_has_error,
 )
 
 
@@ -56,6 +57,7 @@ async def list_messages_models(
         )
         if (
             not isinstance(page, dict)
+            or model_list_has_error(page)
             or not isinstance(page.get("has_more"), bool)
             or not isinstance(page.get("data"), list)
         ):

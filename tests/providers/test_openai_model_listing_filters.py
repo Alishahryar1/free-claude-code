@@ -13,10 +13,11 @@ from free_claude_code.providers.model_listing import (
 )
 
 
-def test_top_level_error_rejects_partial_model_list() -> None:
+@pytest.mark.parametrize("error", [{"message": "upstream detail"}, {}, [], 0])
+def test_top_level_error_rejects_partial_model_list(error: object) -> None:
     with pytest.raises(ModelListResponseError, match="top-level error") as exc:
         _ = extract_openai_model_infos(
-            {"error": {"message": "upstream detail"}, "data": [{"id": "partial"}]},
+            {"error": error, "data": [{"id": "partial"}]},
             provider_name="TEST",
         )
 

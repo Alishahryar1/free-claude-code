@@ -458,6 +458,40 @@ async def test_native_model_discovery_follows_pages_and_keeps_native_names(
 
 
 @pytest.mark.asyncio
+async def test_native_model_discovery_rejects_an_error_on_a_later_page() -> None:
+    requests: list[httpx.Request] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        first_page = "pageToken" not in request.url.params
+        model = {
+            "name": "models/first" if first_page else "models/second",
+            "supportedGenerationMethods": ["generateContent"],
+        }
+        if first_page:
+            return httpx.Response(
+                200, json={"models": [model], "error": None, "nextPageToken": "second"}
+            )
+        return httpx.Response(
+            200, json={"models": [model], "error": {"message": "private details"}}
+        )
+
+    provider = GeminiProvider(
+        make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
+        admission=immediate_admission(),
+        transport=httpx.MockTransport(reply),
+    )
+    try:
+        with pytest.raises(ValueError) as caught:
+            await provider.list_model_infos()
+        assert str(caught.value) == "Gemini model discovery returned an invalid catalog"
+        assert len(requests) == 2
+        assert requests[1].url.params["pageToken"] == "second"
+    finally:
+        await provider.cleanup()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("reasoning", "expected"),
     [

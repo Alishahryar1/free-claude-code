@@ -8,7 +8,7 @@ import pytest
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import (
     ReasoningCapability,
@@ -65,6 +65,8 @@ def test_metadata_uses_advertised_types_and_efforts_without_name_inference() -> 
 @pytest.mark.parametrize(
     "bad_page",
     [
+        [],
+        {"error": "unavailable", "data": [{"id": "partial"}], "has_more": False},
         {"data": [], "has_more": True, "last_id": "old"},
         {"data": [{"id": "old"}], "has_more": True, "last_id": "old"},
         {"data": [], "has_more": "false"},
@@ -73,7 +75,7 @@ def test_metadata_uses_advertised_types_and_efforts_without_name_inference() -> 
     ],
 )
 async def test_malformed_refresh_never_publishes_a_partial_catalog(
-    bad_page: JsonObject,
+    bad_page: JsonValue,
 ) -> None:
     refresh = False
     calls = []
@@ -98,6 +100,39 @@ async def test_malformed_refresh_never_publishes_a_partial_catalog(
             await p.list_model_infos()
         assert await p.model_record("old") is before
         assert len(calls) <= 3
+    finally:
+        await p.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_error_on_later_page_preserves_the_previous_model_record() -> None:
+    pages: list[JsonObject] = [
+        {"data": [{"id": "old"}], "has_more": False},
+        {
+            "error": None,
+            "data": [{"id": "new"}],
+            "has_more": True,
+            "last_id": "new",
+        },
+        {"error": {"message": "private detail"}, "data": [], "has_more": False},
+    ]
+    calls: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        assert request.headers["anthropic-workspace-id"] == "wrkspc_test"
+        return httpx.Response(200, json=pages.pop(0))
+
+    p = provider(handle)
+    try:
+        await p.list_model_infos()
+        before = await p.model_record("old")
+        with pytest.raises(ModelListResponseError) as exc:
+            await p.list_model_infos()
+        assert "private detail" not in str(exc.value)
+        assert await p.model_record("old") is before
+        assert len(calls) == 3
+        assert calls[2].url.params["after_id"] == "new"
     finally:
         await p.cleanup()
 

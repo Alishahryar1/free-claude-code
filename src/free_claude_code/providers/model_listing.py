@@ -291,8 +291,9 @@ def reasoning_capability_from_options(options: object) -> ReasoningCapability:
 
 
 def model_list_has_error(payload: object) -> bool:
-    """A successful HTTP response can carry an error alongside partial results."""
-    return bool(wire_field(payload, "error"))
+    """An empty error object still marks a partial or failed listing."""
+    error = wire_field(payload, "error")
+    return error is not None and error is not False and error != ""
 
 
 def model_list_items(
