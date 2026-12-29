@@ -3,12 +3,11 @@
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from free_claude_code.config.nim import NimSettings
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.async_iterators import AsyncCloseable
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.providers.admission import ProviderOperationKind
@@ -17,11 +16,15 @@ from free_claude_code.providers.http import (
     close_provider_stream,
 )
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from tests.assertions import cancel_and_assert_cancelled
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    scripted_chat,
+    sdk_chat_chunk,
 )
 
 
@@ -54,7 +57,7 @@ class _FailingStream(SDKStreamDouble[object]):
 def _chunk(*, content: str | None = None, finish_reason: str | None = None) -> object:
     delta = MagicMock(content=content, tool_calls=None, reasoning_content=None)
     choice = MagicMock(delta=delta, finish_reason=finish_reason)
-    return MagicMock(choices=[choice], usage=None)
+    return sdk_chat_chunk(MagicMock(choices=[choice], usage=None))
 
 
 def _provider() -> NvidiaNimProvider:
@@ -62,49 +65,36 @@ def _provider() -> NvidiaNimProvider:
         make_provider_config(
             api_key="test_key",
             base_url="https://test.api.nvidia.com/v1",
-            rate_limit=10,
-            rate_window=60,
         ),
-        nim_settings=NimSettings(),
         admission=immediate_admission(),
     )
 
 
 @pytest.mark.asyncio
-async def test_committed_provider_failure_closes_block_then_raises_canonical_value() -> (
-    None
-):
-    provider = _provider()
+async def test_provider_failure_preserves_text_and_raises_canonical_value() -> None:
     request = make_messages_request(
         "test-model",
         messages=[],
         max_tokens=32,
     )
-    # Crossing the recovery buffer's byte threshold makes the content block
-    # downstream-visible before the failure, so its close prelude must escape.
+    # A source failure preserves emitted text without inventing a successful close.
     stream = _FailingStream(
         [_chunk(content="x" * 65_536)],
         RuntimeError("connection lost after commit"),
     )
     emitted: deque[str] = deque()
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream,
-        ),
-        pytest.raises(ExecutionFailure) as exc_info,
-    ):
-        async for event in provider.stream_messages(
-            request,
-            request_id="req_committed_failure",
-        ):
-            emitted.append(event)
+    async with scripted_chat(_provider) as (provider, create):
+        create.return_value = stream
+        with pytest.raises(ExecutionFailure) as exc_info:
+            async for event in provider.stream_messages(
+                request,
+                provider_call(request.model, request_id="req_committed_failure"),
+            ):
+                emitted.extend(event.frames)
 
     events = parse_sse_text("".join(emitted))
-    assert [event.event for event in events][-1] == "content_block_stop"
+    assert [event.event for event in events][-1] == "content_block_delta"
     assert not any(event.event in {"error", "message_stop"} for event in events)
     assert exc_info.value.kind is FailureKind.UPSTREAM
     assert exc_info.value.status_code == 502
@@ -115,7 +105,6 @@ async def test_committed_provider_failure_closes_block_then_raises_canonical_val
 
 @pytest.mark.asyncio
 async def test_openai_stream_close_failure_cannot_mask_execution_failure() -> None:
-    provider = _provider()
     request = make_messages_request(
         "test-model",
         messages=[],
@@ -127,23 +116,20 @@ async def test_openai_stream_close_failure_cannot_mask_execution_failure() -> No
         close_error=RuntimeError("cleanup api_key=SECRET"),
     )
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream,
-        ),
-        patch("free_claude_code.providers.http.trace_event") as trace_event,
-        pytest.raises(ExecutionFailure) as exc_info,
-    ):
-        [
-            event
-            async for event in provider.stream_messages(
-                request,
-                request_id="req_close_failure",
-            )
-        ]
+    async with scripted_chat(_provider) as (provider, create):
+        create.return_value = stream
+        with (
+            patch("free_claude_code.providers.http.trace_event") as trace_event,
+            pytest.raises(ExecutionFailure) as exc_info,
+        ):
+            [
+                frame
+                async for event in provider.stream_messages(
+                    request,
+                    provider_call(request.model, request_id="req_close_failure"),
+                )
+                for frame in event.frames
+            ]
 
     assert stream.close_calls == 1
     assert exc_info.value.status_code == 502
@@ -254,7 +240,6 @@ async def test_attempt_scope_releases_attempt_when_resource_close_fails(
 async def test_completed_stream_close_failure_preserves_success_lifecycle(
     close_error: BaseException,
 ) -> None:
-    provider = _provider()
     request = make_messages_request(
         "test-model",
         messages=[],
@@ -266,22 +251,19 @@ async def test_completed_stream_close_failure_preserves_success_lifecycle(
         close_error=close_error,
     )
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream,
-        ),
-        patch("free_claude_code.providers.http.trace_event") as trace_event,
-    ):
-        emitted = [
-            event
-            async for event in provider.stream_messages(
-                request,
-                request_id="req_successful_close_failure",
-            )
-        ]
+    async with scripted_chat(_provider) as (provider, create):
+        create.return_value = stream
+        with patch("free_claude_code.providers.http.trace_event") as trace_event:
+            emitted = [
+                frame
+                async for event in provider.stream_messages(
+                    request,
+                    provider_call(
+                        request.model, request_id="req_successful_close_failure"
+                    ),
+                )
+                for frame in event.frames
+            ]
 
     events = parse_sse_text("".join(emitted))
     assert events[-1].event == "message_stop"
@@ -323,9 +305,7 @@ async def test_caller_cancellation_during_stream_close_propagates() -> None:
             )
         )
         await asyncio.wait_for(stream.started.wait(), timeout=1)
-        close_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await close_task
+        await cancel_and_assert_cancelled(close_task)
 
     assert stream.close_calls == 1
     trace_event.assert_not_called()
@@ -333,7 +313,6 @@ async def test_caller_cancellation_during_stream_close_propagates() -> None:
 
 @pytest.mark.asyncio
 async def test_closing_public_openai_stream_closes_raw_stream_once() -> None:
-    provider = _provider()
     request = make_messages_request(
         "test-model",
         messages=[],
@@ -347,13 +326,11 @@ async def test_closing_public_openai_stream_closes_raw_stream_once() -> None:
         None,
     )
 
-    with patch.object(
-        provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=raw_stream,
-    ):
-        stream = provider.stream_messages(request, request_id="req_early_close")
+    async with scripted_chat(_provider) as (provider, create):
+        create.return_value = raw_stream
+        stream = provider.stream_messages(
+            request, provider_call(request.model, request_id="req_early_close")
+        )
         await anext(stream)
         assert isinstance(stream, AsyncCloseable)
         await stream.aclose()

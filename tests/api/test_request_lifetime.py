@@ -2,53 +2,35 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from typing import cast
 
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from free_claude_code.api.app import create_app
-from free_claude_code.api.ports import AdminRuntimePort, ApiServices
+from free_claude_code.api.dependencies import app_services
 from free_claude_code.api.request_lifetime import (
     ClientRequestLifetimeMiddleware,
 )
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import (
+    ProviderCall,
     ProviderPort,
     RequestRuntimeLease,
     RequestRuntimePort,
-    TaskController,
 )
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import MessagesRequest
 from free_claude_code.core.anthropic.streaming import format_sse_event
+from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.gemini.response import GeminiOutput
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import ReasoningPolicy
-from tests.web_tools_support import StubWebToolsClient
-
-
-def _http_scope(
-    path: str = "/v1/messages",
-    *,
-    method: str = "POST",
-) -> Scope:
-    return cast(
-        Scope,
-        {
-            "type": "http",
-            "asgi": {"version": "3.0", "spec_version": "2.4"},
-            "http_version": "1.1",
-            "method": method,
-            "scheme": "http",
-            "path": path,
-            "raw_path": path.encode(),
-            "query_string": b"",
-            "headers": [],
-            "client": None,
-            "server": None,
-        },
-    )
+from free_claude_code.core.stream_output import StreamOutput
+from tests.api.asgi_support import http_scope
+from tests.api.support import create_test_app
+from tests.assertions import cancel_pending
 
 
 async def _unused_send(_message: Message) -> None:
@@ -59,10 +41,10 @@ async def _unused_send(_message: Message) -> None:
 @pytest.mark.parametrize(
     "scope",
     [
-        _http_scope("/health"),
-        _http_scope("/v1/messages", method="OPTIONS"),
-        _http_scope("/admin/api/code/sessions/session/turns"),
-        _http_scope("/admin/api/code/sessions/session/stop"),
+        http_scope("/health"),
+        http_scope("/v1/messages", method="OPTIONS"),
+        http_scope("/admin/api/code/sessions/session/turns"),
+        http_scope("/admin/api/code/sessions/session/stop"),
         cast(Scope, {"type": "lifespan", "asgi": {"version": "3.0"}}),
     ],
 )
@@ -135,7 +117,7 @@ async def test_request_body_frames_are_relayed_once_in_order(path: str) -> None:
         received.append(await app_receive())
 
     await ClientRequestLifetimeMiddleware(cast(ASGIApp, app))(
-        _http_scope(path),
+        http_scope(path),
         receive,
         _unused_send,
     )
@@ -165,7 +147,7 @@ async def test_receive_pump_buffers_only_a_bounded_number_of_frames() -> None:
 
     request = asyncio.create_task(
         ClientRequestLifetimeMiddleware(cast(ASGIApp, app))(
-            _http_scope(),
+            http_scope(),
             receive,
             _unused_send,
         )
@@ -215,7 +197,7 @@ async def _run_disconnect_scenario(
 
     request = asyncio.create_task(
         ClientRequestLifetimeMiddleware(app)(
-            _http_scope(path),
+            http_scope(path),
             receive,
             send,
         )
@@ -311,7 +293,7 @@ async def test_application_error_wins_and_receive_pump_is_closed() -> None:
 
     with pytest.raises(RuntimeError, match="application failed"):
         await ClientRequestLifetimeMiddleware(cast(ASGIApp, app))(
-            _http_scope(),
+            http_scope(),
             receive,
             _unused_send,
         )
@@ -334,7 +316,7 @@ async def test_receive_error_cancels_application_and_is_preserved() -> None:
 
     with pytest.raises(RuntimeError, match="receive failed"):
         await ClientRequestLifetimeMiddleware(cast(ASGIApp, app))(
-            _http_scope(),
+            http_scope(),
             receive,
             _unused_send,
         )
@@ -373,7 +355,7 @@ async def test_outer_cancellation_drains_both_owned_tasks() -> None:
 
     request = asyncio.create_task(
         ClientRequestLifetimeMiddleware(cast(ASGIApp, app))(
-            _http_scope(),
+            http_scope(),
             receive,
             _unused_send,
         )
@@ -381,10 +363,10 @@ async def test_outer_cancellation_drains_both_owned_tasks() -> None:
     await app_started.wait()
     await receive_started.wait()
 
-    request.cancel()
+    cancel_pending(request)
     await app_cleanup_started.wait()
     await receive_cleanup_started.wait()
-    request.cancel()
+    cancel_pending(request)
     allow_cleanup.set()
     with pytest.raises(asyncio.CancelledError):
         await request
@@ -400,42 +382,39 @@ class _ControlledProvider:
         self.closed = asyncio.Event()
         self.request_ids: list[str] = []
 
-    async def stream_messages(
-        self,
-        _request: MessagesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-    ) -> AsyncIterator[str]:
-        del input_tokens, response_model, reasoning
-        self.request_ids.append(request_id)
+    async def stream_gemini(
+        self, _request: GeminiRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        self.request_ids.append(call.request_id)
         try:
             for chunk in self._chunks:
-                yield chunk
+                yield StreamOutput((chunk,))
+            self.blocked.set()
+            await asyncio.Event().wait()
+        finally:
+            self.closed.set()
+
+    async def stream_messages(
+        self, _request: MessagesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        pass
+        self.request_ids.append(call.request_id)
+        try:
+            for chunk in self._chunks:
+                yield StreamOutput((chunk,))
             self.blocked.set()
             await asyncio.Event().wait()
         finally:
             self.closed.set()
 
     async def stream_responses(
-        self,
-        _request: OpenAIResponsesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-    ) -> AsyncIterator[str]:
-        del input_tokens, response_model, reasoning
-        self.request_ids.append(request_id)
+        self, _request: OpenAIResponsesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        pass
+        self.request_ids.append(call.request_id)
         try:
             for chunk in self._chunks:
-                yield chunk
+                yield StreamOutput((chunk,))
             self.blocked.set()
             await asyncio.Event().wait()
         finally:
@@ -456,11 +435,13 @@ class _Lease:
     def model_info(self, provider_id: str, model_id: str) -> ProviderModelInfo | None:
         return None
 
-    def is_provider_cached(self, provider_id: str) -> bool:
+    def is_provider_cached(self, provider_id: str, api_key_number: int = 1) -> bool:
         del provider_id
         return True
 
-    async def resolve_provider(self, provider_id: str) -> ProviderPort:
+    async def resolve_provider(
+        self, provider_id: str, api_key_number: int = 1
+    ) -> ProviderPort:
         assert provider_id == "nvidia_nim"
         return self._provider
 
@@ -510,7 +491,7 @@ def _message_start() -> str:
 
 
 def _response_created() -> str:
-    payload = {
+    payload: JsonObject = {
         "type": "response.created",
         "sequence_number": 0,
         "response": {
@@ -554,19 +535,17 @@ async def _disconnect_real_app(
     payload: dict[str, object],
     provider: _ControlledProvider,
 ) -> tuple[list[Message], _Lease]:
-    settings = Settings(provider_progress_timeout=60.0)
+    settings = Settings()
     lease = _Lease(settings, cast(ProviderPort, provider))
     requests = _Requests(lease)
-    app = create_app(
-        ApiServices(
-            requests=cast(RequestRuntimePort, requests),
-            admin=cast(AdminRuntimePort, object()),
-            tasks=cast(TaskController, object()),
-            web_tools=StubWebToolsClient(),
-        )
+    app = create_test_app(settings)
+    app.state.services = replace(
+        app_services(app), requests=cast(RequestRuntimePort, requests)
     )
     body = json.dumps(payload).encode()
-    scope = _http_scope(path)
+    route, _, query = path.partition("?")
+    scope = http_scope(route)
+    scope["query_string"] = query.encode()
     scope["headers"] = [
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode()),
@@ -617,6 +596,36 @@ def _responses_payload() -> dict[str, object]:
         "max_output_tokens": 32,
         "stream": True,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "part",
+    [
+        None,
+        {"text": "partial"},
+        {"functionCall": {"id": "a", "name": "read", "args": {}}},
+    ],
+)
+async def test_real_gemini_disconnect_closes_provider_and_lease(
+    streaming: bool, part: JsonObject | None
+) -> None:
+    output = GeminiOutput("lifetime", "public", include_thoughts=False)
+    provider = _ControlledProvider(tuple(output.part(part)) if part is not None else ())
+    suffix = "streamGenerateContent?alt=sse" if streaming else "generateContent"
+    sent, lease = await _disconnect_real_app(
+        path=f"/v1beta/models/public:{suffix}",
+        payload={"contents": [{"parts": [{"text": "hello"}]}]},
+        provider=provider,
+    )
+    assert lease.release_calls == 1
+    assert provider.closed.is_set()
+    if not streaming or part is None:
+        assert sent == []
+    else:
+        raw = b"".join(item.get("body", b"") for item in sent)
+        assert b'"error"' not in raw and b'"finishReason"' not in raw
 
 
 @pytest.mark.asyncio

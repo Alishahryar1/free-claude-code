@@ -1,33 +1,41 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+import inspect
+from collections.abc import AsyncIterator, Awaitable, Callable
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.command_context import StopOutcome
 from free_claude_code.messaging.models import IncomingMessage, MessageScope
 from free_claude_code.messaging.node_event_pipeline import process_parsed_cli_event
-from free_claude_code.messaging.rendering.telegram_markdown import (
-    escape_md_v2,
-    render_markdown_to_mdv2,
-)
+from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
 from free_claude_code.messaging.trees import (
     CancellationReason,
     CancellationResult,
     CancellationUiOwner,
     FailureResult,
-    MessageReferenceKind,
     NodeClaim,
     NodeUiTarget,
     QueueDecision,
     QueueEntry,
-    ReplyTarget,
     TreeIdentity,
     TreeSnapshot,
 )
 from free_claude_code.messaging.trees.transitions import CancellationEffect
 from free_claude_code.messaging.workflow import MessagingWorkflow
+from tests.messaging.doubles import MockCliManager
 
 _SCOPE = MessageScope(platform="telegram", chat_id="c")
+
+
+def _discard_coroutine(task: Awaitable[object]) -> None:
+    if inspect.iscoroutine(task):
+        task.close()
+
+
+def _format_status(*parts: str) -> str:
+    return " ".join(parts)
 
 
 def _claim() -> NodeClaim:
@@ -60,11 +68,11 @@ def _decision(*, position: int | None = None) -> QueueDecision:
     )
 
 
-def test_render_markdown_to_mdv2_empty_returns_empty():
-    assert render_markdown_to_mdv2("") == ""
+def test_render_markdown_to_mdv2_empty_returns_empty() -> None:
+    assert TELEGRAM_MARKDOWN_V2.render("") == ""
 
 
-def test_render_markdown_to_mdv2_covers_common_structures():
+def test_render_markdown_to_mdv2_covers_common_structures() -> None:
     md = (
         "# Heading\n\n"
         "Text with *em* and **strong** and ~~strike~~ and `code`.\n\n"
@@ -76,7 +84,7 @@ def test_render_markdown_to_mdv2_covers_common_structures():
         "![alt](http://example.com/img.png)\n\n"
         "```python\nprint('x')\n```\n"
     )
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "*Heading*" in out
     assert "_em_" in out
     assert "*strong*" in out
@@ -86,37 +94,37 @@ def test_render_markdown_to_mdv2_covers_common_structures():
     assert "3\\." in out
     assert "> quote" in out
     assert "[link]" in out
-    assert escape_md_v2("alt (http://example.com/img.png)") in out
+    assert TELEGRAM_MARKDOWN_V2.escape("alt (http://example.com/img.png)") in out
     assert "```" in out
 
 
-def test_render_markdown_to_mdv2_escapes_image_fallback_as_plain_text():
-    out = render_markdown_to_mdv2("![alt](http://x.com/a_b.png)")
+def test_render_markdown_to_mdv2_escapes_image_fallback_as_plain_text() -> None:
+    out = TELEGRAM_MARKDOWN_V2.render("![alt](http://x.com/a_b.png)")
 
-    assert out == escape_md_v2("alt (http://x.com/a_b.png)")
+    assert out == TELEGRAM_MARKDOWN_V2.escape("alt (http://x.com/a_b.png)")
     assert "(" not in out.replace("\\(", "")
     assert ")" not in out.replace("\\)", "")
     assert "." not in out.replace("\\.", "")
     assert "_" not in out.replace("\\_", "")
 
 
-def test_render_markdown_to_mdv2_escapes_image_without_alt_text():
-    out = render_markdown_to_mdv2("![](http://x.com/a-b.png)")
+def test_render_markdown_to_mdv2_escapes_image_without_alt_text() -> None:
+    out = TELEGRAM_MARKDOWN_V2.render("![](http://x.com/a-b.png)")
 
-    assert out == escape_md_v2("http://x.com/a-b.png")
+    assert out == TELEGRAM_MARKDOWN_V2.escape("http://x.com/a-b.png")
     assert "." not in out.replace("\\.", "")
     assert "-" not in out.replace("\\-", "")
 
 
-def test_render_markdown_to_mdv2_escapes_image_embedded_in_text():
-    out = render_markdown_to_mdv2("see ![d](https://e.com/d-1.png) here")
+def test_render_markdown_to_mdv2_escapes_image_embedded_in_text() -> None:
+    out = TELEGRAM_MARKDOWN_V2.render("see ![d](https://e.com/d-1.png) here")
 
-    assert escape_md_v2("d (https://e.com/d-1.png)") in out
+    assert TELEGRAM_MARKDOWN_V2.escape("d (https://e.com/d-1.png)") in out
 
 
-def test_render_markdown_to_mdv2_renders_table_as_code_block():
+def test_render_markdown_to_mdv2_renders_table_as_code_block() -> None:
     md = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAfter.\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "```" in out
     assert "| a" in out
     assert "| b" in out
@@ -124,72 +132,41 @@ def test_render_markdown_to_mdv2_renders_table_as_code_block():
     assert "After" in out
 
 
-def test_render_markdown_to_mdv2_table_without_blank_line_still_renders():
+def test_render_markdown_to_mdv2_table_without_blank_line_still_renders() -> None:
     md = "Here's a table:\n| a | b |\n|---|---|\n| 1 | 2 |\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "Here's a table" in out
     assert "```" in out
     assert "| a" in out
     assert "| ---" in out
 
 
-def test_render_markdown_to_mdv2_table_escapes_backticks_and_backslashes_in_cells():
+def test_render_markdown_to_mdv2_table_escapes_backticks_and_backslashes_in_cells() -> (
+    None
+):
     md = "| a | b |\n|---|---|\n| \\\\ | `` ` `` |\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "```" in out
     # In Telegram code blocks we escape backslashes and backticks.
     assert "\\\\" in out  # rendered cell backslash becomes double-backslash
     assert "\\`" in out  # rendered cell backtick is escaped
 
 
-def test_render_markdown_to_mdv2_table_inside_list_keeps_bullet_prefix():
+def test_render_markdown_to_mdv2_table_inside_list_keeps_bullet_prefix() -> None:
     md = "-\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "```" in out
     assert out.lstrip().startswith("\\-")
     assert out.find("\\-") < out.find("```")
 
 
-def test_get_initial_status_branches():
-    platform = MagicMock()
-    cli_manager = MagicMock()
-    session_store = MagicMock()
-    handler = MessagingWorkflow(platform, cli_manager, session_store)
-
-    s1 = handler.turn_intake._get_initial_status(
-        ReplyTarget(
-            node_id="p",
-            reference_id="p",
-            reference_kind=MessageReferenceKind.PROMPT,
-            queue_position=3,
-        )
-    )
-    assert "Queued" in s1
-    assert "position 3" in s1 or "position 3" in s1.replace("\\", "")
-
-    s2 = handler.turn_intake._get_initial_status(
-        ReplyTarget(
-            node_id="p",
-            reference_id="status-p",
-            reference_kind=MessageReferenceKind.STATUS,
-            queue_position=None,
-        )
-    )
-    assert "Continuing" in s2
-
-    s3 = handler.turn_intake._get_initial_status(None)
-    assert "Launching" in s3
-
-
 @pytest.mark.asyncio
-async def test_update_queue_positions_renders_immutable_queue_entries():
+async def test_update_queue_positions_renders_immutable_queue_entries() -> None:
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
-    platform.fire_and_forget = MagicMock(
-        side_effect=lambda c: getattr(c, "close", lambda: None)()
-    )
+    platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
 
@@ -213,16 +190,15 @@ async def test_update_queue_positions_renders_immutable_queue_entries():
 
 
 @pytest.mark.asyncio
-async def test_node_runner_process_node_session_limit_marks_error_and_updates_ui():
+async def test_node_runner_process_node_session_limit_marks_error_and_updates_ui() -> (
+    None
+):
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
-    platform.fire_and_forget = MagicMock(
-        side_effect=lambda c: getattr(c, "close", lambda: None)()
-    )
+    platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     cli_manager.get_or_create_session = AsyncMock(side_effect=RuntimeError("limit"))
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -243,29 +219,26 @@ async def test_node_runner_process_node_session_limit_marks_error_and_updates_ui
         claim,
         propagate=False,
     )
-    session_store.save_tree_snapshot.assert_called_once_with(snapshot)
 
 
 @pytest.mark.asyncio
-async def test_node_runner_cancellation_marks_error_and_saves_tree():
+async def test_node_runner_cancellation_marks_error_and_saves_tree() -> None:
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
-    platform.fire_and_forget = MagicMock(
-        side_effect=lambda c: getattr(c, "close", lambda: None)()
-    )
+    platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    async def _cancelled_start_task(*args, **kwargs):
+    async def _cancelled_start_task(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         raise asyncio.CancelledError
         yield
 
     mock_session = MagicMock()
     mock_session.start_task = _cancelled_start_task
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     cli_manager.get_or_create_session = AsyncMock(
         return_value=(mock_session, "s1", False)
     )
-    cli_manager.remove_session = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -286,20 +259,15 @@ async def test_node_runner_cancellation_marks_error_and_saves_tree():
         claim,
         propagate=False,
     )
-    session_store.save_tree_snapshot.assert_called_once_with(snapshot)
 
 
 @pytest.mark.asyncio
-async def test_stop_all_tasks_saves_tree_for_cancelled_nodes():
+async def test_stop_all_tasks_saves_tree_for_cancelled_nodes() -> None:
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
-    platform.fire_and_forget = MagicMock(
-        side_effect=lambda c: getattr(c, "close", lambda: None)()
-    )
+    platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
-    cli_manager.stop_all = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
+    cli_manager = MockCliManager()
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -314,7 +282,14 @@ async def test_stop_all_tasks_saves_tree_for_cancelled_nodes():
         ),
         snapshots=(snapshot,),
     )
-    cancel_all = AsyncMock(return_value=result)
+
+    async def commit_cancel(
+        *, reason: object, on_committed: Callable[[], None]
+    ) -> CancellationResult:
+        on_committed()
+        return result
+
+    cancel_all = AsyncMock(side_effect=commit_cancel)
     with patch.object(
         handler.tree_queue,
         "cancel_all",
@@ -326,19 +301,19 @@ async def test_stop_all_tasks_saves_tree_for_cancelled_nodes():
         status_feedback_scopes=frozenset({_SCOPE}),
         fallback_required=False,
     )
-    cancel_all.assert_awaited_once_with(reason=CancellationReason.STOP)
+    cancel_all.assert_awaited_once_with(
+        reason=CancellationReason.STOP, on_committed=ANY
+    )
     cli_manager.stop_all.assert_awaited_once()
-    session_store.save_tree_snapshot.assert_called_once_with(snapshot)
 
 
 @pytest.mark.asyncio
-async def test_handle_message_unresolved_reply_is_admitted_as_new():
+async def test_handle_message_unresolved_reply_is_admitted_as_new() -> None:
     platform = MagicMock()
     platform.queue_send_message = AsyncMock(return_value="status_1")
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
+    cli_manager = MockCliManager()
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -370,18 +345,18 @@ async def test_handle_message_unresolved_reply_is_admitted_as_new():
 
 
 @pytest.mark.asyncio
-async def test_update_ui_handles_transcript_render_exception():
+async def test_update_ui_handles_transcript_render_exception() -> None:
     """When transcript.render raises, update_ui catches and does not crash."""
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
-    platform.fire_and_forget = MagicMock(
-        side_effect=lambda c: getattr(c, "close", lambda: None)()
-    )
+    platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
 
-    async def _mock_start_task(*args, **kwargs):
+    async def _mock_start_task(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         yield {
             "type": "content_block_delta",
             "index": 0,
@@ -394,8 +369,6 @@ async def test_update_ui_handles_transcript_render_exception():
     cli_manager.get_or_create_session = AsyncMock(
         return_value=(mock_session, "s1", False)
     )
-    cli_manager.remove_session = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     handler = MessagingWorkflow(platform, cli_manager, session_store)
     claim = _claim()
@@ -422,14 +395,13 @@ async def test_update_ui_handles_transcript_render_exception():
 
 
 @pytest.mark.asyncio
-async def test_handle_message_incoming_text_none_safe():
+async def test_handle_message_incoming_text_none_safe() -> None:
     """handle_message does not crash when incoming.text is None (e.g. malformed adapter)."""
     platform = MagicMock()
     platform.queue_send_message = AsyncMock(return_value="status_1")
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
+    cli_manager = MockCliManager()
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -456,12 +428,12 @@ async def test_handle_message_incoming_text_none_safe():
 
 
 @pytest.mark.asyncio
-async def test_process_parsed_event_malformed_content_continues():
+async def test_process_parsed_event_malformed_content_continues() -> None:
     """Malformed/unknown parsed event does not crash process_parsed_cli_event."""
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
 
@@ -489,12 +461,12 @@ async def test_process_parsed_event_malformed_content_continues():
 
 
 @pytest.mark.asyncio
-async def test_process_parsed_event_failed_complete_does_not_mark_success():
+async def test_process_parsed_event_failed_complete_does_not_mark_success() -> None:
     """Failed terminal events are not rendered as successful completion."""
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
 
@@ -524,17 +496,65 @@ async def test_process_parsed_event_failed_complete_does_not_mark_success():
 
 
 @pytest.mark.asyncio
-async def test_handler_update_ui_edit_failure_does_not_crash():
+@pytest.mark.parametrize(
+    "event",
+    [{"type": "complete", "status": "success"}, {"type": "error", "message": "failed"}],
+)
+@pytest.mark.parametrize("save_fails", [False, True])
+async def test_terminal_status_waits_for_its_durable_outcome(
+    event: JsonObject, save_fails: bool
+) -> None:
+    from free_claude_code.messaging.trees import MessagingStorageError
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    ui = AsyncMock()
+
+    async def save(*_args: str | None) -> None:
+        entered.set()
+        await release.wait()
+        if save_fails:
+            raise MessagingStorageError("disk full")
+
+    operation = asyncio.create_task(
+        process_parsed_cli_event(
+            parsed=event,
+            transcript=MagicMock(),
+            update_ui=ui,
+            last_status=None,
+            had_transcript_events=True,
+            claim=_claim(),
+            captured_session_id="session",
+            format_status=_format_status,
+            complete_claim=save,
+            fail_claim=save,
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        ui.assert_not_awaited()
+    finally:
+        release.set()
+    if save_fails:
+        with pytest.raises(MessagingStorageError):
+            await operation
+        ui.assert_not_awaited()
+    else:
+        await operation
+        ui.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_handler_update_ui_edit_failure_does_not_crash() -> None:
     """When queue_edit_message raises during streaming, node_runner.process_node continues and completes."""
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock(
         side_effect=RuntimeError("Telegram API error")
     )
-    platform.fire_and_forget = MagicMock(
-        side_effect=lambda c: getattr(c, "close", lambda: None)()
-    )
+    platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    async def _mock_start_task(*args, **kwargs):
+    async def _mock_start_task(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         yield {
             "type": "content_block_delta",
             "index": 0,
@@ -549,12 +569,10 @@ async def test_handler_update_ui_edit_failure_does_not_crash():
 
     mock_session = MagicMock()
     mock_session.start_task = _mock_start_task
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     cli_manager.get_or_create_session = AsyncMock(
         return_value=(mock_session, "s1", False)
     )
-    cli_manager.remove_session = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)

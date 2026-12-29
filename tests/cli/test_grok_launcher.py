@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 @pytest.mark.parametrize(
@@ -27,7 +27,7 @@ from tests.cli.test_launcher_workflow import launch
     ],
 )
 def test_grok_connection_options_use_native_scopes(
-    args, expected, launch_capture: LaunchCapture
+    args: list[str], expected: list[str], launch_capture: LaunchCapture
 ) -> None:
     launch("grok", args)
     assert launch_capture.commands == [expected]
@@ -48,4 +48,4 @@ def test_existing_grok_process_config_is_not_replaced(
 ) -> None:
     monkeypatch.setenv(key, "user-owned-config")
     launch("grok", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []

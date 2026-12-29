@@ -1,9 +1,11 @@
 import asyncio
 import sqlite3
 import threading
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from loguru import logger
@@ -16,17 +18,23 @@ from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from free_claude_code.runtime.retired_chat import remove_retired_chat_history
+from tests.assertions import background_task
 
 
 @pytest.fixture(autouse=True)
-def _offline_discovery(monkeypatch):
+def _offline_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    def replace_start_model_list_refresh(_: object) -> None:
+        return None
+
     monkeypatch.setattr(
-        ProviderRuntimeManager, "start_model_list_refresh", lambda _: None
+        ProviderRuntimeManager,
+        "start_model_list_refresh",
+        replace_start_model_list_refresh,
     )
 
 
 @pytest.fixture
-def cleanup_logs():
+def cleanup_logs() -> Iterator[list[str]]:
     messages = []
     sink = logger.add(lambda message: messages.append(str(message)))
     try:
@@ -35,28 +43,31 @@ def cleanup_logs():
         logger.remove(sink)
 
 
-def _runtime():
+def _runtime() -> ApplicationRuntime:
     store = ManagedConfigStore()
     store.initialize()
     manager = ProviderRuntimeManager(
         store.read().settings,
-        runtime_factory=lambda snapshot: ProviderRuntime(snapshot, {}),
+        runtime_factory=lambda snapshot, admission_registry, history_cache=None: (
+            ProviderRuntime(snapshot, admission_registry, None, {})
+        ),
     )
     return ApplicationRuntime(
         manager, configuration=ConfigurationService(store), transcriber=None
     )
 
 
-async def _start_and_close(runtime=None):
-    runtime = runtime or _runtime()
+async def _start_and_close(runtime: ApplicationRuntime | None = None) -> None:
+    if runtime is None:
+        runtime = _runtime()
     try:
         await runtime.start()
-        await asyncio.gather(*runtime._startup_tasks)
+        await background_task("fcc-retired-chat-cleanup")
     finally:
         assert await runtime.close()
 
 
-def _history():
+def _history() -> tuple[Path, list[Path]]:
     directory = paths.config_dir_path() / "chat"
     directory.mkdir(parents=True)
     database = directory / "chat.db"
@@ -69,18 +80,20 @@ def _history():
             "chat_generation_segments",
             "chat_compactions",
         ):
-            connection.execute(f"CREATE TABLE {name} (saved TEXT)")
-            connection.execute(f"INSERT INTO {name} VALUES (?)", ("old private data",))
+            connection.execute(f"CREATE TABLE {name} (saved TEXT)").close()
+            connection.execute(
+                f"INSERT INTO {name} VALUES (?)", ("old private data",)
+            ).close()
     owned = [database]
     for suffix in ("-wal", "-shm", "-journal"):
         sidecar = directory / f"chat.db{suffix}"
-        sidecar.write_bytes(b"old private sidecar")
+        _ = sidecar.write_bytes(b"old private sidecar")
         owned.append(sidecar)
     return directory, owned
 
 
 @pytest.mark.asyncio
-async def test_startup_removes_retired_history_and_preserves_other_files():
+async def test_startup_removes_retired_history_and_preserves_other_files() -> None:
     runtime = _runtime()
     directory, owned = _history()
     root = paths.config_dir_path()
@@ -95,32 +108,38 @@ async def test_startup_removes_retired_history_and_preserves_other_files():
     ):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"keep this file")
+        _ = path.write_bytes(b"keep this file")
         preserved[path] = path.read_bytes()
     await _start_and_close(runtime)
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
     assert {path: path.read_bytes() for path in preserved} == preserved
     assert (directory / "chat.lock").is_file()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
-async def test_fresh_and_repeated_startup_do_not_create_chat_directory():
+async def test_fresh_and_repeated_startup_do_not_create_chat_directory() -> None:
     await _start_and_close()
     await _start_and_close()
     assert not (paths.config_dir_path() / "chat").exists()
 
 
-def test_startup_removes_history_on_uvloop():
-    uvloop = pytest.importorskip("uvloop")
+def test_startup_removes_history_on_uvloop() -> None:
+    uvloop: ModuleType = pytest.importorskip("uvloop")
     _, owned = _history()
-    asyncio.run(_start_and_close(), loop_factory=uvloop.new_event_loop)
-    assert not [path for path in owned if path.exists()]
+    new_event_loop: Callable[[], asyncio.AbstractEventLoop] | None = getattr(
+        uvloop, "new_event_loop", None
+    )
+    assert new_event_loop is not None
+    asyncio.run(_start_and_close(), loop_factory=new_event_loop)
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
-async def test_busy_history_is_left_intact_and_removed_on_next_startup(cleanup_logs):
+async def test_busy_history_is_left_intact_and_removed_on_next_startup(
+    cleanup_logs: list[str],
+) -> None:
     directory, owned = _history()
     original = {path: path.read_bytes() for path in owned}
     lock = InterprocessFileLock(directory / "chat.lock")
@@ -134,18 +153,20 @@ async def test_busy_history_is_left_intact_and_removed_on_next_startup(cleanup_l
     finally:
         lock.release()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
-async def test_partial_deletion_releases_lock_and_retries(monkeypatch, cleanup_logs):
+async def test_partial_deletion_releases_lock_and_retries(
+    monkeypatch: pytest.MonkeyPatch, cleanup_logs: list[str]
+) -> None:
     directory, owned = _history()
     unlink = Path.unlink
 
-    def denied_sidecar(path, *args, **kwargs):
+    def denied_sidecar(path: Path, missing_ok: bool = False) -> None:
         if path == owned[1]:
             raise PermissionError("file in use")
-        return unlink(path, *args, **kwargs)
+        unlink(path, missing_ok=missing_ok)
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", denied_sidecar)
@@ -162,21 +183,21 @@ async def test_partial_deletion_releases_lock_and_retries(monkeypatch, cleanup_l
     finally:
         probe.release()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["resolve", "lstat", "open"])
 async def test_inaccessible_history_does_not_block_startup(
-    monkeypatch, cleanup_logs, operation
-):
+    monkeypatch: pytest.MonkeyPatch, cleanup_logs: list[str], operation: str
+) -> None:
     directory, owned = _history()
-    original = getattr(Path, operation)
+    original: Callable[..., object] = getattr(Path, operation)
     denied = {"resolve": directory, "lstat": owned[0], "open": directory / "chat.lock"}[
         operation
     ]
 
-    def inaccessible(path, *args, **kwargs):
+    def inaccessible(path: Path, *args: object, **kwargs: object) -> object:
         if path == denied:
             raise PermissionError("access denied")
         return original(path, *args, **kwargs)
@@ -187,17 +208,19 @@ async def test_inaccessible_history_does_not_block_startup(
     assert all(path.exists() for path in owned)
     assert any("cleanup deferred" in entry for entry in cleanup_logs)
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
-async def test_redirected_directory_is_left_untouched(tmp_path, cleanup_logs):
+async def test_redirected_directory_is_left_untouched(
+    tmp_path: Path, cleanup_logs: list[str]
+) -> None:
     root = paths.config_dir_path()
     root.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
     database = outside / "chat.db"
-    database.write_bytes(b"not owned by FCC")
+    _ = database.write_bytes(b"not owned by FCC")
     try:
         (root / "chat").symlink_to(outside, target_is_directory=True)
     except OSError as exc:
@@ -210,19 +233,21 @@ async def test_redirected_directory_is_left_untouched(tmp_path, cleanup_logs):
     )
 
 
-def test_empty_chat_directory_does_not_create_a_lock():
+def test_empty_chat_directory_does_not_create_a_lock() -> None:
     directory = paths.config_dir_path() / "chat"
     directory.mkdir(parents=True)
     remove_retired_chat_history()
     assert list(directory.iterdir()) == []
 
 
-def test_disappearing_files_are_safe_and_deletion_holds_the_lock(monkeypatch):
+def test_disappearing_files_are_safe_and_deletion_holds_the_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     directory, owned = _history()
     unlink = Path.unlink
     removed = []
 
-    def disappearing(path, *args, **kwargs):
+    def disappearing(path: Path, missing_ok: bool = False) -> None:
         if path in owned:
             probe = InterprocessFileLock(directory / "chat.lock")
             try:
@@ -231,7 +256,7 @@ def test_disappearing_files_are_safe_and_deletion_holds_the_lock(monkeypatch):
                 probe.release()
             removed.append(path)
             unlink(path)
-        return unlink(path, *args, **kwargs)
+        unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", disappearing)
     remove_retired_chat_history()
@@ -239,32 +264,34 @@ def test_disappearing_files_are_safe_and_deletion_holds_the_lock(monkeypatch):
     assert list(directory.iterdir()) == [directory / "chat.lock"]
 
 
-def test_concurrent_cleanups_leave_no_history():
+def test_concurrent_cleanups_leave_no_history() -> None:
     directory, owned = _history()
     ready = threading.Barrier(4)
 
-    def cleanup(_):
-        ready.wait(timeout=5)
+    def cleanup(_: int) -> None:
+        _ = ready.wait(timeout=5)
         remove_retired_chat_history()
 
     with ThreadPoolExecutor(max_workers=4) as workers:
-        list(workers.map(cleanup, range(4)))
-    assert not [path for path in owned if path.exists()]
+        _ = list(workers.map(cleanup, range(4)))
+    assert [path for path in owned if path.exists()] == []
     assert list(directory.iterdir()) == [directory / "chat.lock"]
 
 
 @pytest.mark.asyncio
-async def test_startup_cancellation_waits_for_cleanup_and_lock_release(monkeypatch):
+async def test_startup_cancellation_waits_for_cleanup_and_lock_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     directory, owned = _history()
     runtime = _runtime()
     entered, release = threading.Event(), threading.Event()
     unlink = Path.unlink
 
-    def held_unlink(path, *args, **kwargs):
+    def held_unlink(path: Path, missing_ok: bool = False) -> None:
         if path == owned[0]:
             entered.set()
             assert release.wait(5), "cleanup worker was not released"
-        return unlink(path, *args, **kwargs)
+        unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", held_unlink)
     await runtime.start()
@@ -279,12 +306,14 @@ async def test_startup_cancellation_waits_for_cleanup_and_lock_release(monkeypat
         assert not probe.acquire()
     finally:
         release.set()
-        await asyncio.gather(*([shutdown] if shutdown else []), return_exceptions=True)
+        await asyncio.gather(
+            *([shutdown] if shutdown is not None else []), return_exceptions=True
+        )
         probe.release()
         await runtime.close()
     assert shutdown is not None and shutdown.result() is True
     assert runtime.is_closed
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
     try:
         assert probe.acquire()
     finally:

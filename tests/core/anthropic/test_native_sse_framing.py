@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
 
 
@@ -23,3 +23,22 @@ def test_incremental_sse_terminators_preserve_unicode_text(
         events.extend(decoder.feed(raw[start : start + width]))
     assert [event.data for event in events] == [payload, payload]
     assert decoder.finish() == ()
+
+
+@pytest.mark.parametrize("newline", ["\r", "\n", "\r\n"])
+@pytest.mark.parametrize("width", range(1, 8))
+def test_raw_frames_preserve_comments_fields_delimiters_and_unicode(
+    newline: str, width: int
+) -> None:
+    payload = json.dumps({"text": "left\u2028middle\u2029right"}, ensure_ascii=False)
+    raw = (
+        f": keepalive{newline}{newline}"
+        f"id: upstream{newline}event: custom{newline}"
+        f"data: {payload}{newline}{newline}"
+    )
+    decoder = AnthropicSSEDecoder()
+    frames = []
+    for start in range(0, len(raw), width):
+        frames.extend(decoder.feed_frames(raw[start : start + width]))
+    frames.extend(decoder.finish_frames())
+    assert "".join(frames) == raw

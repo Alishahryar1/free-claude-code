@@ -69,13 +69,13 @@ class ThrottledTranscriptEditor:
                 ),
             )
             return
-        if display and display != self._last_displayed_text:
+        if display != "" and display != self._last_displayed_text:
             logger.debug(
                 "PLATFORM_EDIT: node_id={} chat_id={} msg_id={} force={} status={!r} chars={}",
                 self._node_id,
                 self._chat_id,
                 self._status_msg_id,
-                bool(force),
+                force,
                 status,
                 len(display),
             )

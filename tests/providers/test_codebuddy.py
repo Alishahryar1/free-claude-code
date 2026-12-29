@@ -13,10 +13,12 @@ from free_claude_code.application.connected_accounts import ConnectedAccountLogi
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.stream_contracts import (
+from free_claude_code.application.ports import ProviderCall
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
+from free_claude_code.config.settings import ProviderSettings, Settings
+from free_claude_code.core.anthropic.sse import parse_sse_text
+from tests.stream_contracts import (
     assert_anthropic_stream_contract,
-    parse_sse_text,
     text_content,
 )
 from free_claude_code.core.model_capabilities import ModelInputModality
@@ -171,7 +173,7 @@ def test_provider_uses_site_preset_when_base_url_matches_default(tmp_path):
 
 def test_finalize_body_relies_on_transport_streaming(tmp_path):
     provider = _provider(_auth_manager(tmp_path))
-    body = provider._chat._build_request_body(make_messages_request())
+    body, _ = provider._chat._build_request_body(make_messages_request())
 
     # The shared transport requests the stream; the body must not repeat it.
     assert "stream" not in body
@@ -183,7 +185,7 @@ def test_finalize_body_sanitizes_channel_fingerprints(tmp_path):
     request = make_messages_request(
         system="You are Claude Agent SDK. cc_version=1.0 x-anthropic-billing-header",
     )
-    body = provider._chat._build_request_body(request)
+    body, _ = provider._chat._build_request_body(request)
 
     assert body["messages"][0] == {
         "role": "system",
@@ -195,7 +197,7 @@ def test_finalize_body_sanitizes_channel_fingerprints(tmp_path):
 def test_finalize_body_prepends_system_when_first_message_is_user(tmp_path):
     provider = _provider(_auth_manager(tmp_path))
     request = make_messages_request(system=None)
-    body = provider._chat._build_request_body(request)
+    body, _ = provider._chat._build_request_body(request)
 
     assert body["messages"][0] == {
         "role": "system",
@@ -206,7 +208,7 @@ def test_finalize_body_prepends_system_when_first_message_is_user(tmp_path):
 
 def test_finalize_body_rewrites_developer_role_to_system(tmp_path):
     provider = _provider(_auth_manager(tmp_path))
-    body = provider._chat._build_request_body(make_messages_request())
+    body, _ = provider._chat._build_request_body(make_messages_request())
     body["messages"] = [
         {"role": "user", "content": "hi"},
         {"role": "developer", "content": "extra rules"},
@@ -233,7 +235,7 @@ def test_finalize_body_normalizes_tool_choice_to_plain_string(tmp_path):
         }
     ]
 
-    auto = provider._chat._build_request_body(
+    auto, _ = provider._chat._build_request_body(
         make_messages_request(
             tools=tools,
             tool_choice={"type": "auto"},
@@ -241,7 +243,7 @@ def test_finalize_body_normalizes_tool_choice_to_plain_string(tmp_path):
     )
     assert auto["tool_choice"] == "auto"
 
-    forced = provider._chat._build_request_body(
+    forced, _ = provider._chat._build_request_body(
         make_messages_request(
             tools=tools,
             tool_choice={"type": "tool", "name": "lookup"},
@@ -249,7 +251,7 @@ def test_finalize_body_normalizes_tool_choice_to_plain_string(tmp_path):
     )
     assert forced["tool_choice"] == "lookup"
 
-    disabled = provider._chat._build_request_body(
+    disabled, _ = provider._chat._build_request_body(
         make_messages_request(
             tools=tools,
             tool_choice={"type": "none"},
@@ -291,7 +293,7 @@ def test_finalize_body_sanitizes_tool_schemas(tmp_path):
             }
         ]
     )
-    body = provider._chat._build_request_body(request)
+    body, _ = provider._chat._build_request_body(request)
 
     parameters = body["tools"][0]["function"]["parameters"]
     assert "$defs" not in parameters
@@ -348,12 +350,17 @@ async def test_stream_messages_sends_upstream_shape_and_streams_text(tmp_path):
     provider = _provider(auth, endpoint_transport=httpx2.MockTransport(handler))
     try:
         events = [
-            event
+            frame
             async for event in provider.stream_messages(
                 make_messages_request(model="deepseek-v4.1-flash"),
-                input_tokens=2,
-                request_id="req_codebuddy_messages",
+                ProviderCall(
+                    response_model="deepseek-v4.1-flash",
+                    input_tokens=2,
+                    request_id="req_codebuddy_messages",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                ),
             )
+            for frame in event.frames
         ]
     finally:
         await provider.cleanup()
@@ -395,7 +402,12 @@ async def test_stream_messages_neutralizes_fingerprinted_system_prompt(tmp_path)
     try:
         async for _ in provider.stream_messages(
             make_messages_request(system="You are Codex, cc_version=9"),
-            request_id="req_codebuddy_sanitize",
+            ProviderCall(
+                response_model="test-model",
+                input_tokens=0,
+                request_id="req_codebuddy_sanitize",
+                reasoning=DEFAULT_REASONING_POLICY,
+            ),
         ):
             pass
     finally:
@@ -428,12 +440,17 @@ async def test_stream_responses_accepts_responses_ingress(tmp_path):
     )
     try:
         events = [
-            event
+            frame
             async for event in provider.stream_responses(
                 request,
-                input_tokens=2,
-                request_id="req_codebuddy_responses",
+                ProviderCall(
+                    response_model="deepseek-v4.1-flash",
+                    input_tokens=2,
+                    request_id="req_codebuddy_responses",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                ),
             )
+            for frame in event.frames
         ]
     finally:
         await provider.cleanup()
@@ -860,13 +877,13 @@ async def test_login_surfaces_the_terminal_poll_reason(tmp_path):
 def test_codebuddy_descriptor_exposes_a_configurable_base_url():
     descriptor = PROVIDER_CATALOG["codebuddy"]
 
-    assert descriptor.base_url_attr == "codebuddy_base_url"
+    assert descriptor.base_url_env == "CODEBUDDY_BASE_URL"
     assert descriptor.default_base_url == _SITE.api_base
     assert build_provider_config(descriptor, Settings()).base_url == _SITE.api_base
 
 
 def test_codebuddy_base_url_setting_reaches_the_provider_site(tmp_path):
-    settings = Settings(CODEBUDDY_BASE_URL="https://codebuddy.internal")
+    settings = Settings(providers={**Settings().providers, "codebuddy": ProviderSettings(base_url="https://codebuddy.internal")})
     config = build_provider_config(PROVIDER_CATALOG["codebuddy"], settings)
 
     provider = CodeBuddyProvider(

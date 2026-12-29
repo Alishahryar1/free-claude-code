@@ -9,6 +9,7 @@ from free_claude_code.core.diagnostics import (
     format_user_error_preview,
     safe_exception_message,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .event_parser import parse_cli_event
@@ -16,9 +17,13 @@ from .managed_protocols import ManagedClaudeSessionManagerProtocol
 from .node_event_pipeline import handle_session_info_event, process_parsed_cli_event
 from .platforms.ports import OutboundMessenger
 from .safe_diagnostics import format_exception_for_log
-from .session import SessionStore
 from .transcript import RenderCtx, TranscriptBuffer
-from .trees import CancellationReason, NodeClaim, TreeQueueManager, TreeSnapshot
+from .trees import (
+    CancellationReason,
+    MessagingStorageError,
+    NodeClaim,
+    TreeQueueManager,
+)
 from .ui_updates import ThrottledTranscriptEditor
 
 
@@ -31,7 +36,6 @@ class MessagingNodeRunner:
         platform_name: str,
         outbound: OutboundMessenger,
         cli_manager: ManagedClaudeSessionManagerProtocol,
-        session_store: SessionStore,
         get_tree_queue: Callable[[], TreeQueueManager],
         format_status: Callable[[str, str, str | None], str],
         get_parse_mode: Callable[[], str | None],
@@ -45,7 +49,6 @@ class MessagingNodeRunner:
         self.platform_name = platform_name
         self.outbound = outbound
         self.cli_manager = cli_manager
-        self.session_store = session_store
         self._get_tree_queue = get_tree_queue
         self._format_status = format_status
         self._get_parse_mode = get_parse_mode
@@ -66,23 +69,15 @@ class MessagingNodeRunner:
         )
         return transcript, self._get_render_ctx()
 
-    def _save_snapshot(self, snapshot: TreeSnapshot | None) -> None:
-        """Persist a snapshot returned by the active aggregate manager."""
-        if snapshot is None:
-            return
-        self.session_store.save_tree_snapshot(snapshot)
-
     async def _record_session(self, claim: NodeClaim, session_id: str) -> None:
-        snapshot = await self._get_tree_queue().record_session(claim, session_id)
-        self._save_snapshot(snapshot)
+        await self._get_tree_queue().record_session(claim, session_id)
 
     async def _complete_claim(
         self,
         claim: NodeClaim,
         session_id: str | None,
     ) -> None:
-        snapshot = await self._get_tree_queue().complete_claim(claim, session_id)
-        self._save_snapshot(snapshot)
+        await self._get_tree_queue().complete_claim(claim, session_id)
 
     async def _fail_claim(
         self,
@@ -95,7 +90,6 @@ class MessagingNodeRunner:
             claim,
             propagate=propagate,
         )
-        self._save_snapshot(result.snapshot)
         if child_status_text is None:
             return
         for child in result.affected:
@@ -142,7 +136,7 @@ class MessagingNodeRunner:
 
         parent_session_id = claim.parent_session_id
         platform_nm = self.platform_name
-        if parent_session_id:
+        if parent_session_id not in (None, ""):
             trace_event(
                 stage="claude_cli",
                 event="claude_cli.fork.from_parent_session",
@@ -194,7 +188,7 @@ class MessagingNodeRunner:
                     chat_id=chat_id,
                     node_id=node_id,
                     status_message_id=status_msg_id,
-                    session_handle=str(session_or_temp_id),
+                    session_handle=session_or_temp_id,
                     parent_resume_session_id=parent_session_id,
                     fork_requested=bool(parent_session_id),
                 )
@@ -233,12 +227,6 @@ class MessagingNodeRunner:
                 session_id=parent_session_id,
                 fork_session=bool(parent_session_id),
             ):
-                if not isinstance(event_data, dict):
-                    logger.warning(
-                        f"HANDLER: Non-dict event received: {type(event_data)}"
-                    )
-                    continue
-
                 (
                     captured_session_id,
                     temp_session_id,
@@ -306,7 +294,7 @@ class MessagingNodeRunner:
                         log_messaging_error_details=self._log_messaging_error_details,
                     )
                     if ptype == "error" and parsed.get("source") != "exit":
-                        error_message = parsed.get("message", "Unknown error")
+                        error_message: object = parsed.get("message", "Unknown error")
                         non_exit_error = (
                             error_message
                             if isinstance(error_message, str)
@@ -345,7 +333,7 @@ class MessagingNodeRunner:
                 node_id=node_id,
             )
             logger.warning(f"HANDLER: Task cancelled for node {node_id}")
-            reason = exc.args[0] if exc.args else None
+            reason = exc.args[0] if len(exc.args) > 0 else None
             if reason is CancellationReason.STOP:
                 await update_ui(self._format_status("⏹", "Stopped.", None), force=True)
             elif reason is not CancellationReason.CLEAR:
@@ -358,6 +346,9 @@ class MessagingNodeRunner:
                 claim,
                 propagate=False,
             )
+        except MessagingStorageError:
+            # The processor owns interruption reporting, including queued turns.
+            raise
         except Exception as e:
             trace_event(
                 stage="claude_cli",
@@ -388,12 +379,12 @@ class MessagingNodeRunner:
                 source=platform_nm,
                 chat_id=chat_id,
                 node_id=node_id,
-                claude_session_id=captured_session_id or temp_session_id,
+                claude_session_id=text_or(captured_session_id, temp_session_id),
             )
             try:
-                if captured_session_id:
+                if captured_session_id not in (None, ""):
                     await self.cli_manager.remove_session(captured_session_id)
-                elif temp_session_id:
+                elif temp_session_id not in (None, ""):
                     await self.cli_manager.remove_session(temp_session_id)
             except Exception as e:
                 logger.debug(

@@ -1,26 +1,39 @@
 """Tests for Cerebras Inference (OpenAI-compatible) provider."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from collections.abc import AsyncIterator
+from unittest.mock import MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import CEREBRAS_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
+from free_claude_code.providers.base import ProviderConfig
+from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_chat_client_created,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
+    scripted_chat,
+    sdk_chat_chunk,
 )
+from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(model="llama3.1-8b", **overrides):
+def make_request(model: str = "llama3.1-8b", **overrides: object) -> MessagesRequest:
     return make_messages_request(model, **overrides)
 
 
-def make_reasoning_tool_history_request():
+def make_reasoning_tool_history_request() -> MessagesRequest:
     return make_request(
         "zai-glm-4.7",
         messages=[
@@ -53,100 +66,116 @@ def make_reasoning_tool_history_request():
 
 
 @pytest.fixture
-def cerebras_config():
+def cerebras_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_cerebras_key",
         base_url=CEREBRAS_DEFAULT_BASE,
-        rate_limit=10,
-        rate_window=60,
     )
 
 
-@pytest.fixture
-def cerebras_provider(cerebras_config):
+def _make_provider(cerebras_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "cerebras", cerebras_config, admission=immediate_admission()
     )
 
 
-def test_init(cerebras_config):
+@pytest.fixture
+def cerebras_provider(cerebras_config: ProviderConfig) -> OpenAIChatProvider:
+    return _make_provider(cerebras_config)
+
+
+def test_init(cerebras_config: ProviderConfig) -> None:
     """Test provider initialization."""
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = profiled_provider(
             "cerebras", cerebras_config, admission=immediate_admission()
         )
-        assert provider._api_key == "test_cerebras_key"
-        assert provider._base_url == CEREBRAS_DEFAULT_BASE
-        mock_openai.assert_called_once()
+        assert_chat_client_created(
+            provider,
+            mock_openai,
+            api_key="test_cerebras_key",
+            base_url=CEREBRAS_DEFAULT_BASE,
+        )
 
 
-def test_default_base_url_constant():
+def test_default_base_url_constant() -> None:
     assert CEREBRAS_DEFAULT_BASE == "https://api.cerebras.ai/v1"
 
 
-def test_build_request_body_basic(cerebras_provider):
+def test_build_request_body_basic(cerebras_provider: OpenAIChatProvider) -> None:
     """Basic request body conversion attaches system message from Claude request."""
     req = make_request()
-    body = cerebras_provider._chat._build_request_body(
-        req, reasoning=reasoning_for(req)
-    )
+    body = messages_chat_body(cerebras_provider, req)
 
     assert body["model"] == "llama3.1-8b"
-    assert body["messages"][0]["role"] == "system"
+    assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
     assert "max_completion_tokens" in body
 
 
-def test_build_request_body_replays_reasoning_as_tagged_content(cerebras_provider):
-    body = cerebras_provider._chat._build_request_body(
-        make_reasoning_tool_history_request()
+def test_build_request_body_replays_reasoning_in_native_field(
+    cerebras_provider: OpenAIChatProvider,
+) -> None:
+    body = messages_chat_body(
+        cerebras_provider,
+        make_reasoning_tool_history_request(),
+        reasoning=DEFAULT_REASONING_POLICY,
     )
 
     assistant = next(
-        message for message in body["messages"] if message["role"] == "assistant"
+        message
+        for message in array_payload(body["messages"])
+        if object_payload(message)["role"] == "assistant"
     )
-    assert assistant["content"] == (
-        "<think>\nI need to read it first.\n</think>\n\nI will inspect the file."
+    assert object_payload(assistant)["content"] == "I will inspect the file."
+    assert object_payload(assistant)["reasoning"] == "I need to read it first."
+    assert (
+        object_payload(array_payload(object_payload(assistant)["tool_calls"])[0])["id"]
+        == "toolu_1"
     )
-    assert assistant["tool_calls"][0]["id"] == "toolu_1"
-    assert body["messages"][-1] == {
+    assert array_payload(body["messages"])[-1] == {
         "role": "tool",
         "tool_call_id": "toolu_1",
         "content": "print('hello')",
     }
     assert all(
-        "reasoning_content" not in message and "reasoning" not in message
-        for message in body["messages"]
+        "reasoning" not in object_payload(message)
+        for message in array_payload(body["messages"])
+        if object_payload(message)["role"] != "assistant"
     )
 
 
-def test_replay_is_independent_of_current_turn_reasoning_control():
+def test_replay_is_independent_of_current_turn_reasoning_control() -> None:
     provider = profiled_provider(
         "cerebras",
         make_provider_config(
             api_key="test_cerebras_key",
             base_url=CEREBRAS_DEFAULT_BASE,
-            rate_limit=10,
-            rate_window=60,
         ),
         admission=immediate_admission(),
     )
-    body = provider._chat._build_request_body(
-        make_reasoning_tool_history_request(), reasoning=REASONING_OFF
+    body = messages_chat_body(
+        provider, make_reasoning_tool_history_request(), reasoning=REASONING_OFF
     )
 
     assistant = next(
-        message for message in body["messages"] if message["role"] == "assistant"
+        message
+        for message in array_payload(body["messages"])
+        if object_payload(message)["role"] == "assistant"
     )
-    assert assistant["content"] == (
-        "<think>\nI need to read it first.\n</think>\n\nI will inspect the file."
+    assert object_payload(assistant)["content"] == "I will inspect the file."
+    assert object_payload(assistant)["reasoning"] == "I need to read it first."
+    assert (
+        object_payload(array_payload(object_payload(assistant)["tool_calls"])[0])["id"]
+        == "toolu_1"
     )
-    assert assistant["tool_calls"][0]["id"] == "toolu_1"
     assert body["reasoning_effort"] == "none"
 
 
-def test_build_request_body_remaps_max_tokens_preserves_message_name(cerebras_provider):
+def test_build_request_body_remaps_max_tokens_preserves_message_name(
+    cerebras_provider: OpenAIChatProvider,
+) -> None:
     """Cerebras does not strip message ``name``; ``max_tokens`` maps to completion field."""
     with patch(
         "free_claude_code.providers.openai_chat.request_policy.build_base_request_body"
@@ -157,16 +186,16 @@ def test_build_request_body_remaps_max_tokens_preserves_message_name(cerebras_pr
             "max_tokens": 42,
         }
         req = make_request()
-        body = cerebras_provider._chat._build_request_body(
-            req, reasoning=reasoning_for(req)
-        )
+        body = messages_chat_body(cerebras_provider, req)
 
-    assert body["messages"][0].get("name") == "alice"
+    assert object_payload(array_payload(body["messages"])[0]).get("name") == "alice"
     assert body.get("max_tokens") is None
     assert body["max_completion_tokens"] == 42
 
 
-def test_build_request_body_prefers_existing_max_completion_tokens(cerebras_provider):
+def test_build_request_body_prefers_existing_max_completion_tokens(
+    cerebras_provider: OpenAIChatProvider,
+) -> None:
     with patch(
         "free_claude_code.providers.openai_chat.request_policy.build_base_request_body"
     ) as mock_convert:
@@ -176,18 +205,20 @@ def test_build_request_body_prefers_existing_max_completion_tokens(cerebras_prov
             "max_completion_tokens": 77,
             "max_tokens": 999,
         }
-        body = cerebras_provider._chat._build_request_body(make_request())
+        body = messages_chat_body(
+            cerebras_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+        )
 
     assert body["max_completion_tokens"] == 77
     assert "max_tokens" not in body
 
 
-def test_build_request_body_preserves_caller_extra_body(cerebras_provider):
+def test_build_request_body_preserves_caller_extra_body(
+    cerebras_provider: OpenAIChatProvider,
+) -> None:
     req = make_request(extra_body={"clear_thinking": False})
 
-    body = cerebras_provider._chat._build_request_body(
-        req, reasoning=reasoning_for(req)
-    )
+    body = messages_chat_body(cerebras_provider, req)
 
     eb = body.get("extra_body")
     assert isinstance(eb, dict)
@@ -195,7 +226,7 @@ def test_build_request_body_preserves_caller_extra_body(cerebras_provider):
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(cerebras_provider):
+async def test_stream_messages_text(cerebras_config: ProviderConfig) -> None:
     """Text content deltas are emitted as text blocks."""
     req = make_request()
 
@@ -212,15 +243,22 @@ async def test_stream_messages_text(cerebras_provider):
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
-        yield mock_chunk
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        cerebras_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, cerebras_config) as (
+        cerebras_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [event async for event in cerebras_provider.stream_messages(req)]
+        events = [
+            frame
+            async for event in cerebras_provider.stream_messages(
+                req, provider_call(req.model)
+            )
+            for frame in event.frames
+        ]
 
         assert any(
             '"text_delta"' in event and "Hello back!" in event for event in events
@@ -228,7 +266,7 @@ async def test_stream_messages_text(cerebras_provider):
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_reasoning(cerebras_provider):
+async def test_stream_messages_reasoning(cerebras_config: ProviderConfig) -> None:
     """Cerebras reasoning deltas are emitted as thinking blocks."""
     req = make_request()
 
@@ -245,15 +283,22 @@ async def test_stream_messages_reasoning(cerebras_provider):
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
-        yield mock_chunk
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        cerebras_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, cerebras_config) as (
+        cerebras_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [event async for event in cerebras_provider.stream_messages(req)]
+        events = [
+            frame
+            async for event in cerebras_provider.stream_messages(
+                req, provider_call(req.model)
+            )
+            for frame in event.frames
+        ]
 
         assert any(
             '"thinking_delta"' in event and "Thinking..." in event for event in events
@@ -261,9 +306,5 @@ async def test_stream_messages_reasoning(cerebras_provider):
 
 
 @pytest.mark.asyncio
-async def test_cleanup(cerebras_provider):
-    cerebras_provider._client = AsyncMock()
-
-    await cerebras_provider.cleanup()
-
-    cerebras_provider._client.close.assert_called_once()
+async def test_cleanup(cerebras_provider: OpenAIChatProvider) -> None:
+    await assert_cleanup_closes_client(cerebras_provider)

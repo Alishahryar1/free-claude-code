@@ -2,29 +2,33 @@
 
 import asyncio
 import sys
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from dataclasses import replace
-from typing import Any
+from typing import Any, override
 
 import httpx2
 from loguru import logger
 from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderCorrectionAction,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import HttpEndpoint
-from free_claude_code.providers.failure_policy import provider_authentication_status
+from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.model_listing import optional_positive_int
 from free_claude_code.providers.openai_chat import (
@@ -33,7 +37,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
     OpenAIChatTransport,
 )
-from free_claude_code.providers.request_recovery import RequestRecovery
+from free_claude_code.providers.stream_failure_resolution import Repair, Stage, repairs
 
 from .auth import CodeBuddyAuthManager
 from .behavior import CodeBuddyChatBehavior
@@ -60,7 +64,7 @@ _STATIC_MODEL_IDS: tuple[str, ...] = (
 _CODEBUDDY_PROFILE = OpenAIChatProfile(
     OpenAIChatRequestPolicy(
         provider_name="CODEBUDDY",
-        reasoning_replay=ReasoningReplayMode.DISABLED,
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
     ),
     NO_REASONING,
@@ -135,7 +139,7 @@ class CodeBuddyProvider(BaseProvider):
             payload = await self._fetch_catalog_payload()
             infos = _catalog_infos(payload)
         except Exception as error:
-            if provider_authentication_status(error) is not None:
+            if classify(error).auth_status is not None:
                 raise
             logger.warning(
                 "CODEBUDDY model catalog unavailable, using static list: {}",
@@ -160,7 +164,7 @@ class CodeBuddyProvider(BaseProvider):
 
         execution = self._admission.start_execution()
         endpoint = RequestEndpoint(self._endpoint())
-        recovery = RequestRecovery(execution, endpoint=endpoint)
+        refreshed = False
         try:
             while execution.can_attempt:
                 scope: ProviderAttemptScope | None = None
@@ -182,9 +186,23 @@ class CodeBuddyProvider(BaseProvider):
                     raise
                 except Exception as error:
                     if scope is not None:
-                        if await recovery.retry_authentication(
-                            error, provider_authentication_status(error), scope.attempt
+                        found = repairs(
+                            stage=Stage.OPEN,
+                            auth_status=classify(error).auth_status,
+                            can_refresh=endpoint.can_refresh,
+                            refreshed=refreshed,
+                            content_released=None,
+                            attempt_content_released=False,
+                            normal_stop_seen=False,
+                            continuing=False,
+                        )
+                        if (
+                            Repair.REFRESH in found
+                            and await scope.attempt.correct(error)
+                            is ProviderCorrectionAction.RETRY
                         ):
+                            refreshed = True
+                            endpoint.request_refresh()
                             continue
                         if not scope.attempt.accepted:
                             decision = await scope.attempt.fail(error)
@@ -221,40 +239,46 @@ class CodeBuddyProvider(BaseProvider):
     def stream_messages(
         self,
         request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-    ) -> AsyncIterator[str]:
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
         return self._chat.stream_messages(
             request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
+            call,
             endpoint_context=self._endpoint(),
-            model_info=model_info,
+        )
+
+    @override
+    def stream_chat(
+        self,
+        request: ChatRequest,
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
+        return self._chat.stream_chat(
+            request,
+            call,
+            endpoint_context=self._endpoint(),
+        )
+
+    @override
+    def stream_gemini(
+        self,
+        request: GeminiRequest,
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
+        return self._chat.stream_gemini(
+            request,
+            call,
+            endpoint_context=self._endpoint(),
         )
 
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-    ) -> AsyncIterator[str]:
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
         return self._chat.stream_responses(
             request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
+            call,
             endpoint_context=self._endpoint(),
         )
 

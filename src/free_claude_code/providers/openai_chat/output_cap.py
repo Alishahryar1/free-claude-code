@@ -12,9 +12,16 @@ so later requests clamp proactively instead of paying the 400 every time.
 """
 
 import re
-from typing import Any
+from dataclasses import dataclass
 
 import openai
+
+from free_claude_code.core.json_types import (
+    JsonObject,
+    is_wire_dict,
+    is_wire_list,
+)
+from free_claude_code.providers.request_correction import Proposal, Rejection
 
 # Body keys that carry the output-token budget across OpenAI-compatible policies.
 _OUTPUT_TOKEN_FIELDS = ("max_completion_tokens", "max_tokens")
@@ -69,20 +76,22 @@ def _normalized_output_field(value: object) -> str | None:
     return field if field in _OUTPUT_TOKEN_FIELDS else None
 
 
-def _structured_error_texts(body: dict[str, Any] | list[Any]) -> tuple[str, ...]:
+def _structured_error_texts(body: object) -> tuple[str, ...]:
     """Extract messages without discarding their structured parameter scope."""
     texts: list[str] = []
-    pending: list[dict[str, Any] | list[Any]] = [body]
-    while pending:
+    pending = [body]
+    while len(pending) > 0:
         value = pending.pop()
-        if isinstance(value, list):
+        if is_wire_list(value):
             for item in value:
                 if isinstance(item, str):
                     texts.append(item)
-                elif isinstance(item, (dict, list)):
+                elif is_wire_dict(item) or is_wire_list(item):
                     pending.append(item)
             continue
 
+        if not is_wire_dict(value):
+            continue
         param = value.get("param")
         output_field = _normalized_output_field(param)
         messages = tuple(
@@ -102,31 +111,29 @@ def _structured_error_texts(body: dict[str, Any] | list[Any]) -> tuple[str, ...]
         texts.extend(messages)
         for field in _STRUCTURED_CONTAINER_FIELDS:
             nested = value.get(field)
-            if isinstance(nested, (dict, list)):
+            if is_wire_dict(nested) or is_wire_list(nested):
                 pending.append(nested)
     return tuple(texts)
 
 
 def _error_texts(error: Exception) -> tuple[str, ...]:
     """Keep unstructured text separate from structured validation messages."""
-    body = getattr(error, "body", None)
+    body: object = getattr(error, "body", None)
     if body is None:
         texts = (str(error),)
     elif isinstance(body, str):
         texts = (body,)
-    elif isinstance(body, (dict, list)):
+    else:
         # The OpenAI SDK embeds a representation of this body in ``str(error)``.
         # Parsing both would flatten the parameter scopes restored above.
         texts = _structured_error_texts(body)
-    else:
-        texts = ()
     return tuple(text.lower() for text in texts)
 
 
 def _parse_cap(text: str) -> int | None:
     for pattern in _FIELD_BOUND_CAP_PATTERNS:
         match = pattern.search(text)
-        if match:
+        if match is not None:
             cap = int(match.group(1))
             if cap > 0:
                 return cap
@@ -145,13 +152,13 @@ def parse_output_token_cap(error: Exception) -> int | None:
     return None
 
 
-def clamp_output_tokens(body: dict[str, Any], cap: int) -> dict[str, Any] | None:
+def clamp_output_tokens(body: JsonObject, cap: int) -> JsonObject | None:
     """Return a shallow clone with output-token fields clamped to ``cap``.
 
     Returns ``None`` when nothing needs clamping (no output field exceeds the
     cap), so callers can avoid a pointless identical retry.
     """
-    clamped: dict[str, Any] | None = None
+    clamped: JsonObject | None = None
     for field in _OUTPUT_TOKEN_FIELDS:
         value = body.get(field)
         if isinstance(value, int) and not isinstance(value, bool) and value > cap:
@@ -159,3 +166,50 @@ def clamp_output_tokens(body: dict[str, Any], cap: int) -> dict[str, Any] | None
                 clamped = dict(body)
             clamped[field] = cap
     return clamped
+
+
+class OutputCapMemory:
+    """Learn each model's output-token cap from rejections and apply it."""
+
+    def __init__(self) -> None:
+        self._caps: dict[str, int] = {}
+
+    def clamp(self, body: JsonObject) -> JsonObject:
+        """Clamp output tokens to the cap already learned for this model."""
+        model = body.get("model")
+        cap = self._caps.get(model) if isinstance(model, str) else None
+        if cap is None:
+            return body
+        clamped = clamp_output_tokens(body, cap)
+        return clamped if clamped is not None else body
+
+    def correct(self, rejection: Rejection) -> Proposal | None:
+        """Clamp the rejected body to the cap the rejection names, and learn it."""
+        cap = parse_output_token_cap(rejection.error)
+        if cap is None:
+            return None
+        model = rejection.body.get("model")
+        lesson = None
+        if isinstance(model, str):
+            previous = self._caps.get(model)
+            cap = cap if previous is None else min(previous, cap)
+            lesson = OutputCapLearned(self, model, cap)
+        clamped = clamp_output_tokens(rejection.body, cap)
+        if clamped is None:
+            return None
+        return Proposal(clamped, f"clamped output tokens to {cap}", lesson)
+
+    def learn(self, model: str, cap: int) -> None:
+        self._caps[model] = cap
+
+
+@dataclass(frozen=True, slots=True)
+class OutputCapLearned:
+    """A model's output-token cap, named by an upstream rejection."""
+
+    memory: OutputCapMemory
+    model: str
+    cap: int
+
+    def apply(self) -> None:
+        self.memory.learn(self.model, self.cap)

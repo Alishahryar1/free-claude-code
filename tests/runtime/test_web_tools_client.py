@@ -1,20 +1,42 @@
 """Outbound request, parsing, and resource ownership with no network access."""
 
 import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Mapping
+from types import SimpleNamespace
+from typing import override
+from urllib.parse import quote
 
 import httpx
 import pytest
+from aiohttp import TCPConnector
+from aiohttp.abc import AbstractResolver
 
 from free_claude_code.core.web_tools import WebSearchResult
 from free_claude_code.runtime.web_tools import client as web_client
+from free_claude_code.runtime.web_tools.parsers import (
+    declared_html_charset,
+    text_encoding,
+)
+from tests.assertions import cancel_and_assert_cancelled
 
 
-def _httpx_clients(monkeypatch, handler):
+def _httpx_clients(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response]
+    | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
+) -> list[httpx.AsyncClient]:
     original_client = httpx.AsyncClient
     clients = []
 
-    def construct(**kwargs):
-        client = original_client(transport=httpx.MockTransport(handler), **kwargs)
+    def construct(
+        *, timeout: float, follow_redirects: bool, headers: Mapping[str, str]
+    ) -> httpx.AsyncClient:
+        client = original_client(
+            timeout=timeout,
+            follow_redirects=follow_redirects,
+            headers=headers,
+            transport=httpx.MockTransport(handler),
+        )
         clients.append(client)
         return client
 
@@ -23,8 +45,10 @@ def _httpx_clients(monkeypatch, handler):
 
 
 @pytest.mark.asyncio
-async def test_search_request_parsing_limit_and_client_closure(monkeypatch):
-    def handle(request):
+async def test_search_request_parsing_limit_and_client_closure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
         assert str(request.url).startswith("https://lite.duckduckgo.com/lite/")
         assert request.url.params["q"] == "query & details"
         assert "free-claude-code/" in request.headers["User-Agent"]
@@ -45,26 +69,87 @@ async def test_search_request_parsing_limit_and_client_closure(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cap", [500, 65_536])
+async def test_search_stops_at_the_response_byte_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    cap: int,
+) -> None:
+    link = b'<a href="/l/?uddg=https%3A%2F%2Fexample.com">First</a>'
+    later = b'<a href="/l/?uddg=https%3A%2F%2Fother.example">Later</a>'
+
+    class Results(httpx.AsyncByteStream):
+        @override
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield (link.rjust(cap) + later).ljust(65_536)
+            pytest.fail("Search read another chunk after reaching the limit")
+
+    monkeypatch.setattr(web_client.constants, "MAX_WEB_FETCH_RESPONSE_BYTES", cap)
+    clients = _httpx_clients(
+        monkeypatch, lambda request: httpx.Response(200, stream=Results())
+    )
+    results = await web_client.HTTPWebToolsClient().search("test")
+    assert results == [WebSearchResult(title="First", url="https://example.com")]
+    assert clients[0].is_closed
+
+
+@pytest.mark.asyncio
+async def test_search_decodes_result_urls_and_titles_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    targets = [
+        "https://en.wikipedia.org/wiki/C%23_(disambiguation)",
+        "https://example.com/files/a%2Fb?q=x%26y",
+        "https://example.com/100%25",
+        "https://example.com/caf%C3%A9",
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        links = [
+            f'<a href="/l/?uddg={quote(url, safe="")}&amp;rut=x">Title {index}</a>'
+            for index, url in enumerate(targets)
+        ]
+        links.append(
+            '<a href="/l/?uddg=https%3A%2F%2Fexample.com%2Ftags">'
+            "Escape &amp;lt;b&amp;gt; in HTML</a>"
+        )
+        return httpx.Response(200, text="".join(links))
+
+    _ = _httpx_clients(monkeypatch, handle)
+    result = await web_client.HTTPWebToolsClient().search("query")
+    assert result == [
+        *(
+            WebSearchResult(title=f"Title {index}", url=url)
+            for index, url in enumerate(targets)
+        ),
+        WebSearchResult(
+            title="Escape &lt;b&gt; in HTML", url="https://example.com/tags"
+        ),
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cancel_during_body", [False, True])
 async def test_search_cancellation_closes_client_and_open_response(
-    monkeypatch, cancel_during_body
-):
+    monkeypatch: pytest.MonkeyPatch, cancel_during_body: bool
+) -> None:
     entered = asyncio.Event()
 
     class Body(httpx.AsyncByteStream):
         closed = False
 
-        async def __aiter__(self):
+        @override
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             entered.set()
             await asyncio.Event().wait()
             yield b""
 
-        async def aclose(self):
+        @override
+        async def aclose(self) -> None:
             self.closed = True
 
     body = Body()
 
-    async def handle(request):
+    async def handle(request: object) -> httpx.Response:
         if not cancel_during_body:
             entered.set()
             await asyncio.Event().wait()
@@ -74,41 +159,44 @@ async def test_search_cancellation_closes_client_and_open_response(
     task = asyncio.create_task(web_client.HTTPWebToolsClient().search("held"))
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert len(clients) == 1 and clients[0].is_closed
         assert body.closed is cancel_during_body
     finally:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.asyncio
-async def test_fetch_cancellation_closes_response_session_and_connector(monkeypatch):
+async def test_fetch_cancellation_closes_response_session_and_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
     from free_claude_code.application.web_tools.ports import WebFetchEgressPolicy
 
     entered = asyncio.Event()
-    response_closed, session_closed = [], []
+    response_closed: list[bool] = []
+    session_closed: list[bool] = []
     connectors = []
     original_connector = web_client.TCPConnector
 
-    def connector(**kwargs):
-        value = original_connector(**kwargs)
+    def connector(*, resolver: AbstractResolver, force_close: bool) -> TCPConnector:
+        value = original_connector(resolver=resolver, force_close=force_close)
         connectors.append(value)
         return value
 
-    async def chunks(_size):
+    async def chunks(_size: int) -> AsyncIterator[bytes]:
         entered.set()
         await asyncio.Event().wait()
         yield b""
 
     @asynccontextmanager
-    async def response(url, *, allow_redirects):
+    async def response(
+        url: str, *, allow_redirects: bool
+    ) -> AsyncGenerator[SimpleNamespace]:
         assert url == "https://8.8.8.8/"
         assert allow_redirects is False
         try:
@@ -116,7 +204,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(monkeypa
                 status=200,
                 url=url,
                 headers={},
-                get_encoding=lambda: "utf-8",
+                charset=None,
                 raise_for_status=lambda: None,
                 content=SimpleNamespace(iter_chunked=chunks),
             )
@@ -124,7 +212,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(monkeypa
             response_closed.append(True)
 
     @asynccontextmanager
-    async def session(**kwargs):
+    async def session(**kwargs: object) -> AsyncGenerator[SimpleNamespace]:
         assert kwargs["connector"] is connectors[-1]
         try:
             yield SimpleNamespace(get=response)
@@ -141,13 +229,234 @@ async def test_fetch_cancellation_closes_response_session_and_connector(monkeypa
     )
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert response_closed == [True]
         assert session_closed == [True]
         assert len(connectors) == 1 and connectors[0].closed
     finally:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("headers", "charset", "body", "expected_title", "expected_data"),
+    [
+        (
+            {"content-type": "text/html"},
+            None,
+            b"<html><head><title>Test Title</title></head><body><p>Hello world</p></body></html>",
+            "Test Title",
+            "Hello world",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b"<html><head><title>Test Title</title></head><body>"
+            b'<svg viewBox="0 0 24 24"><title>Open menu</title><path d=""/></svg>'
+            b"<svg/><p>Hello world</p></body></html>",
+            "Test Title",
+            "Hello world",
+        ),
+        (
+            {},
+            None,
+            b"Plain utf-8 body",
+            "https://8.8.8.8/",
+            "Plain utf-8 body",
+        ),
+        (
+            {"content-type": "text/plain; charset=iso-8859-1"},
+            "iso-8859-1",
+            b"caf\xe9",
+            "https://8.8.8.8/",
+            "café",
+        ),
+        (
+            {"content-type": "text/plain; charset=bogus"},
+            "bogus",
+            b"fallback text",
+            "https://8.8.8.8/",
+            "fallback text",
+        ),
+        (
+            {"content-type": "application/pdf"},
+            None,
+            b"%PDF-1.4\n%mangled\xff\xfe",
+            "https://8.8.8.8/",
+            "%PDF-1.4\n%mangled\ufffd\ufffd",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            '<meta charset="Shift_JIS"><title>\u65e5\u672c\u8a9e</title><p>\u3053\u3093\u306b\u3061\u306f</p>'.encode(
+                "shift_jis"
+            ),
+            "\u65e5\u672c\u8a9e",
+            "\u3053\u3093\u306b\u3061\u306f",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            '<meta charset="Shift_JIS"><title>\u2460 \u65e5\u672c</title>'.encode(
+                "cp932"
+            ),
+            "\u2460 \u65e5\u672c",
+            "",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            "<title>Caf\u00e9</title><p>cr\u00e8me</p>".encode("utf-16"),
+            "Caf\u00e9",
+            "cr\u00e8me",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b'<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'
+            b"<title>Caf\xe9</title><p>cr\xe8me \x80</p>",
+            "Caf\u00e9",
+            "cr\u00e8me \u20ac",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            '<!-- <meta charset="windows-1252"> --><meta charset="utf-8">'
+            "<title>Caf\u00e9</title>".encode(),
+            "Caf\u00e9",
+            "",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b'<meta charset="base64_codec"><title>Plain</title>',
+            "Plain",
+            "",
+        ),
+        (
+            {"content-type": "text/html; charset=utf-8"},
+            "utf-8",
+            '<meta charset="iso-8859-1"><title>Caf\u00e9</title>'.encode(),
+            "Caf\u00e9",
+            "",
+        ),
+        (
+            {"content-type": "text/plain"},
+            None,
+            '<meta charset="iso-8859-1"> caf\u00e9'.encode(),
+            "https://8.8.8.8/",
+            '<meta charset="iso-8859-1"> caf\u00e9',
+        ),
+    ],
+)
+async def test_fetch_charset_and_content_type_handling(
+    monkeypatch: pytest.MonkeyPatch,
+    headers: dict[str, str],
+    charset: str | None,
+    body: bytes,
+    expected_title: str,
+    expected_data: str,
+) -> None:
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from free_claude_code.application.web_tools.ports import WebFetchEgressPolicy
+
+    async def chunks(_size: int) -> AsyncIterator[bytes]:
+        yield body
+
+    def raise_for_unread_encoding() -> str:
+        if charset not in (None, ""):
+            return charset
+        raise RuntimeError("Cannot compute fallback encoding of a not yet read body")
+
+    @asynccontextmanager
+    async def response(
+        url: str, *, allow_redirects: bool
+    ) -> AsyncGenerator[SimpleNamespace]:
+        assert url == "https://8.8.8.8/"
+        assert allow_redirects is False
+        yield SimpleNamespace(
+            status=200,
+            url=url,
+            headers=headers,
+            charset=charset,
+            get_encoding=raise_for_unread_encoding,
+            raise_for_status=lambda: None,
+            content=SimpleNamespace(iter_chunked=chunks),
+        )
+
+    @asynccontextmanager
+    async def session(**kwargs: object) -> AsyncGenerator[SimpleNamespace]:
+        yield SimpleNamespace(get=response)
+
+    monkeypatch.setattr(web_client, "ClientSession", session)
+    result = await web_client.HTTPWebToolsClient().fetch(
+        "https://8.8.8.8/",
+        egress=WebFetchEgressPolicy(False, frozenset({"https"})),
+    )
+    assert result.url == "https://8.8.8.8/"
+    assert result.title == expected_title
+    assert result.media_type == "text/plain"
+    assert result.data == expected_data
+
+
+@pytest.mark.parametrize(
+    ("charset", "expected"),
+    [
+        (None, "utf-8"),
+        ("", "utf-8"),
+        ("utf-8", "utf-8"),
+        ("UTF-8", "utf-8"),
+        ("iso-8859-1", "iso8859-1"),
+        ("latin-1", "iso8859-1"),
+        ("bogus", "utf-8"),
+        ("invalid\x00null", "utf-8"),
+        ("base64", "utf-8"),
+        ("rot13", "utf-8"),
+    ],
+)
+def test_text_encoding(charset: str | None, expected: str) -> None:
+    assert text_encoding(charset) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"<html><head><title>No declaration</title>", None),
+        (b'<meta charset="Shift_JIS">', "cp932"),
+        (b"<META CHARSET=gbk>", "gb18030"),
+        (b"<meta charset='euc-kr'/>", "cp949"),
+        (
+            b'<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">',
+            "cp1252",
+        ),
+        (b'<meta charset="iso-8859-1">', "cp1252"),
+        (b'<meta charset="us-ascii">', "cp1252"),
+        (b'<!-- <meta charset="windows-1252"> --><meta charset="utf-8">', "utf-8"),
+        (b'<!-- <meta charset="windows-1252">', None),
+        (b'<meta name="description" content="<!--"><meta charset="gbk">', "gb18030"),
+        (
+            b'<script>"<meta charset=windows-1252>"</script><meta charset="gbk">',
+            "gb18030",
+        ),
+        (b'<meta name="description" content="Set charset=latin1">', None),
+        (b'<meta charset="base64_codec">', "utf-8"),
+        (b'<meta charset="bogus">', "utf-8"),
+        (
+            b'<meta name="viewport" content="width=device-width"><meta charset="koi8-r">',
+            "koi8-r",
+        ),
+        (b'<meta charset="utf-16">', "utf-8"),
+        (b'<meta charset="UTF-16LE">', "utf-8"),
+        (b" " * 1024 + b'<meta charset="Shift_JIS">', None),
+        (b'\xef\xbb\xbf<meta charset="windows-1252">', "utf-8-sig"),
+        (b"\xff\xfe<\x00m\x00", "utf-16"),
+        (b"\xfe\xff\x00<\x00m", "utf-16"),
+        (b'<metadata charset="gbk">', None),
+    ],
+)
+def test_declared_html_charset(body: bytes, expected: str | None) -> None:
+    assert declared_html_charset(body) == expected

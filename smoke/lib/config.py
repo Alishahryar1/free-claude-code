@@ -5,8 +5,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from free_claude_code.config.api_keys import api_key_values, normalize_api_keys
 from free_claude_code.config.loader import clear_settings_cache, get_settings
-from free_claude_code.config.model_refs import parse_model_name, parse_provider_type
+from free_claude_code.config.model_refs import (
+    parse_model_name,
+    parse_provider_type,
+    replace_retired_model_ref,
+)
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     SUPPORTED_PROVIDER_IDS,
@@ -49,7 +54,7 @@ TARGET_ALIASES = {
 SECRET_KEY_PARTS = ("KEY", "TOKEN", "SECRET", "WEBHOOK", "AUTH")
 
 PROVIDER_SMOKE_DEFAULT_MODELS: dict[str, str] = {
-    "nvidia_nim": "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+    "nvidia_nim": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "azure_openai": "azure_openai/gpt-5.1",
     "open_router": "open_router/nvidia/nemotron-3-super-120b-a12b:free",
     "mistral": "mistral/devstral-small-latest",
@@ -75,6 +80,7 @@ PROVIDER_SMOKE_DEFAULT_MODELS: dict[str, str] = {
     "groq": "groq/openai/gpt-oss-20b",
     "cline_pass": "cline_pass/cline-pass/deepseek-v4-flash",
     "xai": "xai/grok-4.5",
+    "alibaba_cloud": "alibaba_cloud/qwen3-coder-plus",
     "qwencloud": "qwencloud/qwen3.7-plus",
     "qwencloud_coding": "qwencloud_coding/qwen3.7-plus",
     "together": "together/zai-org/GLM-5.2",
@@ -82,6 +88,7 @@ PROVIDER_SMOKE_DEFAULT_MODELS: dict[str, str] = {
     "siliconflow": "siliconflow/Qwen/Qwen3-32B",
     "nebius": "nebius/Qwen/Qwen3-30B-A3B",
     "scaleway": "scaleway/deepseek/deepseek-v4-flash",
+    "opper": "opper/claude-sonnet-4-6",
     "chutes": "chutes/Qwen/Qwen3-32B-TEE",
     "featherless": "featherless/Qwen/Qwen3-32B",
     "sambanova": "sambanova/Meta-Llama-3.3-70B-Instruct",
@@ -95,17 +102,22 @@ PROVIDER_SMOKE_DEFAULT_MODELS: dict[str, str] = {
     "llm7": "llm7/default",
     "lightning": "lightning/lightning-ai/Qwen3.8-27B",
     "experiential": "experiential/union-alpha",
+    "cheaperinference": "cheaperinference/gpt-5.4-mini",
+    "orcarouter": "orcarouter/deepseek/deepseek-v4-flash-free",
+    "atlascloud": "atlascloud/deepseek-ai/deepseek-v4-flash",
+    "xkiro": "xkiro/qwen/qwen3.7-flash:free",
     "agnes": "agnes/agnes-2.0-flash",
     "zenmux": "zenmux/deepseek/deepseek-v4-flash-free",
     "wandb": "wandb/openai/gpt-oss-20b",
 }
 MISTRAL_REASONING_SMOKE_DEFAULT_MODEL = "mistral/mistral-medium-3-5"
+MISTRAL_CACHE_SMOKE_DEFAULT_MODEL = "mistral/mistral-large-latest"
 
 NVIDIA_NIM_CLI_DEFAULT_MODELS: tuple[str, ...] = (
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "moonshotai/kimi-k3",
-    "minimaxai/minimax-m3",
-    "nvidia/nemotron-3-super-120b-a12b",
+    "minimaxai/minimax-m3.1-flash",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
 )
 
 OPENROUTER_FREE_CLI_DEFAULT_MODELS: tuple[str, ...] = (
@@ -211,10 +223,10 @@ class SmokeConfig:
         seen: set[str] = set()
         models: list[ProviderModel] = []
         for source, model in candidates:
-            if not model or model in seen:
+            if model in (None, "") or model in seen:
                 continue
             provider = parse_provider_type(model)
-            if self.provider_matrix and provider not in self.provider_matrix:
+            if len(self.provider_matrix) > 0 and provider not in self.provider_matrix:
                 continue
             if not self.has_provider_configuration(provider):
                 continue
@@ -229,7 +241,7 @@ class SmokeConfig:
         models: list[ProviderModel] = []
         mapped_providers = {model.provider for model in self.provider_models()}
         for provider in SUPPORTED_PROVIDER_IDS:
-            if self.provider_matrix and provider not in self.provider_matrix:
+            if len(self.provider_matrix) > 0 and provider not in self.provider_matrix:
                 continue
             if not self.has_provider_configuration(provider):
                 continue
@@ -269,17 +281,32 @@ class SmokeConfig:
 
     def mistral_reasoning_smoke_model(self) -> ProviderModel | None:
         """Return a Mistral model expected to accept native reasoning input."""
-        if self.provider_matrix and "mistral" not in self.provider_matrix:
+        if len(self.provider_matrix) > 0 and "mistral" not in self.provider_matrix:
             return None
         if not self.has_provider_configuration("mistral"):
             return None
         override_env = "FCC_SMOKE_MODEL_MISTRAL_REASONING"
-        if override := os.getenv(override_env):
+        if (override := os.getenv(override_env)) not in (None, ""):
             full_model = _normalize_provider_model("mistral", override)
             source = override_env
         else:
             full_model = MISTRAL_REASONING_SMOKE_DEFAULT_MODEL
             source = "mistral_reasoning_default"
+        return ProviderModel(provider="mistral", full_model=full_model, source=source)
+
+    def mistral_cache_smoke_model(self) -> ProviderModel | None:
+        """Return a Mistral model expected to report prompt-cache reads."""
+        if len(self.provider_matrix) > 0 and "mistral" not in self.provider_matrix:
+            return None
+        if not self.has_provider_configuration("mistral"):
+            return None
+        override_env = "FCC_SMOKE_MODEL_MISTRAL_CACHE"
+        if (override := os.getenv(override_env)) not in (None, ""):
+            full_model = _normalize_provider_model("mistral", override)
+            source = override_env
+        else:
+            full_model = MISTRAL_CACHE_SMOKE_DEFAULT_MODEL
+            source = "mistral_cache_default"
         return ProviderModel(provider="mistral", full_model=full_model, source=source)
 
     def _include_provider_in_smoke(
@@ -290,7 +317,7 @@ class SmokeConfig:
             return True
         if provider in mapped_providers:
             return True
-        if self.provider_matrix and provider in self.provider_matrix:
+        if len(self.provider_matrix) > 0 and provider in self.provider_matrix:
             return True
         return bool(os.getenv(f"FCC_SMOKE_MODEL_{provider.upper()}"))
 
@@ -304,19 +331,19 @@ class SmokeConfig:
 
 
 def _parse_csv(raw: str | None) -> frozenset[str]:
-    if not raw:
+    if raw in (None, ""):
         return frozenset()
-    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+    return frozenset(part.strip() for part in raw.split(",") if part.strip() != "")
 
 
 def _parse_csv_ordered(raw: str | None) -> tuple[str, ...]:
-    if not raw:
+    if raw in (None, ""):
         return ()
-    return tuple(part.strip() for part in raw.split(",") if part.strip())
+    return tuple(part.strip() for part in raw.split(",") if part.strip() != "")
 
 
 def _parse_targets(raw: str | None) -> frozenset[str]:
-    if not raw:
+    if raw in (None, ""):
         return DEFAULT_TARGETS
     parsed = _parse_csv(raw)
     if "all" in parsed:
@@ -326,7 +353,7 @@ def _parse_targets(raw: str | None) -> frozenset[str]:
 
 def _provider_smoke_model(provider: str) -> tuple[str, str]:
     override_env = f"FCC_SMOKE_MODEL_{provider.upper()}"
-    if override := os.getenv(override_env):
+    if (override := os.getenv(override_env)) not in (None, ""):
         return _normalize_provider_model(provider, override), override_env
 
     default = PROVIDER_SMOKE_DEFAULT_MODELS.get(provider)
@@ -338,12 +365,12 @@ def _provider_smoke_model(provider: str) -> tuple[str, str]:
 
 def _normalize_provider_model(provider: str, raw_model: str) -> str:
     model = raw_model.strip()
-    if not model:
+    if model == "":
         msg = f"FCC_SMOKE_MODEL_{provider.upper()} must not be empty"
         raise ValueError(msg)
     if "/" in model and parse_provider_type(model) == provider:
-        return model
-    return f"{provider}/{model}"
+        return replace_retired_model_ref(model)
+    return replace_retired_model_ref(f"{provider}/{model}")
 
 
 def nvidia_nim_cli_model_refs(
@@ -358,13 +385,15 @@ def nvidia_nim_cli_model_refs(
     explicit_models = _parse_csv_ordered(source.get("FCC_SMOKE_NIM_MODELS"))
     extra_models = _parse_csv_ordered(source.get("FCC_SMOKE_NIM_EXTRA_MODELS"))
 
-    if "FCC_SMOKE_NIM_MODELS" in source and not explicit_models:
+    if "FCC_SMOKE_NIM_MODELS" in source and len(explicit_models) == 0:
         raise ValueError("FCC_SMOKE_NIM_MODELS must list at least one model")
 
     models: list[tuple[str, str]] = []
-    base_models = explicit_models or NVIDIA_NIM_CLI_DEFAULT_MODELS
+    base_models = (
+        explicit_models if len(explicit_models) > 0 else NVIDIA_NIM_CLI_DEFAULT_MODELS
+    )
     base_source = (
-        "FCC_SMOKE_NIM_MODELS" if explicit_models else "nvidia_nim_cli_default"
+        "FCC_SMOKE_NIM_MODELS" if len(explicit_models) > 0 else "nvidia_nim_cli_default"
     )
     models.extend((model, base_source) for model in base_models)
     models.extend((model, "FCC_SMOKE_NIM_EXTRA_MODELS") for model in extra_models)
@@ -372,7 +401,7 @@ def nvidia_nim_cli_model_refs(
     normalized: dict[str, str] = {}
     for raw_model, model_source in models:
         full_model = _normalize_provider_model("nvidia_nim", raw_model)
-        normalized.setdefault(full_model, model_source)
+        _ = normalized.setdefault(full_model, model_source)
     return normalized
 
 
@@ -386,16 +415,20 @@ def openrouter_free_cli_model_refs(
         source.get("FCC_SMOKE_OPENROUTER_FREE_EXTRA_MODELS")
     )
 
-    if "FCC_SMOKE_OPENROUTER_FREE_MODELS" in source and not explicit_models:
+    if "FCC_SMOKE_OPENROUTER_FREE_MODELS" in source and len(explicit_models) == 0:
         raise ValueError(
             "FCC_SMOKE_OPENROUTER_FREE_MODELS must list at least one model"
         )
 
     models: list[tuple[str, str]] = []
-    base_models = explicit_models or OPENROUTER_FREE_CLI_DEFAULT_MODELS
+    base_models = (
+        explicit_models
+        if len(explicit_models) > 0
+        else OPENROUTER_FREE_CLI_DEFAULT_MODELS
+    )
     base_source = (
         "FCC_SMOKE_OPENROUTER_FREE_MODELS"
-        if explicit_models
+        if len(explicit_models) > 0
         else "openrouter_free_cli_default"
     )
     models.extend((model, base_source) for model in base_models)
@@ -406,7 +439,7 @@ def openrouter_free_cli_model_refs(
     normalized: dict[str, str] = {}
     for raw_model, model_source in models:
         full_model = _normalize_provider_model("open_router", raw_model)
-        normalized.setdefault(full_model, model_source)
+        _ = normalized.setdefault(full_model, model_source)
     return normalized
 
 
@@ -417,21 +450,38 @@ def auth_headers(token: str | None = None) -> dict[str, str]:
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
     }
-    if resolved:
+    if resolved != "":
         headers["authorization"] = f"Bearer {resolved}"
     return headers
 
 
 def redacted(value: str, env: Mapping[str, str] | None = None) -> str:
     """Redact known secrets from a string before writing smoke artifacts."""
-    if not value:
+    if value == "":
         return value
 
     source = env if env is not None else os.environ
-    result = value
+    credential_keys = {
+        descriptor.credential_env
+        for descriptor in PROVIDER_CATALOG.values()
+        if descriptor.credential_env not in (None, "")
+    }
+    replacements: dict[str, str] = {}
     for key, secret in source.items():
-        if not secret or len(secret) < 4:
+        if secret == "" or len(secret) < 4:
             continue
         if any(part in key.upper() for part in SECRET_KEY_PARTS):
-            result = result.replace(secret, f"<redacted:{key}>")
+            marker = f"<redacted:{key}>"
+            _ = replacements.setdefault(secret, marker)
+            if key in credential_keys:
+                try:
+                    entries = api_key_values(normalize_api_keys(secret))
+                except ValueError:
+                    continue  # Error reporting still masks the complete raw value.
+                for entry in entries:
+                    if len(entry) >= 4:
+                        _ = replacements.setdefault(entry, marker)
+    result = value
+    for secret in sorted(replacements, key=len, reverse=True):
+        result = result.replace(secret, replacements[secret])
     return result

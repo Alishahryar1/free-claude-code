@@ -6,6 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from free_claude_code.api.dependencies import app_services
 from free_claude_code.application.errors import (
     ApplicationError,
     ApplicationUnavailableError,
@@ -13,6 +14,7 @@ from free_claude_code.application.errors import (
     UnknownProviderError,
 )
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app
 from tests.providers.support import immediate_admission, make_provider_config
@@ -49,8 +51,8 @@ def _settings(**updates: object) -> Settings:
 
 
 @pytest.mark.parametrize("mode", ["messages_stream", "messages_nonstream", "responses"])
-def test_conversion_error_returns_http_400_without_generation(mode):
-    payload = {"model": "open_router/test-model"}
+def test_conversion_error_returns_http_400_without_generation(mode: str) -> None:
+    payload: JsonObject = {"model": "open_router/test-model"}
     if mode == "responses":
         payload["input"] = [
             {"type": "reasoning", "encrypted_content": "fcc:history:v2:unsupported"}
@@ -67,7 +69,8 @@ def test_conversion_error_returns_http_400_without_generation(mode):
             }
         ]
         path = "/v1/messages"
-    sdk = MagicMock()
+    create = AsyncMock()
+    sdk = MagicMock(chat=MagicMock(completions=MagicMock(create=create)))
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI", return_value=sdk
     ):
@@ -87,7 +90,7 @@ def test_conversion_error_returns_http_400_without_generation(mode):
     assert response.json()["error"]["type"] == "invalid_request_error"
     assert "replay" in response.json()["error"]["message"]
     assert "x-should-retry" not in response.headers
-    sdk.chat.completions.create.assert_not_called()
+    create.assert_not_called()
 
 
 def _assert_ordinary_protocol_error(
@@ -148,12 +151,7 @@ def test_missing_provider_credential_is_protocol_specific_503_without_terminal_h
         "OPENROUTER_API_KEY is not set. Add it in the Admin UI. "
         "Get a key at https://openrouter.ai/keys"
     )
-    app = create_test_app(
-        _settings(
-            model="open_router/test-model",
-            open_router_api_key="",
-        )
-    )
+    app = create_test_app(_settings(model="open_router/test-model"))
 
     with TestClient(app) as client:
         response = client.post(path, json=payload)
@@ -182,7 +180,7 @@ def test_runtime_acquisition_failure_is_protocol_specific_503_without_terminal_h
     acquire = AsyncMock(side_effect=ApplicationUnavailableError(message))
 
     with (
-        patch.object(app.state.services.requests, "acquire", new=acquire),
+        patch.object(app_services(app).requests, "acquire", new=acquire),
         TestClient(app) as client,
     ):
         response = client.post(path, json=payload)
@@ -239,13 +237,12 @@ def test_startup_rejection_is_protocol_specific_400_without_terminal_header(
     payload: dict[str, object],
 ) -> None:
     message = "bad tool shape"
+    stream = MagicMock(side_effect=InvalidRequestError(message))
     provider = MagicMock()
-    stream = (
-        provider.stream_responses
-        if wire_api == "responses"
-        else provider.stream_messages
-    )
-    stream.side_effect = InvalidRequestError(message)
+    if wire_api == "responses":
+        provider.stream_responses = stream
+    else:
+        provider.stream_messages = stream
     app = create_test_app(_settings())
 
     with (
@@ -257,11 +254,6 @@ def test_startup_rejection_is_protocol_specific_400_without_terminal_header(
     ):
         response = client.post(path, json=payload)
 
-    stream = (
-        provider.stream_responses
-        if wire_api == "responses"
-        else provider.stream_messages
-    )
     stream.assert_called_once()
     _assert_ordinary_protocol_error(
         response,

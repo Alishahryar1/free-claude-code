@@ -8,25 +8,28 @@ match the raw HTTP capture; no credentials or model reasoning are retained.
 import json
 from copy import deepcopy
 from pathlib import Path
-from typing import cast
+from typing import cast, override
 
 import httpx2
 import pytest
 
+from free_claude_code.application.response_collection import collect_response
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
-from free_claude_code.core.history_replay import decode_replay
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.github_copilot.types import CopilotEgress
-from tests.providers.test_github_copilot_provider import Harness, collect, responses_sse
-from tests.providers.test_openai_responses_transport import (
-    _completed_event,
-    _text_delta,
+from tests.provider_calls import provider_call
+from tests.providers.responses_support import completed_event, responses_sse, text_delta
+from tests.providers.test_github_copilot_provider import Harness
+from tests.public_stream import delivered
+from tests.stream_contracts import assert_anthropic_stream_contract
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_payload,
+    string_payload,
 )
 
 
@@ -85,18 +88,26 @@ def _input(responses: bool, model: str) -> MessagesRequest | OpenAIResponsesRequ
 
 
 async def _run(
-    harness: Harness, request: MessagesRequest | OpenAIResponsesRequest
+    harness: Harness,
+    request: MessagesRequest | OpenAIResponsesRequest,
+    *,
+    public: bool = False,
 ) -> list[JsonObject]:
     stream = (
-        harness.provider.stream_messages(request)
+        harness.provider.stream_messages(request, provider_call(request.model))
         if isinstance(request, MessagesRequest)
-        else harness.provider.stream_responses(request)
+        else harness.provider.stream_responses(request, provider_call(request.model))
     )
-    raw = await collect(stream)
+    protocol = "messages" if isinstance(request, MessagesRequest) else "responses"
+    raw = (
+        await delivered(stream, protocol)
+        if public
+        else "".join(await collect_response(stream, protocol=protocol))
+    )
     parsed = parse_sse_text(raw)
     if isinstance(request, MessagesRequest):
         assert_anthropic_stream_contract(parsed)
-    return [cast(JsonObject, event.data) for event in parsed]
+    return [event.data for event in parsed]
 
 
 def _assert_native_identity(events: list[JsonObject]) -> list[JsonObject]:
@@ -126,12 +137,13 @@ async def test_captured_copilot_tool_identity_survives_stream_and_result_continu
 ) -> None:
     capture = _capture()
     if missing_delta_id:
-        capture[5].pop("item_id")
+        del capture[5]["item_id"]
     call_id = _item(capture[2])["call_id"]
     harness = Harness(tmp_path, CopilotEgress.RESPONSES)
     harness.responses_content = responses_sse(*capture).encode()
     try:
         events = await _run(harness, _input(responses, harness.runtime.name))
+        output = None
         if responses:
             output = _assert_native_identity(events)
             assert len(output) == 1
@@ -169,7 +181,7 @@ async def test_captured_copilot_tool_identity_survives_stream_and_result_continu
                 and delta.get("type") == "input_json_delta"
             ]
             assert all(isinstance(fragment, str) for fragment in fragments)
-            arguments = json.loads("".join(cast(list[str], fragments)))
+            arguments = load_json_value("".join(cast(list[str], fragments)))
             assert arguments == {"value": "FCC_TOOL_OK"}
             followup = MessagesRequest.model_validate(
                 {
@@ -201,20 +213,33 @@ async def test_captured_copilot_tool_identity_survives_stream_and_result_continu
                 }
             )
         harness.responses_content = responses_sse(
-            _text_delta("FCC_TOOL_OK"), _completed_event()
+            text_delta("FCC_TOOL_OK"), completed_event()
         ).encode()
         await _run(harness, followup)
-        body = json.loads(harness.seen[-1].content)
-        calls = [item for item in body["input"] if item.get("type") == "function_call"]
+        body = decode_object(harness.seen[-1].content)
+        calls = [
+            item
+            for item in array_payload(body["input"])
+            if object_payload(item).get("type") == "function_call"
+        ]
         results = [
-            item for item in body["input"] if item.get("type") == "function_call_output"
+            item
+            for item in array_payload(body["input"])
+            if object_payload(item).get("type") == "function_call_output"
         ]
         assert len(calls) == len(results) == 1
-        assert calls[0]["call_id"] == results[0]["call_id"] == call_id
-        assert calls[0]["name"] == "fcc_echo"
-        assert json.loads(calls[0]["arguments"]) == {"value": "FCC_TOOL_OK"}
-        assert results[0]["output"] == "FCC_TOOL_OK"
+        assert (
+            object_payload(calls[0])["call_id"]
+            == object_payload(results[0])["call_id"]
+            == call_id
+        )
+        assert object_payload(calls[0])["name"] == "fcc_echo"
+        assert load_json_value(
+            string_payload(object_payload(calls[0])["arguments"])
+        ) == {"value": "FCC_TOOL_OK"}
+        assert object_payload(results[0])["output"] == "FCC_TOOL_OK"
         if responses:
+            assert output is not None
             assert calls == output
         assert all(wire.closed for wire in harness.wires)
     finally:
@@ -237,6 +262,7 @@ async def test_copilot_done_only_tool_binds_identity_without_an_added_event(
     harness.responses_content = responses_sse(*capture).encode()
     try:
         events = await _run(harness, _input(responses, harness.runtime.name))
+        output = None
         if responses:
             output = _assert_native_identity(events)
             assert output[0]["id"] == _item(capture[1])["id"]
@@ -279,14 +305,16 @@ async def test_copilot_argument_delta_without_item_metadata_fails_before_inventi
     try:
         request = _input(responses, harness.runtime.name)
         stream = (
-            harness.provider.stream_messages(request)
+            harness.provider.stream_messages(request, provider_call(request.model))
             if isinstance(request, MessagesRequest)
-            else harness.provider.stream_responses(request)
+            else harness.provider.stream_responses(
+                request, provider_call(request.model)
+            )
         )
         try:
             async for chunk in stream:
                 emitted.extend(
-                    cast(JsonObject, event.data) for event in parse_sse_text(chunk)
+                    event.data for event in parse_sse_text("".join(chunk.frames))
                 )
         except ExecutionFailure as error:
             failure = error
@@ -313,7 +341,7 @@ async def test_copilot_interleaved_tools_use_output_positions_and_preserve_final
     first = deepcopy(_item(capture[2]))
     second = {**first, "id": "opaque-second-added", "call_id": "call-second"}
     reasoning = {"type": "reasoning", "id": "opaque-reasoning-added", "summary": []}
-    final_reasoning = {
+    final_reasoning: JsonObject = {
         **reasoning,
         "id": "opaque-reasoning-final",
         "summary": [{"type": "summary_text", "text": "synthetic fixture reasoning"}],
@@ -382,12 +410,6 @@ async def test_copilot_interleaved_tools_use_output_positions_and_preserve_final
     try:
         received = await _run(harness, _input(True, harness.runtime.name))
         output = _assert_native_identity(received)
-        output = [
-            decode_replay(str(item["encrypted_content"])).native
-            if item.get("type") == "reasoning"
-            else item
-            for item in output
-        ]
         assert output == [
             {**final_output[0], "id": first["id"]},
             {**final_output[1], "id": second["id"]},
@@ -413,11 +435,11 @@ async def test_copilot_interleaved_tools_use_output_positions_and_preserve_final
             }
         )
         harness.responses_content = responses_sse(
-            _text_delta("done"), _completed_event()
+            text_delta("done"), completed_event()
         ).encode()
         await _run(harness, followup)
-        body = json.loads(harness.seen[-1].content)
-        assert body["input"][:3] == output
+        body = decode_object(harness.seen[-1].content)
+        assert array_payload(body["input"])[:3] == output
     finally:
         await harness.close()
 
@@ -431,7 +453,7 @@ async def test_copilot_rejects_incomplete_or_changed_tool_identity(
 ) -> None:
     capture = _capture()
     if missing:
-        _item(capture[2]).pop(field)
+        del _item(capture[2])[field]
     else:
         _item(capture[11])[field] = "different"
         _output(capture[-1])[0][field] = "different"
@@ -453,11 +475,10 @@ async def test_copilot_rejects_incomplete_or_changed_tool_identity(
 
 
 @pytest.mark.asyncio
-async def test_copilot_committed_failure_retains_public_response_and_item_identity(
+async def test_copilot_completed_call_handoff_retains_public_response_and_item_identity(
     tmp_path: Path,
 ) -> None:
     capture = _capture()
-    capture[3]["delta"] = " " * 70000 + str(capture[3]["delta"])
     capture[-1]["type"] = "response.failed"
     _response(capture[-1])["status"] = "failed"
     _response(capture[-1])["error"] = {
@@ -467,8 +488,8 @@ async def test_copilot_committed_failure_retains_public_response_and_item_identi
     harness = Harness(tmp_path, CopilotEgress.RESPONSES)
     harness.responses_content = responses_sse(*capture).encode()
     try:
-        events = await _run(harness, _input(True, harness.runtime.name))
-        assert events[-1]["type"] == "response.failed"
+        events = await _run(harness, _input(True, harness.runtime.name), public=True)
+        assert events[-1]["type"] == "response.completed"
         output = _assert_native_identity(events)
         assert output[0]["id"] == _item(capture[2])["id"]
         assert len(harness.seen) == 1
@@ -495,6 +516,7 @@ async def test_copilot_partial_failure_output_does_not_mask_authentication_refre
     _item(recovered[2])["id"] = "recovered-tool"
 
     class RefreshHarness(Harness):
+        @override
         def openai(self, request: httpx2.Request) -> httpx2.Response:
             if self.runtime.sessions[0].endpoint_calls > 1:
                 self.responses_content = responses_sse(*recovered).encode()

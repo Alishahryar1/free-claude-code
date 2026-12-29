@@ -1,7 +1,6 @@
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_chat import (
     close_chat_tool_result_turns,
-    is_synthetic_chat_tool_turn_boundary,
 )
 
 
@@ -30,9 +29,7 @@ def test_close_chat_tool_result_turns_inserts_identifiable_assistant_boundary() 
         "assistant",
         "user",
     ]
-    assert closed[2]["content"] == " "
-    assert is_synthetic_chat_tool_turn_boundary(closed[2]) is True
-    assert is_synthetic_chat_tool_turn_boundary(closed[0]) is False
+    assert closed[2] == {"role": "assistant", "content": " "}
 
 
 def test_close_chat_tool_result_turns_leaves_other_transitions_unchanged() -> None:

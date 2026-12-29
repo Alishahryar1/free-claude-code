@@ -4,6 +4,8 @@ import asyncio
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .generation_paths import generation_api
+
 _CLIENT_OWNED_PATHS = frozenset(
     {
         "/v1/messages",
@@ -84,9 +86,12 @@ class ClientRequestLifetimeMiddleware:
 
 
 def _owns_client_lifetime(scope: Scope) -> bool:
-    path = scope.get("path")
+    path: str = scope.get("path", "")
     return scope["type"] == "http" and (
-        (scope.get("method") == "POST" and path in _CLIENT_OWNED_PATHS)
+        (
+            scope.get("method") == "POST"
+            and (path in _CLIENT_OWNED_PATHS or generation_api(path) is not None)
+        )
         or (
             scope.get("method") == "GET" and path in {"/v1/models", "/muse-code/models"}
         )
@@ -106,7 +111,7 @@ async def _cancel_and_wait(
 ) -> tuple[BaseException | None, ...]:
     for task in tasks:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
 
     outcomes: list[BaseException | None] = []
     for task in tasks:
@@ -127,4 +132,4 @@ async def _wait_for_cleanup(
             await asyncio.shield(task)
         except asyncio.CancelledError:
             continue
-    task.result()
+    _ = task.result()

@@ -1,8 +1,7 @@
 """Regression tests for shared startup and native command ownership."""
 
-import importlib
-import json
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.error import URLError
 
@@ -11,31 +10,19 @@ import pytest
 from free_claude_code.application.model_catalog import CatalogModel
 from free_claude_code.cli.launchers.aider_config import build_aider_config
 from free_claude_code.config.paths import codex_model_catalog_path
+from free_claude_code.core.json_types import load_json_value
 from tests.cli.conftest import LaunchCapture
-
-HARNESSES = (
-    "claude",
-    "codex",
-    "pi",
-    "opencode",
-    "cline",
-    "hermes",
-    "dsh",
-    "grok",
-    "muse",
-    "aider",
+from tests.cli.launchers import LAUNCHERS, launch
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
 )
 
 
-def launch(name: str, args: list[str], exit_code: int = 23) -> None:
-    module = importlib.import_module(f"free_claude_code.cli.launchers.{name}")
-    with pytest.raises(SystemExit) as exc:
-        module.launch(args)
-    assert exc.value.code == exit_code
-
-
 @pytest.mark.parametrize(
-    "name", ["aider", "cline", "dsh", "grok", "hermes", "muse", "opencode"]
+    "name", ["aider", "agy", "cline", "dsh", "grok", "hermes", "muse", "opencode"]
 )
 def test_launch_default_is_server_selection_not_first_row_or_local_settings(
     name: str,
@@ -54,8 +41,10 @@ def test_launch_default_is_server_selection_not_first_row_or_local_settings(
         ],
     }
 
-    def inspect(command, env):
-        if name in {"aider", "muse"}:
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
+        if name == "agy":
+            assert command[command.index("--model") + 1] == selected
+        elif name in {"aider", "muse"}:
             assert env[f"{name.upper()}_MODEL"] == selected
         elif name == "grok":
             for key in (
@@ -67,35 +56,61 @@ def test_launch_default_is_server_selection_not_first_row_or_local_settings(
             ):
                 assert env[f"GROK_{key}_MODEL"] == selected
         elif name == "hermes":
-            config = json.loads(
+            config = decode_object(
                 (Path(env["HERMES_MANAGED_DIR"]) / "config.yaml").read_text()
             )
             assert (
-                config["model"]["default"] == env["HERMES_INFERENCE_MODEL"] == selected
+                object_payload(config["model"])["default"]
+                == env["HERMES_INFERENCE_MODEL"]
+                == selected
             )
-            assert next(iter(config["providers"].values()))["default_model"] == selected
+            assert (
+                object_payload(
+                    next(iter(object_payload(config["providers"]).values()))
+                )["default_model"]
+                == selected
+            )
         elif name == "opencode":
-            config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            config = decode_object(env["OPENCODE_CONFIG_CONTENT"])
             assert (
                 config["model"]
-                == config["small_model"]
+                == object_payload(object_payload(config["agents"])["title"])["model"]
                 == f"free-claude-code/{selected}"
             )
         elif name == "cline":
             path = Path(env["CLINE_PROVIDER_SETTINGS_PATH"])
-            config = json.loads(path.read_text())
-            assert config["providers"]["openai-native"]["settings"]["model"] == selected
-            registry = json.loads(path.with_name("models.json").read_text())
+            config = decode_object(path.read_text())
             assert (
-                registry["providers"]["openai-native"]["provider"]["defaultModelId"]
+                object_payload(
+                    object_payload(
+                        object_payload(config["providers"])["openai-native"]
+                    )["settings"]
+                )["model"]
+                == selected
+            )
+            registry = decode_object(path.with_name("models.json").read_text())
+            assert (
+                object_payload(
+                    object_payload(
+                        object_payload(registry["providers"])["openai-native"]
+                    )["provider"]
+                )["defaultModelId"]
                 == selected
             )
         else:
-            rows = json.loads(Path(command[command.index("--patch") + 1]).read_text())
+            rows = load_json_value(
+                Path(command[command.index("--patch") + 1]).read_text()
+            )
             assert (
-                next(row for row in rows if row["id"] == "agent-default-model")[
-                    "config"
-                ]["model"]
+                object_payload(
+                    object_payload(
+                        next(
+                            row
+                            for row in array_payload(rows)
+                            if object_payload(row)["id"] == "agent-default-model"
+                        )
+                    )["config"]
+                )["model"]
                 == selected
             )
 
@@ -103,13 +118,16 @@ def test_launch_default_is_server_selection_not_first_row_or_local_settings(
     launch(name, [])
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", tuple(name for name in LAUNCHERS if name != "dsh"))
 def test_help_receives_normal_fcc_setup(
     name: str, launch_capture: LaunchCapture
 ) -> None:
     launch(name, ["--help"])
     assert launch_capture.requests[0].full_url == "http://127.0.0.1:8182/health"
-    assert launch_capture.commands[0][-1] == "--help"
+    if name == "opencode":
+        assert launch_capture.commands[0][-2:] == ["--help", "--standalone"]
+    else:
+        assert launch_capture.commands[0][-1] == "--help"
     if name in {"claude", "pi"}:
         assert len(launch_capture.requests) == 1
     else:
@@ -120,16 +138,16 @@ def test_help_receives_normal_fcc_setup(
         ]
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", tuple(name for name in LAUNCHERS if name != "dsh"))
 def test_help_does_not_bypass_failed_setup(
     name: str, launch_capture: LaunchCapture
 ) -> None:
     launch_capture.health_error = URLError("test server is stopped")
     launch(name, ["--help"], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", LAUNCHERS)
 def test_native_inputs_are_forwarded_without_fcc_model_or_command_policy(
     name: str, launch_capture: LaunchCapture
 ) -> None:
@@ -145,7 +163,10 @@ def test_native_inputs_are_forwarded_without_fcc_model_or_command_policy(
         "literal text",
     ]
     launch(name, args)
-    assert launch_capture.commands[0][-len(args) :] == args
+    command = launch_capture.commands[0]
+    if name == "opencode":
+        command = [arg for arg in command if arg != "--standalone"]
+    assert command[-len(args) :] == args
 
 
 @pytest.mark.parametrize(
@@ -157,7 +178,7 @@ def test_codex_required_catalog_failure_stops_launch(
     launch_capture.catalog_error = failure
     launch_capture.catalog = {"data": []}
     launch("codex", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_codex_cli_catalog_is_private_and_does_not_replace_external_catalog(
@@ -165,19 +186,20 @@ def test_codex_cli_catalog_is_private_and_does_not_replace_external_catalog(
 ) -> None:
     stable = codex_model_catalog_path()
     stable.parent.mkdir(parents=True, exist_ok=True)
-    stable.write_text('{"external":"unchanged"}')
+    _ = stable.write_text('{"external":"unchanged"}')
     private_paths: list[Path] = []
 
-    def inspect(command, env):
+    def inspect(command: list[str], env: object) -> None:
         settings = tomllib.loads(
             "\n".join(
                 command[index + 1] for index, arg in enumerate(command) if arg == "-c"
             )
         )
-        path = Path(settings["model_catalog_json"])
+        catalog_path: str = settings["model_catalog_json"]
+        path = Path(catalog_path)
         assert path != stable
         assert (
-            json.loads(path.read_text())["models"][0]["slug"]
+            object_array(decode_object(path.read_text())["models"])[0]["slug"]
             == "nvidia_nim/catalog-model:variant"
         )
         assert stable.read_text() == '{"external":"unchanged"}'

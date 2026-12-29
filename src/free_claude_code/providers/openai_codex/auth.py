@@ -10,7 +10,6 @@ from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import httpx
 
@@ -21,6 +20,7 @@ from free_claude_code.application.connected_accounts import (
 )
 from free_claude_code.config.paths import openai_auth_lock_path, openai_auth_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 
 from .login import (
     OPENAI_CODEX_ORIGINATOR,
@@ -72,16 +72,14 @@ class _Credentials:
     ) -> _Credentials:
         access_claims = _optional_jwt_claims(access_token)
         id_claims = _jwt_claims(id_token)
-        auth_claims = _mapping_claim(
-            access_claims, "https://api.openai.com/auth"
-        ) or _mapping_claim(id_claims, "https://api.openai.com/auth")
+        auth_claims = _mapping_claim(access_claims, "https://api.openai.com/auth")
+        if len(auth_claims) == 0:
+            auth_claims = _mapping_claim(id_claims, "https://api.openai.com/auth")
         account_id = _string_claim(auth_claims, "chatgpt_account_id")
-        if not account_id:
+        if account_id in (None, ""):
             raise OpenAILoginError(
                 "OpenAI sign-in did not return a ChatGPT account identifier."
             )
-        profile = _mapping_claim(id_claims, "https://api.openai.com/profile")
-        email = _string_claim(id_claims, "email") or _string_claim(profile, "email")
         expires_at = _integer_claim(access_claims, "exp")
         if expires_at is None:
             expires_at = int(time.time()) + 8 * 24 * 60 * 60
@@ -90,36 +88,37 @@ class _Credentials:
             refresh_token=refresh_token,
             id_token=id_token,
             account_id=account_id,
-            email=email,
+            email=_email_claim(id_claims),
             expires_at=expires_at,
             fedramp=auth_claims.get("chatgpt_account_is_fedramp") is True,
         )
 
     @classmethod
-    def from_json(cls, payload: Any) -> _Credentials:
+    def from_json(cls, payload: JsonValue) -> _Credentials:
         if not isinstance(payload, dict):
             raise ValueError("credential document must be an object")
         required = ("access_token", "refresh_token", "id_token", "account_id")
-        values = {key: payload.get(key) for key in required}
-        if not all(isinstance(value, str) and value for value in values.values()):
-            raise ValueError("credential document is missing a token field")
+        values: dict[str, str] = {}
+        for key in required:
+            value = payload.get(key)
+            if not isinstance(value, str) or value == "":
+                raise ValueError("credential document is missing a token field")
+            values[key] = value
         expires_at = payload.get("expires_at")
         if not isinstance(expires_at, int) or isinstance(expires_at, bool):
             raise ValueError("credential document is missing expires_at")
         id_claims = _jwt_claims(values["id_token"])
-        profile = _mapping_claim(id_claims, "https://api.openai.com/profile")
-        email = _string_claim(id_claims, "email") or _string_claim(profile, "email")
         return cls(
             access_token=values["access_token"],
             refresh_token=values["refresh_token"],
             id_token=values["id_token"],
             account_id=values["account_id"],
-            email=email if isinstance(email, str) else None,
+            email=_email_claim(id_claims),
             expires_at=expires_at,
             fedramp=payload.get("fedramp") is True,
         )
 
-    def as_json(self) -> dict[str, Any]:
+    def as_json(self) -> JsonObject:
         return {
             "access_token": self.access_token,
             "refresh_token": self.refresh_token,
@@ -128,6 +127,30 @@ class _Credentials:
             "expires_at": self.expires_at,
             "fedramp": self.fedramp,
         }
+
+
+def _read_saved_credentials(path: Path) -> _Credentials | None:
+    if not path.is_file():
+        return None
+    try:
+        payload = load_json_value(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("version") != 1:
+            raise ValueError("credential document has an unsupported schema")
+        return _Credentials.from_json(payload.get("credentials"))
+    except (OSError, json.JSONDecodeError, OpenAILoginError, ValueError) as exc:
+        raise ValueError("OpenAI credential file is invalid") from exc
+
+
+def saved_connection_state() -> str:
+    """Inspect saved credentials without creating a client or refreshing tokens."""
+    try:
+        return (
+            "connected"
+            if _read_saved_credentials(openai_auth_path()) is not None
+            else "disconnected"
+        )
+    except OSError, ValueError:
+        return "unavailable"
 
 
 class OpenAIAuthManager:
@@ -143,12 +166,20 @@ class OpenAIAuthManager:
         lock_path: Path | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self._credential_path = credential_path or openai_auth_path()
-        self._lock_path = lock_path or openai_auth_lock_path()
-        self._client = client or httpx.AsyncClient(
-            proxy=proxy,
-            timeout=httpx.Timeout(30.0),
-            headers={"originator": OPENAI_CODEX_ORIGINATOR},
+        self._credential_path = (
+            credential_path if credential_path is not None else openai_auth_path()
+        )
+        self._lock_path = (
+            lock_path if lock_path is not None else openai_auth_lock_path()
+        )
+        self._client = (
+            client
+            if client is not None
+            else httpx.AsyncClient(
+                proxy=proxy,
+                timeout=httpx.Timeout(30.0),
+                headers={"originator": OPENAI_CODEX_ORIGINATOR},
+            )
         )
         self._owns_client = client is None
         self._credentials: _Credentials | None = None
@@ -191,7 +222,7 @@ class OpenAIAuthManager:
         connecting = self._login_task is not None and not self._login_task.done()
         if connecting:
             state = ConnectedAccountState.CONNECTING
-        elif self._last_error:
+        elif self._last_error not in (None, ""):
             state = ConnectedAccountState.ERROR
         elif credentials is not None:
             state = ConnectedAccountState.CONNECTED
@@ -359,8 +390,6 @@ class OpenAIAuthManager:
         for attempt in range(_UNAUTHORIZED_REFRESH_TOTAL_ATTEMPTS):
             try:
                 return await self._refresh_locked(current)
-            except asyncio.CancelledError:
-                raise
             except httpx.HTTPError as error:
                 if (
                     not _is_transient_refresh_error(error)
@@ -396,8 +425,6 @@ class OpenAIAuthManager:
             grant = await grant_awaitable
             credentials = await self._exchange_code(grant)
             await self._write_credentials(credentials)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             async with self._state_lock:
                 self._last_error = (
@@ -426,8 +453,7 @@ class OpenAIAuthManager:
                 "code_verifier": grant.code_verifier,
             },
         )
-        response.raise_for_status()
-        payload = response.json()
+        payload: JsonValue = response.raise_for_status().json()
         return _credentials_from_token_response(payload)
 
     async def _refresh_locked(self, current: _Credentials) -> _Credentials:
@@ -461,8 +487,7 @@ class OpenAIAuthManager:
                     "OpenAI sign-in expired. Reconnect the account in Admin."
                 )
                 raise OpenAIReconnectRequired(self._last_error)
-            response.raise_for_status()
-            payload = response.json()
+            payload: JsonValue = response.raise_for_status().json()
             refreshed = _credentials_from_token_response(payload, previous=current)
             await asyncio.to_thread(self._write_credentials_unlocked, refreshed)
             self._credentials = refreshed
@@ -488,7 +513,7 @@ class OpenAIAuthManager:
             os.chmod(path.parent, 0o700)
         temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            temporary.write_text(
+            _ = temporary.write_text(
                 json.dumps(
                     {"version": 1, "credentials": credentials.as_json()},
                     indent=2,
@@ -515,15 +540,7 @@ class OpenAIAuthManager:
         self._credential_path.unlink(missing_ok=True)
 
     def _read_credentials(self) -> _Credentials | None:
-        if not self._credential_path.is_file():
-            return None
-        try:
-            payload = json.loads(self._credential_path.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or payload.get("version") != 1:
-                raise ValueError("credential document has an unsupported schema")
-            return _Credentials.from_json(payload.get("credentials"))
-        except (OSError, json.JSONDecodeError, OpenAILoginError, ValueError) as exc:
-            raise ValueError("OpenAI credential file is invalid") from exc
+        return _read_saved_credentials(self._credential_path)
 
     def _detach_login_locked(
         self,
@@ -541,7 +558,7 @@ class OpenAIAuthManager:
         browser: BrowserAuthorization | None,
     ) -> None:
         if task is not None and not task.done():
-            task.cancel()
+            _ = task.cancel()
         if task is not None:
             await asyncio.gather(task, return_exceptions=True)
         if browser is not None:
@@ -561,61 +578,75 @@ class OpenAIAuthManager:
 
 
 def _credentials_from_token_response(
-    payload: Any,
+    payload: JsonValue,
     *,
     previous: _Credentials | None = None,
 ) -> _Credentials:
     if not isinstance(payload, dict):
         raise OpenAILoginError("OpenAI returned an invalid token response.")
-    access_token = payload.get("access_token")
-    refresh_token = payload.get("refresh_token")
-    id_token = payload.get("id_token")
-    if previous is not None:
-        access_token = access_token or previous.access_token
-        refresh_token = refresh_token or previous.refresh_token
-        id_token = id_token or previous.id_token
-    if not all(
-        isinstance(value, str) and value
-        for value in (access_token, refresh_token, id_token)
-    ):
-        raise OpenAILoginError("OpenAI token response is missing credentials.")
     return _Credentials.from_tokens(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        id_token=id_token,
+        access_token=_required_token(
+            payload.get("access_token"),
+            previous.access_token if previous is not None else None,
+        ),
+        refresh_token=_required_token(
+            payload.get("refresh_token"),
+            previous.refresh_token if previous is not None else None,
+        ),
+        id_token=_required_token(
+            payload.get("id_token"), previous.id_token if previous is not None else None
+        ),
     )
 
 
-def _jwt_claims(token: str) -> dict[str, Any]:
+def _required_token(value: JsonValue, previous: str | None) -> str:
+    """Refresh responses may omit tokens that have not changed."""
+    if previous is not None and not bool(value):
+        return previous
+    if not isinstance(value, str) or value == "":
+        raise OpenAILoginError("OpenAI token response is missing credentials.")
+    return value
+
+
+def _jwt_claims(token: str) -> JsonObject:
     try:
         encoded = token.split(".")[1]
         encoded += "=" * (-len(encoded) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(encoded))
-    except (IndexError, ValueError, json.JSONDecodeError) as exc:
+        payload = load_json_value(base64.urlsafe_b64decode(encoded))
+    except (IndexError, ValueError) as exc:
         raise OpenAILoginError("OpenAI returned an invalid identity token.") from exc
     if not isinstance(payload, dict):
         raise OpenAILoginError("OpenAI returned invalid identity claims.")
     return payload
 
 
-def _optional_jwt_claims(token: str) -> dict[str, Any]:
+def _optional_jwt_claims(token: str) -> JsonObject:
     try:
         return _jwt_claims(token)
     except OpenAILoginError:
         return {}
 
 
-def _mapping_claim(payload: dict[str, Any], key: str) -> dict[str, Any]:
+def _mapping_claim(payload: JsonObject, key: str) -> JsonObject:
     value = payload.get(key)
     return value if isinstance(value, dict) else {}
 
 
-def _string_claim(payload: dict[str, Any], key: str) -> str | None:
+def _string_claim(payload: JsonObject, key: str) -> str | None:
     value = payload.get(key)
-    return value if isinstance(value, str) and value else None
+    return value if isinstance(value, str) and value != "" else None
 
 
-def _integer_claim(payload: dict[str, Any], key: str) -> int | None:
+def _email_claim(claims: JsonObject) -> str | None:
+    email = _string_claim(claims, "email")
+    if email is not None:
+        return email
+    return _string_claim(
+        _mapping_claim(claims, "https://api.openai.com/profile"), "email"
+    )
+
+
+def _integer_claim(payload: JsonObject, key: str) -> int | None:
     value = payload.get(key)
     return value if isinstance(value, int) else None
 

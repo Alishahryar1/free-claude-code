@@ -70,25 +70,31 @@ class TreeRepository:
         for reference_id in reference_ids:
             key = (identity.scope, reference_id)
             if self._reference_to_tree.get(key) == identity:
-                self._reference_to_tree.pop(key)
+                del self._reference_to_tree[key]
 
-    def remove_tree(
-        self,
-        identity: TreeIdentity,
-    ) -> MessageTree | None:
-        tree = self._trees.pop(identity, None)
-        if tree is None:
-            return None
+    def remove_tree(self, identity: TreeIdentity) -> None:
+        if self._trees.pop(identity, None) is None:
+            return
         self._reference_to_tree = {
             key: owner
             for key, owner in self._reference_to_tree.items()
             if owner != identity
         }
         logger.debug("TREE_REPO: remove_tree identity={}", identity)
-        return tree
 
     def trees(self) -> tuple[MessageTree, ...]:
         return tuple(self._trees.values())
+
+    async def restore_tree(
+        self, identity: TreeIdentity, tree: MessageTree | None
+    ) -> None:
+        """Restore publication and indexes after a failed durable transition."""
+        self.remove_tree(identity)
+        if tree is not None:
+            self._trees[identity] = tree
+            snapshot = await tree.snapshot()
+            for reference in snapshot.lookup_ids():
+                self._reference_to_tree[(identity.scope, reference)] = identity
 
     def tree_count(self) -> int:
         return len(self._trees)

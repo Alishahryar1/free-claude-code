@@ -6,6 +6,7 @@ from free_claude_code.core.openai_responses.chat_request import (
 )
 from free_claude_code.core.openai_responses.errors import ResponsesConversionError
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
+from tests.wire_payload import object_array, string_payload
 
 
 def _request(**overrides: object) -> OpenAIResponsesRequest:
@@ -15,6 +16,29 @@ def _request(**overrides: object) -> OpenAIResponsesRequest:
     }
     payload.update(overrides)
     return OpenAIResponsesRequest.model_validate(payload)
+
+
+def test_disabled_tools_keep_only_historical_call_names_and_ids() -> None:
+    translated = build_responses_chat_request(
+        _request(
+            tools=[{"type": "function", "name": "disabled tool"}],
+            tool_choice="none",
+            input=[
+                {
+                    "type": "function_call",
+                    "call_id": "call_old",
+                    "name": "previous tool",
+                    "arguments": "{}",
+                },
+                {"type": "function_call_output", "call_id": "call_old", "output": "ok"},
+            ],
+        ),
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
+    )
+    assert "tools" not in translated.body
+    assert translated.reserved_tool_ids == {"call_old"}
+    assert translated.tool_names.encode("previous tool") != "previous tool"
+    assert translated.tool_names.encode("disabled tool") == "disabled tool"
 
 
 def test_build_responses_chat_request_preserves_rich_supported_semantics() -> None:
@@ -138,10 +162,10 @@ def test_build_responses_chat_request_preserves_rich_supported_semantics() -> No
             },
             {
                 "role": "assistant",
-                "content": "[Earlier reasoning summary]\nUse the tool.",
-                "reasoning_content": "",
+                "content": "",
                 "reasoning_details": [
-                    {"type": "reasoning.encrypted", "data": "opaque-replay"}
+                    {"type": "reasoning.summary", "summary": "Use the tool."},
+                    {"type": "reasoning.encrypted", "data": "opaque-replay"},
                 ],
                 "tool_calls": [
                     {
@@ -220,11 +244,6 @@ def test_build_responses_chat_request_preserves_rich_supported_semantics() -> No
     [
         (ReasoningReplayMode.REASONING_CONTENT, {"reasoning_content": "Think"}),
         (ReasoningReplayMode.REASONING, {"reasoning": "Think"}),
-        (ReasoningReplayMode.THINK_TAGS, {"content": "<think>\nThink\n</think>"}),
-        (
-            ReasoningReplayMode.DISABLED,
-            {"content": "[Earlier reasoning]\nThink\n\nAnswer"},
-        ),
     ],
 )
 def test_build_responses_chat_request_uses_provider_reasoning_replay(
@@ -244,23 +263,12 @@ def test_build_responses_chat_request_uses_provider_reasoning_replay(
         reasoning_replay=mode,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assistant = messages[0]
-    assert isinstance(assistant, dict)
-    if mode is ReasoningReplayMode.THINK_TAGS:
-        assert assistant["content"] == "<think>\nThink\n</think>\n\nAnswer"
-    else:
-        for key, value in expected.items():
-            assert assistant[key] == value
-        if mode is ReasoningReplayMode.DISABLED:
-            assert assistant == {
-                "role": "assistant",
-                "content": "[Earlier reasoning]\nThink\n\nAnswer",
-            }
+    assert assistant == {"role": "assistant", "content": "Answer", **expected}
 
 
-def test_build_responses_chat_request_quarantines_one_malformed_call_pair() -> None:
+def test_build_responses_chat_request_keeps_malformed_call_and_error_result() -> None:
     translated = build_responses_chat_request(
         _request(
             input=[
@@ -274,7 +282,7 @@ def test_build_responses_chat_request_quarantines_one_malformed_call_pair() -> N
                 {
                     "type": "function_call_output",
                     "call_id": "call_bad",
-                    "output": "stale",
+                    "output": "Invalid arguments",
                 },
                 {
                     "type": "function_call",
@@ -297,7 +305,18 @@ def test_build_responses_chat_request_quarantines_one_malformed_call_pair() -> N
         {
             "role": "assistant",
             "content": "",
-            "reasoning_content": "",
+            "tool_calls": [
+                {
+                    "id": "call_bad",
+                    "type": "function",
+                    "function": {"name": "echo", "arguments": "{"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_bad", "content": "Invalid arguments"},
+        {
+            "role": "assistant",
+            "content": "",
             "tool_calls": [
                 {
                     "id": "call_good",
@@ -325,9 +344,9 @@ def test_build_responses_chat_request_rejects_unportable_direct_image(
     image: dict[str, object],
 ) -> None:
     with pytest.raises(ResponsesConversionError, match="input_image"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(input=[image]),
-            reasoning_replay=ReasoningReplayMode.DISABLED,
+            reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         )
 
 
@@ -345,7 +364,7 @@ def test_build_responses_chat_request_preserves_chat_shaped_image_detail() -> No
                 }
             ]
         ),
-        reasoning_replay=ReasoningReplayMode.DISABLED,
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
     assert translated.body["messages"] == [
@@ -387,11 +406,10 @@ def test_build_responses_chat_request_relocates_rich_function_output() -> None:
                 },
             ]
         ),
-        reasoning_replay=ReasoningReplayMode.DISABLED,
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert [message["role"] for message in messages] == [
         "assistant",
         "tool",
@@ -416,7 +434,7 @@ def test_build_responses_chat_request_relocates_rich_function_output() -> None:
         },
         {"type": "text", "text": "after"},
     ]
-    assert image_url not in messages[1]["content"]
+    assert image_url not in string_payload(messages[1]["content"])
 
 
 def test_build_responses_chat_request_closes_parallel_tools_before_rich_outputs() -> (
@@ -459,11 +477,10 @@ def test_build_responses_chat_request_closes_parallel_tools_before_rich_outputs(
                 },
             ]
         ),
-        reasoning_replay=ReasoningReplayMode.DISABLED,
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert [message["role"] for message in messages] == [
         "assistant",
         "tool",
@@ -518,12 +535,12 @@ def test_build_responses_chat_request_flushes_rich_output_before_later_input() -
                 {"role": "user", "content": "Describe the image."},
             ]
         ),
-        reasoning_replay=ReasoningReplayMode.DISABLED,
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
-    assert messages[-2]["content"][0]["text"].startswith(
+    messages = object_array(translated.body["messages"])
+    image_note = object_array(messages[-2]["content"])[0]
+    assert string_payload(image_note["text"]).startswith(
         "Image-bearing output for tool call"
     )
     assert messages[-1] == {"role": "user", "content": "Describe the image."}
@@ -544,7 +561,7 @@ def test_build_responses_chat_request_relocates_computer_screenshot() -> None:
                 }
             ]
         ),
-        reasoning_replay=ReasoningReplayMode.DISABLED,
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
     assert translated.body["messages"] == [
@@ -585,8 +602,7 @@ def test_build_responses_chat_request_keeps_reasoning_before_computer_output() -
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert [message["role"] for message in messages] == ["assistant", "user"]
     assert messages[0]["reasoning_content"] == "Think"
 
@@ -603,7 +619,7 @@ def test_build_responses_chat_request_rejects_unportable_computer_screenshot(
     output: dict[str, object],
 ) -> None:
     with pytest.raises(ResponsesConversionError, match="computer_call_output"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(
                 input=[
                     {
@@ -613,7 +629,7 @@ def test_build_responses_chat_request_rejects_unportable_computer_screenshot(
                     }
                 ]
             ),
-            reasoning_replay=ReasoningReplayMode.DISABLED,
+            reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         )
 
 
@@ -629,7 +645,7 @@ def test_build_responses_chat_request_skips_unsupported_optional_items_and_choic
             tools=[{"type": "web_search_preview"}],
             tool_choice={"type": "web_search_preview"},
         ),
-        reasoning_replay=ReasoningReplayMode.DISABLED,
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
     assert translated.body == {
@@ -640,15 +656,15 @@ def test_build_responses_chat_request_skips_unsupported_optional_items_and_choic
 
 def test_build_responses_chat_request_rejects_no_usable_input() -> None:
     with pytest.raises(ResponsesConversionError, match="usable input"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(input=[{"type": "computer_screenshot", "image_url": "x"}]),
-            reasoning_replay=ReasoningReplayMode.DISABLED,
+            reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         )
 
 
 def test_build_responses_chat_request_rejects_message_with_only_file_id_image() -> None:
     with pytest.raises(ResponsesConversionError, match="input_image"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(
                 input=[
                     {
@@ -663,13 +679,13 @@ def test_build_responses_chat_request_rejects_message_with_only_file_id_image() 
                     }
                 ]
             ),
-            reasoning_replay=ReasoningReplayMode.DISABLED,
+            reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         )
 
 
 def test_build_responses_chat_request_rejects_colliding_tool_wire_names() -> None:
     with pytest.raises(ResponsesConversionError, match="collide"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(
                 tools=[
                     {
@@ -695,5 +711,5 @@ def test_build_responses_chat_request_rejects_colliding_tool_wire_names() -> Non
                     "name": "echo value",
                 },
             ),
-            reasoning_replay=ReasoningReplayMode.DISABLED,
+            reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         )

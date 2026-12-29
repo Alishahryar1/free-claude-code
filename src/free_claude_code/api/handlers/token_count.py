@@ -10,15 +10,16 @@ from free_claude_code.api.request_errors import (
 )
 from free_claude_code.api.request_ids import new_request_id
 from free_claude_code.application.errors import ApplicationError
-from free_claude_code.application.execution import TokenCounter
-from free_claude_code.application.routing import ModelRouter
+from free_claude_code.application.routing import ModelRouter, ResolvedModelRoute
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
+    NativeTokenCountRequest,
     TokenCountRequest,
     TokenCountResponse,
     anthropic_request_snapshot,
     get_token_count,
 )
+from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.diagnostics import safe_exception_message
 from free_claude_code.core.trace import trace_event
 
@@ -34,18 +35,27 @@ class TokenCountHandler:
         token_counter: TokenCounter = get_token_count,
     ) -> None:
         self._settings = settings
-        self._model_router = model_router or ModelRouter(settings)
+        self._model_router = (
+            model_router if model_router is not None else ModelRouter(settings)
+        )
         self._token_counter = token_counter
 
     def count(
-        self, request_data: TokenCountRequest, *, request_id: str | None = None
+        self,
+        request_data: TokenCountRequest | NativeTokenCountRequest,
+        *,
+        request_id: str | None = None,
+        resolved: ResolvedModelRoute | None = None,
     ) -> TokenCountResponse:
         """Count tokens for a request after applying configured model routing."""
-        request_id = request_id or new_request_id()
+        if request_id in (None, ""):
+            request_id = new_request_id()
         with logger.contextualize(request_id=request_id):
             try:
                 require_non_empty_messages(request_data.messages)
-                routed = self._model_router.resolve_token_count_request(request_data)
+                routed = self._model_router.resolve_token_count_request(
+                    request_data, resolved=resolved
+                )
                 tokens = self._token_counter(
                     routed.request.messages, routed.request.system, routed.request.tools
                 )
@@ -60,16 +70,19 @@ class TokenCountHandler:
                     provider_model_ref=routed.resolved.primary.provider_model_ref,
                     gateway_model=routed.resolved.original_model,
                 )
-                request_snapshot = anthropic_request_snapshot(routed.request)
-                request_snapshot["model"] = routed.resolved.original_model
                 trace_event(
+                    lambda: {
+                        "snapshot": {
+                            **anthropic_request_snapshot(routed.request),
+                            "model": routed.resolved.original_model,
+                        }
+                    },
                     stage="ingress",
                     event="free_claude_code.api.count_tokens.completed",
                     source="api",
                     request_id=request_id,
                     message_count=len(routed.request.messages),
                     input_tokens=tokens,
-                    snapshot=request_snapshot,
                 )
                 return TokenCountResponse(input_tokens=tokens)
             except ApplicationError:

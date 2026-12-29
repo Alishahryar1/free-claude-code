@@ -3,7 +3,11 @@
 import re
 from dataclasses import dataclass, field
 
-from free_claude_code.application.model_catalog import CatalogModel, model_order_key
+from free_claude_code.application.model_catalog import (
+    CatalogModel,
+    context_window_for_client,
+    model_order_key,
+)
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 
@@ -28,14 +32,14 @@ def build_aider_config(
 ) -> AiderConfig:
     """Project a non-empty FCC Messages catalog into Aider's file contracts."""
 
-    if not models:
+    if len(models) == 0:
         raise ValueError("Aider requires at least one routable FCC model")
     if _AIDER_API_KEY_ENV_PATTERN.fullmatch(api_key_env) is None:
         raise ValueError("invalid Aider proxy-auth environment variable name")
 
     by_name = {model.wire_slug: model for model in models}
     for model in models:
-        by_name.setdefault(f"anthropic/{model.wire_slug}", model)
+        _ = by_name.setdefault(f"anthropic/{model.wire_slug}", model)
     settings: list[JsonObject] = []
     metadata: JsonObject = {}
     for name, model in sorted(
@@ -73,8 +77,7 @@ def _model_metadata(model: CatalogModel) -> JsonObject:
     }
     if model.input_modalities is not None:
         metadata["supports_vision"] = ModelInputModality.IMAGE in model.input_modalities
-    if model.context_window_tokens is not None:
-        metadata["max_input_tokens"] = model.context_window_tokens
+    metadata["max_input_tokens"] = context_window_for_client(model)
     if model.max_output_tokens is not None:
         metadata["max_output_tokens"] = model.max_output_tokens
     return metadata

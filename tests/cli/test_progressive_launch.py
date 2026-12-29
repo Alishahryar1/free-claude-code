@@ -5,29 +5,38 @@ import socket
 import subprocess
 import sys
 import threading
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 import pytest
 import uvicorn
 from fastapi import FastAPI
 
 from free_claude_code.cli import commands
-from free_claude_code.cli.launchers import common
+from free_claude_code.cli.desktop import DesktopController
 from free_claude_code.cli.server_socket import ServerSockets
 from free_claude_code.cli.uvicorn_server import RuntimeServer
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.interprocess_lock import InterprocessFileLock
+from free_claude_code.core.json_types import JsonObject
+from tests.assertions import record_extra
 
 
 @pytest.fixture
-def browser_workers(monkeypatch):
+def browser_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[list[threading.Thread]]:
     workers = []
     start = threading.Thread.start
 
-    def track_start(thread):
+    def track_start(thread: threading.Thread) -> None:
         if thread.name == "fcc-open-admin-browser":
             workers.append(thread)
         start(thread)
@@ -39,43 +48,54 @@ def browser_workers(monkeypatch):
         assert not worker.is_alive()
 
 
-def test_listeners_remain_exclusive_until_owner_closes():
+def test_listeners_remain_exclusive_until_owner_closes() -> None:
     with ServerSockets.reserve("127.0.0.1", 0) as owner:
-        port = owner.sockets[0].getsockname()[1]
+        address: tuple[str, int] = owner.sockets[0].getsockname()
+        port = address[1]
         with pytest.raises(OSError):
-            ServerSockets.reserve("127.0.0.1", port)
+            _ = ServerSockets.reserve("127.0.0.1", port)
     with ServerSockets.reserve("127.0.0.1", port) as replacement:
         assert replacement.sockets[0].getsockname()[1] == port
 
 
-def test_partial_address_failure_closes_every_reserved_socket(monkeypatch):
+def test_partial_address_failure_closes_every_reserved_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from free_claude_code.cli import server_socket
 
-    listeners = [MagicMock(), MagicMock()]
-    listeners[1].bind.side_effect = OSError(errno.EADDRINUSE, "busy")
+    listen = MagicMock()
+    close_first, close_second = MagicMock(), MagicMock()
+    busy = MagicMock(side_effect=OSError(errno.EADDRINUSE, "busy"))
+    listeners = [
+        MagicMock(spec=socket.socket, listen=listen, close=close_first),
+        MagicMock(spec=socket.socket, bind=busy, close=close_second),
+    ]
     addresses = [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 12345)),
         (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 12345, 0, 0)),
     ]
-    monkeypatch.setattr(server_socket.socket, "getaddrinfo", lambda *args: addresses)
+
+    monkeypatch.setattr(
+        server_socket.socket, "getaddrinfo", MagicMock(return_value=addresses)
+    )
     monkeypatch.setattr(
         server_socket.socket, "socket", MagicMock(side_effect=listeners)
     )
     with pytest.raises(OSError):
-        ServerSockets.reserve("localhost", 12345)
-    for listener in listeners:
-        listener.close.assert_called_once()
-    listeners[0].listen.assert_called_once()
+        _ = ServerSockets.reserve("localhost", 12345)
+    close_first.assert_called_once()
+    close_second.assert_called_once()
+    listen.assert_called_once()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["lifespan", "quit", "normal"])
-async def test_uvicorn_readiness_and_early_exit_close_runtime(failure):
+async def test_uvicorn_readiness_and_early_exit_close_runtime(failure: str) -> None:
     ready, close = MagicMock(), AsyncMock(return_value=True)
     began = asyncio.Event()
 
     @asynccontextmanager
-    async def lifespan(_app):
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         if failure == "lifespan":
             raise RuntimeError("controlled startup failure")
         if failure == "quit":
@@ -84,9 +104,10 @@ async def test_uvicorn_readiness_and_early_exit_close_runtime(failure):
 
     app = FastAPI(lifespan=lifespan)
     with ServerSockets.reserve("127.0.0.1", 0) as owner:
-        port = owner.sockets[0].getsockname()[1]
+        address: tuple[str, int] = owner.sockets[0].getsockname()
+        port = address[1]
 
-        def started():
+        def started() -> None:
             ready()
             server.should_exit = True
 
@@ -110,27 +131,47 @@ async def test_uvicorn_readiness_and_early_exit_close_runtime(failure):
         pass
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows socket error codes")
+def test_port_held_on_every_interface_is_reported_as_in_use() -> None:
+    with ServerSockets.reserve("0.0.0.0", 0) as owner:
+        address: tuple[str, int] = owner.sockets[0].getsockname()
+        with pytest.raises(OSError) as raised:
+            _ = ServerSockets.reserve("127.0.0.1", address[1])
+    assert raised.value.errno == errno.EADDRINUSE
+
+
+def _server_status(settings: Settings, status: str = "running") -> JsonObject:
+    return {
+        "instance_id": "a" * 32,
+        "status": status,
+        "host": settings.host,
+        "port": settings.port,
+        "provider_status": [],
+        "cached_models": {},
+    }
+
+
+def _status_request(payload: JsonObject) -> MagicMock:
+    body = json.dumps(payload).encode()
+
+    def open_status(request: Request, *, timeout: float) -> BytesIO:
+        return BytesIO(body)
+
+    return MagicMock(side_effect=open_status)
+
+
 @pytest.mark.parametrize("valid", [False, True])
 @pytest.mark.parametrize("browser_result", [True, False, RuntimeError("opener failed")])
 def test_existing_server_must_identify_itself_as_fcc(
-    monkeypatch, browser_workers, valid, browser_result
-):
+    monkeypatch: pytest.MonkeyPatch,
+    browser_workers: object,
+    valid: bool,
+    browser_result: bool | RuntimeError,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     settings = Settings()
-    payload = {"unrelated": "server"}
-    if valid:
-        payload = {
-            "instance_id": "a" * 32,
-            "status": "running",
-            "host": settings.host,
-            "port": settings.port,
-            "provider_status": [],
-            "cached_models": {},
-        }
-    response = MagicMock()
-    response.__enter__.return_value.read.return_value = json.dumps(payload).encode()
-    monkeypatch.setattr(
-        commands, "open_local_request", MagicMock(return_value=response)
-    )
+    payload: JsonObject = _server_status(settings) if valid else {"unrelated": "server"}
+    monkeypatch.setattr(commands, "open_local_request", _status_request(payload))
     browser = MagicMock(
         side_effect=browser_result if isinstance(browser_result, Exception) else None,
         return_value=browser_result,
@@ -138,16 +179,166 @@ def test_existing_server_must_identify_itself_as_fcc(
     monkeypatch.setattr(commands.webbrowser, "open", browser)
     assert commands.open_admin_when_ready(settings) is valid
     assert browser.call_count == int(valid)
+    if valid and browser_result is not True:
+        assert len(caplog.records) == 1
+        assert record_extra(caplog.records[0])["instance_id"] == payload["instance_id"]
+
+
+@pytest.mark.parametrize("automatic", [False, True], ids=["tray", "automatic"])
+@pytest.mark.parametrize("raises", [False, True])
+def test_browser_warning_retains_owning_instance_after_server_exit(
+    monkeypatch: pytest.MonkeyPatch,
+    browser_workers: list[threading.Thread],
+    caplog: pytest.LogCaptureFixture,
+    automatic: bool,
+    raises: bool,
+) -> None:
+    supervisor = commands.ServerSupervisor(console_logging=False)
+    settings = Settings()
+    entered, release = threading.Event(), threading.Event()
+    instances: list[str] = []
+
+    def build(*args: object, **kwargs: object) -> SimpleNamespace:
+        instance_id = f"instance-{len(instances)}"
+        instances.append(instance_id)
+        return SimpleNamespace(
+            runtime=SimpleNamespace(
+                instance_id=instance_id,
+                is_closed=True,
+                http_started=lambda: None,
+                begin_shutdown=lambda: None,
+                close=AsyncMock(return_value=True),
+            )
+        )
+
+    def browser(url: object) -> bool:
+        entered.set()
+        assert release.wait(5)
+        if raises:
+            raise RuntimeError("opener failed")
+        return False
+
+    class Server:
+        def __init__(
+            self, config: object, *, on_started: Callable[[], None], **kwargs: object
+        ):
+            self.on_started = on_started
+
+        def run(self, **kwargs: object) -> None:
+            self.on_started()
+            if not automatic:
+                tray = threading.Thread(target=supervisor.request_open_admin)
+                tray.start()
+                tray.join(2)
+                assert not tray.is_alive()
+            assert entered.wait(2)
+
+    monkeypatch.setattr("free_claude_code.runtime.bootstrap.build_asgi_app", build)
+
+    def replace_Config(*args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(uvicorn, "Config", replace_Config)
+    monkeypatch.setattr("free_claude_code.cli.uvicorn_server.RuntimeServer", Server)
+    monkeypatch.setattr(commands.webbrowser, "open", browser)
+    try:
+        for _ in range(2):
+            entered.clear()
+            _ = supervisor._run_bound(
+                settings, [], open_admin_browser=automatic, restart_generation=0
+            )
+    finally:
+        release.set()
+        for worker in browser_workers:
+            worker.join(2)
+    assert len(caplog.records) == 2
+    assert {record_extra(record)["instance_id"] for record in caplog.records} == set(
+        instances
+    )
+
+
+@pytest.mark.parametrize(
+    ("occupant", "expected"),
+    [
+        ("running", "FCC is already running on port 8082. Use it at http://"),
+        ("stopping", "The FCC instance on port 8082 is still stopping."),
+        ("other", "port 8082 is already in use by another program"),
+        ("not_found", "port 8082 is already in use by another program"),
+        ("forbidden", "port 8082 is already in use. If FCC is not already running"),
+        ("unreachable", "port 8082 is already in use. If FCC is not already running"),
+    ],
+)
+def test_terminal_serve_explains_busy_port(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    occupant: str,
+    expected: str,
+) -> None:
+    settings = Settings()
+    monkeypatch.setattr(commands, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        commands.ServerSupervisor,
+        "run",
+        MagicMock(side_effect=OSError(errno.EADDRINUSE, "Address already in use")),
+    )
+    if occupant == "unreachable":
+        request = MagicMock(side_effect=URLError("refused"))
+    elif occupant in {"not_found", "forbidden"}:
+        code = 404 if occupant == "not_found" else 403
+        error = HTTPError("url", code, "error", Message(), None)
+        error.close()  # Only the status code matters; release its body up front.
+        request = MagicMock(side_effect=error)
+    else:
+        payload: JsonObject = (
+            _server_status(settings, occupant)
+            if occupant != "other"
+            else {"unrelated": "server"}
+        )
+        request = _status_request(payload)
+    monkeypatch.setattr(commands, "open_local_request", request)
+
+    with pytest.raises(SystemExit) as exited:
+        commands.serve()
+
+    assert exited.value.code == 1
+    assert expected in caplog.text
+    request.assert_called_once()
+
+
+def test_terminal_serve_reports_other_startup_errors_unchanged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(
+        commands.ServerSupervisor,
+        "run",
+        MagicMock(side_effect=OSError(errno.EACCES, "Permission denied")),
+    )
+    request = MagicMock()
+    monkeypatch.setattr(commands, "open_local_request", request)
+
+    with pytest.raises(SystemExit) as exited:
+        commands.serve()
+
+    assert exited.value.code == 1
+    assert "Could not start FCC: [Errno" in caplog.text
+    request.assert_not_called()
 
 
 @pytest.mark.parametrize("change", ["none", "stop", "restart", "settings"])
-def test_queued_browser_rechecks_owner_before_handoff(monkeypatch, change):
+def test_queued_browser_rechecks_owner_before_handoff(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
     supervisor = commands.ServerSupervisor()
     settings = Settings()
-    supervisor.schedule_run()
+    assert supervisor.schedule_run()
     supervisor._ready_settings = settings
+    supervisor._ready_instance_id = "queued-instance"
     queued = []
-    monkeypatch.setattr(threading.Thread, "start", lambda thread: queued.append(thread))
+
+    def queue_start(thread: threading.Thread) -> None:
+        queued.append(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", queue_start)
     browser = MagicMock(return_value=True)
     monkeypatch.setattr(commands.webbrowser, "open", browser)
     supervisor.request_open_admin()
@@ -163,7 +354,9 @@ def test_queued_browser_rechecks_owner_before_handoff(monkeypatch, change):
 
 
 @pytest.mark.parametrize("reuse", [False, True])
-def test_browser_thread_start_failure_does_not_fail_fcc(monkeypatch, reuse):
+def test_browser_thread_start_failure_does_not_fail_fcc(
+    monkeypatch: pytest.MonkeyPatch, reuse: bool, caplog: pytest.LogCaptureFixture
+) -> None:
     settings = Settings()
     browser = MagicMock()
     monkeypatch.setattr(commands.webbrowser, "open", browser)
@@ -171,32 +364,29 @@ def test_browser_thread_start_failure_does_not_fail_fcc(monkeypatch, reuse):
         threading.Thread, "start", MagicMock(side_effect=RuntimeError("no thread"))
     )
     if reuse:
-        response = MagicMock()
-        response.__enter__.return_value.read.return_value = json.dumps(
-            {
-                "instance_id": "a" * 32,
-                "status": "running",
-                "host": settings.host,
-                "port": settings.port,
-                "provider_status": [],
-                "cached_models": {},
-            }
-        ).encode()
-        monkeypatch.setattr(commands, "open_local_request", lambda *a, **kw: response)
+        monkeypatch.setattr(
+            commands, "open_local_request", _status_request(_server_status(settings))
+        )
         assert commands.open_admin_when_ready(settings)
     else:
         supervisor = commands.ServerSupervisor()
         supervisor._ready_settings = settings
+        supervisor._ready_instance_id = "a" * 32
         supervisor.request_open_admin()
         supervisor.request_stop()
     browser.assert_not_called()
+    assert record_extra(caplog.records[-1])["instance_id"] == "a" * 32
 
 
-def _run_browser_shutdown_probe(mode, outcome, directory):
+def _run_browser_shutdown_probe(
+    mode: str, outcome: str, directory: str, setup_delay: str = "0"
+) -> None:
     """Run real FCC lifecycle owners with only OS/browser/server dependencies faked."""
     from free_claude_code.cli import desktop, uvicorn_server
+    from free_claude_code.config import paths
     from free_claude_code.runtime import bootstrap
 
+    print("probe: setup", flush=True)
     entered = threading.Event()
     patcher = pytest.MonkeyPatch()
     settings = Settings.model_construct(
@@ -205,12 +395,16 @@ def _run_browser_shutdown_probe(mode, outcome, directory):
     patcher.setattr(commands, "load_server_settings", lambda: settings)
     patcher.setattr(desktop, "load_server_settings", lambda: settings)
     patcher.setattr(desktop, "config_dir_path", lambda: Path(directory))
+    patcher.setattr(paths, "config_dir_path", lambda: Path(directory))
 
-    def browser(url):
+    def browser(url: str) -> bool:
         assert url == "http://127.0.0.1:0/admin"
+        print("probe: browser entered", flush=True)
         entered.set()
         if outcome in {"automatic", "tray", "quit", "timeout"}:
-            threading.Event().wait()  # Intentionally never released in this process.
+            _ = (
+                threading.Event().wait()
+            )  # Intentionally never released in this process.
         if outcome == "error":
             raise RuntimeError("opener failed")
         return outcome != "false"
@@ -222,47 +416,58 @@ def _run_browser_shutdown_probe(mode, outcome, directory):
     if mode in {"server", "desktop"}:
         supervisor = commands.ServerSupervisor(console_logging=False)
         runtime = SimpleNamespace(
+            instance_id="browser-probe-instance",
             is_closed=True,
             begin_shutdown=lambda: None,
             http_started=lambda: None,
             close=AsyncMock(return_value=True),
         )
+
+        def replace_build_asgi_app(*a: object, **kw: object) -> SimpleNamespace:
+            return SimpleNamespace(runtime=runtime)
+
         patcher.setattr(
             bootstrap,
             "build_asgi_app",
-            lambda *a, **kw: SimpleNamespace(runtime=runtime),
+            replace_build_asgi_app,
         )
 
         class Server:
-            def __init__(self, _config, *, on_started, **kw):
+            def __init__(
+                self, _config, *, on_started: Callable[[], None], **kw: object
+            ):
                 self.on_started = on_started
                 self.started = True
                 self.should_exit = False
 
-            def run(self, **kw):
+            def run(self, **kw: object) -> None:
                 self.on_started()
                 if mode == "server":
                     if outcome == "tray":
                         supervisor.request_open_admin()
-                    assert entered.wait(2)
+                    assert (
+                        entered.wait()
+                    )  # The parent process owns the finite lifecycle deadline.
                     supervisor.request_stop()
                 else:
-                    assert supervisor.stop_event.wait(3)
+                    assert supervisor.stop_event.wait()
 
         patcher.setattr(uvicorn_server, "RuntimeServer", Server)
 
         class Tray:
-            def __init__(self, controller):
+            def __init__(self, controller: DesktopController):
                 self.controller = controller
 
-            def run(self, setup):
+            def run(self, setup: Callable[[], None]) -> None:
                 setup()
                 if outcome == "tray":
                     self.controller.open_admin()
-                assert entered.wait(2)
+                assert (
+                    entered.wait()
+                )  # The parent process owns the finite lifecycle deadline.
                 self.controller.quit()
 
-            def stop(self):
+            def stop(self) -> None:
                 pass
 
         if mode == "server":
@@ -278,49 +483,54 @@ def _run_browser_shutdown_probe(mode, outcome, directory):
         from free_claude_code.core.interprocess_lock import InterprocessFileLock
 
         with ServerSockets.reserve("127.0.0.1", 0) as owner:
-            settings.port = owner.sockets[0].getsockname()[1]
+            settings = Settings.model_validate(
+                settings.model_dump() | {"port": owner.sockets[0].getsockname()[1]}
+            )
 
-            def reuse_browser(url):
+            def reuse_browser(url: str) -> bool:
                 assert url == f"http://127.0.0.1:{settings.port}/admin"
                 return browser("http://127.0.0.1:0/admin")
 
             patcher.setattr(commands.webbrowser, "open", reuse_browser)
-            response = MagicMock()
-            response.__enter__.return_value.read.return_value = json.dumps(
-                {
-                    "instance_id": "a" * 32,
-                    "status": "running",
-                    "host": settings.host,
-                    "port": settings.port,
-                    "provider_status": [],
-                    "cached_models": {},
-                }
-            ).encode()
-            patcher.setattr(commands, "open_local_request", lambda *a, **kw: response)
+            patcher.setattr(
+                commands,
+                "open_local_request",
+                _status_request(_server_status(settings)),
+            )
 
             class Tray:
-                def __init__(self, controller):
+                def __init__(self, controller: DesktopController):
                     self.controller = controller
                     self.stopped = threading.Event()
 
-                def run(self, setup):
+                def run(self, setup: Callable[[], None]) -> None:
                     setup()
-                    assert entered.wait(2)
+                    assert (
+                        entered.wait()
+                    )  # The parent process owns the finite lifecycle deadline.
                     if outcome == "quit":
                         self.controller.quit()
-                    assert self.stopped.wait(6 if outcome == "timeout" else 2)
+                    assert self.stopped.wait()
 
-                def stop(self):
+                def stop(self) -> None:
                     self.stopped.set()
 
             lock = InterprocessFileLock(Path(directory) / "desktop.lock")
+            original_acquire = InterprocessFileLock.acquire
+
+            def acquire(instance: InterprocessFileLock) -> bool:
+                print("probe: acquiring desktop lock", flush=True)
+                _ = threading.Event().wait(float(setup_delay))
+                return original_acquire(instance)
+
+            patcher.setattr(InterprocessFileLock, "acquire", acquire)
             try:
                 if mode == "reuse-desktop":
                     assert lock.acquire()
                 desktop.launch_desktop(Tray)
                 assert cleaned == []
                 with pytest.raises(OSError):
-                    ServerSockets.reserve(settings.host, settings.port)
+                    _ = ServerSockets.reserve(settings.host, settings.port)
             finally:
                 lock.release()
     patcher.undo()
@@ -329,58 +539,58 @@ def _run_browser_shutdown_probe(mode, outcome, directory):
 
 @pytest.mark.parametrize("mode", ["server", "desktop"])
 @pytest.mark.parametrize("outcome", ["automatic", "tray"])
-def test_owned_fcc_process_exits_with_stalled_browser(tmp_path, mode, outcome):
+def test_owned_fcc_process_exits_with_stalled_browser(
+    tmp_path: Path, mode: str, outcome: str
+) -> None:
     _assert_browser_probe_exits(tmp_path, mode, outcome)
 
 
 @pytest.mark.parametrize("mode", ["reuse-desktop", "reuse-terminal"])
 @pytest.mark.parametrize("outcome", ["success", "false", "error", "quit", "timeout"])
-def test_reusing_desktop_process_exits_without_owning_browser(tmp_path, mode, outcome):
+def test_reusing_desktop_process_exits_without_owning_browser(
+    tmp_path: Path, mode: str, outcome: str
+) -> None:
     _assert_browser_probe_exits(tmp_path, mode, outcome)
 
 
-def _assert_browser_probe_exits(tmp_path, mode, outcome):
+def test_browser_shutdown_waits_for_slow_healthy_setup(tmp_path: Path) -> None:
+    _assert_browser_probe_exits(tmp_path, "reuse-terminal", "quit", setup_delay="2.2")
+
+
+def _assert_browser_probe_exits(
+    tmp_path: Path, mode: str, outcome: str, setup_delay: str = "0"
+) -> None:
     script = (
         "import runpy, sys; "
         "runpy.run_path(sys.argv[1])['_run_browser_shutdown_probe'](*sys.argv[2:])"
     )
     # subprocess.run kills and reaps only this disposable child on timeout.
     completed = subprocess.run(
-        [sys.executable, "-c", script, __file__, mode, outcome, str(tmp_path)],
+        [
+            sys.executable,
+            "-c",
+            script,
+            __file__,
+            mode,
+            outcome,
+            str(tmp_path),
+            setup_delay,
+        ],
         capture_output=True,
         text=True,
         timeout=12,
         check=False,
     )
-    assert completed.returncode == 0, completed.stderr or completed.stdout
+    assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "FCC exited while preserving its resource ownership" in completed.stdout
 
 
-def test_external_probe_is_cancelled_before_any_request(monkeypatch):
+def test_external_probe_is_cancelled_before_any_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stop = threading.Event()
     stop.set()
     request = MagicMock()
     monkeypatch.setattr(commands, "open_local_request", request)
     assert not commands.open_admin_when_ready(Settings(), stop_event=stop)
     request.assert_not_called()
-
-
-def test_launcher_retries_starting_http_but_not_refused_socket(monkeypatch):
-    response = MagicMock()
-    response.__enter__.return_value.status = 200
-    request = MagicMock(side_effect=[TimeoutError("starting"), response])
-    monkeypatch.setattr(common, "open_local_request", request)
-    assert common.preflight_proxy("http://127.0.0.1:12345") is None
-    assert request.call_count == 2
-    request.reset_mock(side_effect=True)
-    request.side_effect = URLError(ConnectionRefusedError("refused"))
-    assert common.preflight_proxy("http://127.0.0.1:12345") == "refused"
-    assert request.call_count == 1
-
-
-def test_launcher_http_wait_has_a_finite_budget(monkeypatch):
-    monkeypatch.setattr(common.time, "monotonic", MagicMock(side_effect=[0, 0, 31]))
-    request = MagicMock(side_effect=TimeoutError("still starting"))
-    monkeypatch.setattr(common, "open_local_request", request)
-    assert common.preflight_proxy("http://127.0.0.1:12345") == "still starting"
-    assert request.call_count == 1

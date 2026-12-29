@@ -27,6 +27,7 @@ from .models import (
     Message,
     MessagesRequest,
     MessagesResponse,
+    NativeTokenCountRequest,
     SystemContent,
     ThinkingConfig,
     TokenCountRequest,
@@ -40,13 +41,11 @@ from .sse_aggregation import aggregate_anthropic_sse_to_message
 from .streaming import (
     AnthropicStreamLedger,
     StreamBlockLedger,
-    ToolBlockState,
     format_sse_event,
     map_stop_reason,
 )
 from .thinking import ContentChunk, ContentType, ThinkTagParser
 from .tokens import get_token_count
-from .tools import FunctionTagToolParser, HeuristicToolParser
 from .utils import set_if_not_none
 
 __all__ = [
@@ -64,11 +63,10 @@ __all__ = [
     "ContentBlockWebSearchToolResult",
     "ContentChunk",
     "ContentType",
-    "FunctionTagToolParser",
-    "HeuristicToolParser",
     "Message",
     "MessagesRequest",
     "MessagesResponse",
+    "NativeTokenCountRequest",
     "OpenAIConversionError",
     "ReasoningReplayMode",
     "StreamBlockLedger",
@@ -78,7 +76,6 @@ __all__ = [
     "TokenCountRequest",
     "TokenCountResponse",
     "Tool",
-    "ToolBlockState",
     "Usage",
     "aggregate_anthropic_sse_to_message",
     "anthropic_error_payload",

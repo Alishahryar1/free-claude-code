@@ -1,14 +1,15 @@
 """Google Vertex AI provider using the OpenAI-compatible Chat Completions API."""
 
 from dataclasses import replace
-from typing import Any
+from typing import override
 
 import httpx
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic import ReasoningReplayMode
+from free_claude_code.core.json_types import JsonValue
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import ProviderConfig
@@ -17,6 +18,7 @@ from free_claude_code.providers.google_openai import (
     VertexReasoningEncoder,
     validate_google_extra_body,
 )
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.http import maybe_await_aclose
 from free_claude_code.providers.model_listing import (
     ModelListResponseError,
@@ -49,7 +51,8 @@ class VertexProvider(GoogleOpenAIProvider):
         *,
         project_id: str,
         location: str,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
+        history_cache: HistoryModeCache | None = None,
         access_token_provider: GoogleAccessTokenProvider | None = None,
     ) -> None:
         self._project_id = project_id.strip()
@@ -57,7 +60,9 @@ class VertexProvider(GoogleOpenAIProvider):
         base_url = vertex_openai_base_url(self._project_id, self._location)
         self._models_url = vertex_publisher_models_url(self._location)
         self._access_token_provider = (
-            access_token_provider or GoogleAccessTokenProvider(proxy=config.proxy)
+            access_token_provider
+            if access_token_provider is not None
+            else GoogleAccessTokenProvider(proxy=config.proxy)
         )
         self._model_list_client = httpx.AsyncClient(
             proxy=config.proxy,
@@ -72,10 +77,12 @@ class VertexProvider(GoogleOpenAIProvider):
             replace(config, base_url=base_url),
             profile=_PROFILE,
             admission=admission,
+            history_cache=history_cache,
             api_key_provider=self._access_token_provider,
             default_headers={"x-goog-user-project": self._project_id},
         )
 
+    @override
     async def cleanup(self) -> None:
         """Release both OpenAI-compatible and native model-list clients."""
         try:
@@ -83,6 +90,7 @@ class VertexProvider(GoogleOpenAIProvider):
         finally:
             await self._model_list_client.aclose()
 
+    @override
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
         """List Vertex publisher models and translate their resource names."""
         model_ids: set[str] = set()
@@ -99,42 +107,44 @@ class VertexProvider(GoogleOpenAIProvider):
                     "VERTEX model-list response is malformed: repeated nextPageToken"
                 )
             seen_page_tokens.add(page_token)
-        if not model_ids:
+        if len(model_ids) == 0:
             raise ModelListResponseError(
                 "VERTEX model-list response is malformed: response did not include "
                 "any model ids"
             )
         return model_infos_from_ids(model_ids)
 
-    async def _list_model_page(self, page_token: str | None) -> Any:
+    async def _list_model_page(self, page_token: str | None) -> JsonValue:
         async def request() -> httpx.Response:
             token = await self._access_token_provider()
             response = await self._model_list_client.get(
                 self._models_url,
-                params={"pageToken": page_token} if page_token else None,
+                params={"pageToken": page_token}
+                if page_token not in (None, "")
+                else None,
                 headers={
                     "Authorization": f"Bearer {token}",
                     "x-goog-user-project": self._project_id,
                 },
             )
             try:
-                response.raise_for_status()
+                return response.raise_for_status()
             except Exception:
                 await maybe_await_aclose(response)
                 raise
-            return response
 
-        execution = self._admission.start_execution()
+        execution = self._admission.start_execution(model=None)
         response = await execution.run_call(
             request,
             operation_kind=ProviderOperationKind.MODEL_DISCOVERY,
         )
         try:
             try:
-                return response.json()
+                payload: JsonValue = response.json()
             except ValueError as exc:
                 raise ModelListResponseError(
                     "VERTEX model-list response is malformed: invalid JSON"
                 ) from exc
+            return payload
         finally:
             await maybe_await_aclose(response)

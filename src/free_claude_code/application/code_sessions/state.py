@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Literal, get_args
 
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 
 from .models import (
     ACTIVE_RUN_STATUSES,
@@ -48,16 +49,17 @@ class SessionState:
         items: Sequence[CodeItem],
         prompts: Sequence[CodePrompt],
         runs: Sequence[CodeRun],
+        *,
+        sequence: int = 0,
     ) -> None:
         self._session = session
         self._run = run
         self._items = {item.id: item for item in items}
         self._prompts = {prompt.id: prompt for prompt in prompts}
         self._runs = {run.id: run for run in runs}
-        self._sequence = max((item.sequence for item in items), default=0)
-        self._known_turns = {run.native_turn_id for run in runs if run.native_turn_id}
-        if run and run.native_turn_id:
-            self._known_turns.add(run.native_turn_id)
+        self._sequence = max(
+            sequence, max((item.sequence for item in items), default=0)
+        )
         self._dirty: set[str] = set()
         self._dirty_characters = 0
         self._review_generations: dict[str, str] = {}
@@ -134,8 +136,6 @@ class SessionState:
             self._runs[run.id] = run
             if self._run is not None and self._run.id == run.id:
                 self._run = run
-            if run.native_turn_id:
-                self._known_turns.add(run.native_turn_id)
         for item in progress.items:
             self._items[item.id] = item
             self._sequence = max(self._sequence, item.sequence)
@@ -145,6 +145,34 @@ class SessionState:
         """The caller holds serialization through saving the complete pending set."""
         self._dirty.clear()
         self._dirty_characters = 0
+
+    def remember_items(
+        self, items: Sequence[CodeItem], runs: Sequence[CodeRun]
+    ) -> None:
+        """Load durable identities needed by one serialized operation."""
+        for item in items:
+            _ = self._items.setdefault(item.id, item)
+        for run in runs:
+            _ = self._runs.setdefault(run.id, run)
+
+    def prune(self) -> None:
+        """Release acknowledged history after its events have been published."""
+        self._prompts = {
+            key: prompt
+            for key, prompt in self._prompts.items()
+            if prompt.status in {"pending", "answering"}
+        }
+        pinned = self._dirty | self._prompts.keys() | self._review_generations.keys()
+        self._items = {
+            key: item
+            for key, item in self._items.items()
+            if key in pinned
+            or (self.busy and self._run is not None and item.run_id == self._run.id)
+        }
+        run_ids = {item.run_id for item in self._items.values()}
+        if self._run is not None:
+            run_ids.add(self._run.id)
+        self._runs = {key: run for key, run in self._runs.items() if key in run_ids}
 
     def discard_deleted_history(self) -> None:
         self._items.clear()
@@ -167,12 +195,12 @@ class SessionState:
 
     @staticmethod
     def validate_settings_fields(changes: JsonObject) -> None:
-        if not changes or changes.keys() - {
+        if len(changes) == 0 or not {
             "title",
             "model",
             "reasoning_effort",
             "mode",
-        }:
+        }.issuperset(changes):
             raise CodeValidationError(
                 "Choose a title, model, effort or mode to update."
             )
@@ -182,16 +210,17 @@ class SessionState:
         updates: dict[str, object] = dict(changes)
         if "title" in changes:
             title = changes["title"]
-            if not isinstance(title, str) or not title.strip() or len(title) > 200:
+            if not isinstance(title, str) or title.strip() == "" or len(title) > 200:
                 raise CodeValidationError("Enter a title of at most 200 characters.")
             updates.update(title=title.strip(), auto_title=False)
-        if changes.keys() & {"model", "reasoning_effort", "mode"} and (
+        if not {"model", "reasoning_effort", "mode"}.isdisjoint(changes) and (
             self.busy or self.pending
         ):
             raise CodeConflictError(
                 "Finish this turn and its prompts before changing settings."
             )
-        if "mode" in changes and changes["mode"] not in get_args(CodeMode.__value__):
+        mode_type: object = getattr(CodeMode, "__value__", CodeMode)
+        if "mode" in changes and changes["mode"] not in get_args(mode_type):
             raise CodeValidationError("Choose an available permission mode.")
         return updates
 
@@ -199,7 +228,7 @@ class SessionState:
         self, updates: dict[str, object], catalog: CodeCatalog | None
     ) -> CodeSession:
         updates = dict(updates)
-        if updates.keys() & {"model", "reasoning_effort"}:
+        if not {"model", "reasoning_effort"}.isdisjoint(updates):
             assert catalog is not None
             model = updates.get("model", self._session.model)
             entry = next((entry for entry in catalog.models if entry.id == model), None)
@@ -266,7 +295,11 @@ class SessionState:
         return session, run, item
 
     def active_run(self, run_id: str) -> CodeRun | None:
-        return self._run if self._run and self._run.id == run_id and self.busy else None
+        return (
+            self._run
+            if self._run is not None and self._run.id == run_id and self.busy
+            else None
+        )
 
     def request_stop(self) -> SessionProgress | None:
         run = self._run
@@ -323,9 +356,9 @@ class SessionState:
             self._session.native_thread_id,
         }
 
-    def matches_turn(self, event: HarnessEvent) -> bool:
+    def matches_turn(self, event: HarnessEvent, *, known_turn: bool) -> bool:
         run = self._run
-        return bool(
+        return (
             run is not None
             and self.busy
             and run.submission_started
@@ -335,7 +368,7 @@ class SessionState:
                 or (
                     run.native_turn_id is None
                     and event.kind == "turn_started"
-                    and event.turn_id not in self._known_turns
+                    and not known_turn
                 )
             )
         )
@@ -348,27 +381,28 @@ class SessionState:
         )
 
     def match_history(
-        self, native: NativeThread
+        self, native: NativeThread, runs: Sequence[CodeRun]
     ) -> tuple[tuple[NativeTurn, CodeRun], ...]:
+        saved = {run.id: run for run in runs}
         mapped: dict[str, CodeRun] = {}
         for turn in native.turns:
             identities = {
                 item.client_id
                 for item in turn.items
-                if item.kind == "user" and item.client_id
+                if item.kind == "user" and item.client_id not in (None, "")
             }
             candidates = [
                 run
-                for run in self._runs.values()
+                for run in saved.values()
                 if run.native_turn_id == turn.id or run.id in identities
             ]
             if len(candidates) > 1 or any(
-                identity not in self._runs for identity in identities
+                identity not in saved for identity in identities
             ):
                 raise CodeUnavailableError(
                     "Codex history contains conflicting turn identities. Saved history was retained."
                 )
-            if candidates:
+            if len(candidates) > 0:
                 run = candidates[0]
                 if (
                     not run.submission_started
@@ -382,12 +416,12 @@ class SessionState:
         unmatched = [turn for turn in native.turns if turn.id not in mapped]
         pending = [
             run
-            for run in self._runs.values()
+            for run in saved.values()
             if run.submission_started
             and run.native_turn_id is None
             and run.id not in {value.id for value in mapped.values()}
         ]
-        if unmatched:
+        if len(unmatched) > 0:
             if len(unmatched) != 1 or len(pending) != 1:
                 raise CodeUnavailableError(
                     "Codex history could not be matched to its saved turns. No input was resent."
@@ -401,16 +435,17 @@ class SessionState:
                 mapped[turn.id].model_copy(
                     update={
                         "native_turn_id": turn.id,
-                        "error": mapped[turn.id].error or turn.error,
+                        "error": text_or(mapped[turn.id].error, turn.error),
                         "error_details": mapped[turn.id].error_details
-                        or turn.error_details,
+                        if len(mapped[turn.id].error_details) > 0
+                        else turn.error_details,
                     }
                 ),
             )
             for turn in native.turns
         )
 
-    def _native_item(self, update: ItemUpdate) -> CodeItem | None:
+    def native_item(self, update: ItemUpdate) -> CodeItem | None:
         return next(
             (
                 item
@@ -424,9 +459,7 @@ class SessionState:
     def stage_item(
         self, update: ItemUpdate, run: CodeRun, *, historical: bool = False
     ) -> tuple[CodeItem, bool]:
-        if update.kind != "subagent_auto_review":
-            self._known_turns.add(update.turn_id)
-        existing = self._native_item(update)
+        existing = self.native_item(update)
         if existing is None and update.kind == "user":
             if update.client_id is not None and update.client_id != run.id:
                 raise CodeUnavailableError(
@@ -439,35 +472,48 @@ class SessionState:
             )
         if existing is None:
             self._sequence += 1
-        preserve = bool(historical and existing and existing.complete)
-        raw = _merge_source(existing.raw if existing else {}, update.raw, preserve)
+        already_complete = existing is not None and existing.complete
+        preserve = historical and already_complete
+        raw = _merge_source(
+            existing.raw if existing is not None else {}, update.raw, preserve
+        )
         text, detail = update.text, update.detail
-        if historical and existing:
-            text = (existing.text or text) if preserve else (text or existing.text)
+        if historical and existing is not None:
+            text = (
+                text_or(existing.text, text)
+                if preserve
+                else text_or(text, existing.text)
+            )
             detail = (
-                (existing.detail or detail) if preserve else (detail or existing.detail)
+                text_or(existing.detail, detail)
+                if preserve
+                else text_or(detail, existing.detail)
             )
         item = CodeItem(
-            id=existing.id if existing else str(uuid.uuid4()),
+            id=existing.id if existing is not None else str(uuid.uuid4()),
             session_id=self._session.id,
-            sequence=existing.sequence if existing else self._sequence,
+            sequence=existing.sequence if existing is not None else self._sequence,
             run_id=run.id,
             native_turn_id=update.turn_id,
             native_item_id=update.item_id,
             kind=update.kind,
-            title=update.title or (existing.title if existing else ""),
+            title=update.title
+            if update.title != ""
+            else (existing.title if existing is not None else ""),
             text=text,
             detail=detail,
             raw=raw,
-            complete=update.complete or bool(existing and existing.complete),
+            complete=update.complete or already_complete,
         )
-        if item == existing:
+        if existing is not None and item == existing:
             return existing, False
         self._items[item.id] = item
         self._dirty.add(item.id)
         self._dirty_characters += abs(
-            len(item.text) - (len(existing.text) if existing else 0)
-        ) + abs(len(item.detail) - (len(existing.detail) if existing else 0))
+            len(item.text) - (len(existing.text) if existing is not None else 0)
+        ) + abs(
+            len(item.detail) - (len(existing.detail) if existing is not None else 0)
+        )
         return item, True
 
     def stage_review(
@@ -475,14 +521,14 @@ class SessionState:
     ) -> tuple[CodeItem | None, bool]:
         if self._run is None:
             return None, False
-        existing = self._native_item(update)
+        existing = self.native_item(update)
         if existing is not None and existing.complete and not update.complete:
             return None, False
-        target = self._runs[existing.run_id] if existing else self._run
+        target = self._runs[existing.run_id] if existing is not None else self._run
         item, changed = self.stage_item(update, target)
         previous = self._review_generations.get(item.id)
         if item.complete:
-            self._review_generations.pop(item.id, None)
+            _ = self._review_generations.pop(item.id, None)
         else:
             self._review_generations[item.id] = generation
         if previous != self._review_generations.get(item.id):
@@ -552,13 +598,17 @@ class SessionState:
         self, prompt_id: str, generation: str | None
     ) -> CodePrompt | None:
         current = self.pending_answer(prompt_id, generation)
-        return current.model_copy(update={"status": "resolved"}) if current else None
+        return (
+            current.model_copy(update={"status": "resolved"})
+            if current is not None
+            else None
+        )
 
     def expire_answer(self, prompt_id: str) -> CodePrompt | None:
         current = self._prompts.get(prompt_id)
         return (
             current.model_copy(update={"status": "expired"})
-            if current and current.status == "answering"
+            if current is not None and current.status == "answering"
             else None
         )
 
@@ -582,7 +632,7 @@ class SessionState:
 
     def prepare_notice(self, event: HarnessEvent) -> CodeItem:
         assert self._run is not None
-        message = event.message or "Codex reported an error."
+        message = text_or(event.message, "Codex reported an error.")
         if event.kind == "error" and event.will_retry:
             message = f"Retrying… {message}"
         return CodeItem(
@@ -609,7 +659,7 @@ class SessionState:
             update={
                 "status": status,
                 "error": message,
-                "error_details": error_details or {},
+                "error_details": error_details if error_details is not None else {},
                 "finished_at": now_ms(),
             }
         )

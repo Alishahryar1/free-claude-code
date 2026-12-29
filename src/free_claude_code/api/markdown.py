@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from html import escape
+from typing import override
 from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
@@ -10,12 +11,14 @@ from markdown_it.renderer import RendererHTML
 from markdown_it.token import Token
 from markdown_it.utils import EnvType, OptionsDict
 
+from free_claude_code.core.text import text_or
+
 
 def _safe_http_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     parsed = urlsplit(value)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+    if parsed.scheme.lower() not in {"http", "https"} or parsed.netloc == "":
         return None
     return value
 
@@ -39,6 +42,7 @@ class _ProseRenderer(RendererHTML):
             token.attrSet("rel", "noopener noreferrer")
         return self.renderToken(tokens, idx, options, env)
 
+    @override
     def image(
         self,
         tokens: Sequence[Token],
@@ -48,7 +52,7 @@ class _ProseRenderer(RendererHTML):
     ) -> str:
         del self, options, env
         token = tokens[idx]
-        label = token.content.strip() or "Image"
+        label = text_or(token.content.strip(), "Image")
         source = _safe_http_url(token.attrGet("src"))
         if source is None:
             return escape(label)
@@ -68,4 +72,5 @@ _MARKDOWN = MarkdownIt(
 def render_markdown(value: str) -> str:
     """Render model text without raw HTML or active remote images."""
 
-    return _MARKDOWN.render(value)
+    html: str = _MARKDOWN.render(value)
+    return html

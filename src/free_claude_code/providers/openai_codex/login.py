@@ -6,11 +6,14 @@ import hashlib
 import html
 import secrets
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
 import httpx
 from aiohttp import web
+
+from free_claude_code.core.json_types import JsonValue
 
 OPENAI_AUTH_ISSUER = "https://auth.openai.com"
 OPENAI_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -92,13 +95,13 @@ class BrowserAuthorization:
             ) -> web.Response:
                 if request.query.get("state") != state:
                     return web.Response(status=400, text="State mismatch")
-                if error := request.query.get("error"):
+                if (error := request.query.get("error")) not in (None, ""):
                     description = request.query.get("error_description", error)
                     if not result.done():
                         result.set_exception(OpenAILoginError(description))
                     return _callback_page("Sign-in failed", description, status=400)
                 code = request.query.get("code")
-                if not code:
+                if code in (None, ""):
                     return web.Response(status=400, text="Missing authorization code")
                 if not result.done():
                     result.set_result(
@@ -114,7 +117,7 @@ class BrowserAuthorization:
                     close_window=True,
                 )
 
-            app.router.add_get("/auth/callback", callback)
+            _ = app.router.add_get("/auth/callback", callback)
             candidate_runner = web.AppRunner(app, access_log=None)
             await candidate_runner.setup()
             try:
@@ -172,7 +175,7 @@ class BrowserAuthorization:
             return
         self._closed = True
         if not self._result.done():
-            self._result.cancel()
+            _ = self._result.cancel()
         await self._runner.cleanup()
 
 
@@ -185,16 +188,18 @@ async def request_device_authorization(
         OPENAI_DEVICE_USER_CODE_URL,
         json={"client_id": OPENAI_OAUTH_CLIENT_ID},
     )
-    response.raise_for_status()
-    payload = response.json()
+    payload: JsonValue = response.raise_for_status().json()
+    if not isinstance(payload, dict):
+        raise OpenAILoginError("OpenAI returned an invalid device-code response.")
     device_auth_id = payload.get("device_auth_id")
     user_code = payload.get("user_code", payload.get("usercode"))
     if not isinstance(device_auth_id, str) or not isinstance(user_code, str):
         raise OpenAILoginError("OpenAI returned an invalid device-code response.")
-    try:
-        interval = max(1.0, float(payload.get("interval", 5)))
-    except TypeError, ValueError:
-        interval = 5.0
+    raw_interval = payload.get("interval")
+    interval = 5.0
+    if isinstance(raw_interval, (int, float, str)):
+        with suppress(ValueError):
+            interval = max(1.0, float(raw_interval))
     return _DeviceAuthorization(
         verification_url=OPENAI_DEVICE_VERIFICATION_URL,
         user_code=user_code,
@@ -219,7 +224,11 @@ async def wait_for_device_grant(
             },
         )
         if response.is_success:
-            payload = response.json()
+            payload: JsonValue = response.json()
+            if not isinstance(payload, dict):
+                raise OpenAILoginError(
+                    "OpenAI returned an invalid device token response."
+                )
             code = payload.get("authorization_code")
             verifier = payload.get("code_verifier")
             if not isinstance(code, str) or not isinstance(verifier, str):
@@ -232,7 +241,7 @@ async def wait_for_device_grant(
                 code_verifier=verifier,
             )
         if response.status_code not in {403, 404}:
-            response.raise_for_status()
+            _ = response.raise_for_status()
         await asyncio.sleep(authorization.interval)
     raise OpenAILoginError("OpenAI device sign-in timed out.")
 

@@ -1,26 +1,30 @@
 """Tests for the QwenCloud Token Plan OpenAI-chat provider profile."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import QWENCLOUD_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
+from tests.wire_payload import array_payload, object_payload
 
 
 @pytest.fixture
@@ -30,8 +34,6 @@ def qwencloud_provider() -> OpenAIChatProvider:
         make_provider_config(
             api_key="test-qwencloud-key",
             base_url=QWENCLOUD_DEFAULT_BASE,
-            rate_limit=10,
-            rate_window=60,
         ),
         admission=immediate_admission(provider_name="qwencloud"),
     )
@@ -40,9 +42,12 @@ def qwencloud_provider() -> OpenAIChatProvider:
 def test_init_uses_openai_chat_provider(
     qwencloud_provider: OpenAIChatProvider,
 ) -> None:
-    assert qwencloud_provider._api_key == "test-qwencloud-key"
-    assert qwencloud_provider._base_url == QWENCLOUD_DEFAULT_BASE
-    assert qwencloud_provider._provider_name == "QWENCLOUD"
+    assert_chat_client(
+        qwencloud_provider,
+        api_key="test-qwencloud-key",
+        base_url=QWENCLOUD_DEFAULT_BASE,
+    )
+    assert qwencloud_provider.profile.provider_name == "QWENCLOUD"
 
 
 def test_build_request_body_preserves_common_chat_tools_and_images(
@@ -81,28 +86,33 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         }
     )
 
-    body = qwencloud_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(qwencloud_provider, request)
 
     assert body["model"] == "qwen3.7-plus"
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
-    assert body["messages"][0] == {"role": "system", "content": "Be concise."}
-    assert body["messages"][1]["content"] == [
+    assert array_payload(body["messages"])[0] == {
+        "role": "system",
+        "content": "Be concise.",
+    }
+    assert object_payload(array_payload(body["messages"])[1])["content"] == [
         {"type": "text", "text": "Inspect this image."},
         {
             "type": "image_url",
             "image_url": {"url": "data:image/png;base64,aW1hZ2U="},
         },
     ]
-    assert body["tools"][0]["function"]["name"] == "inspect_image"
+    assert (
+        object_payload(object_payload(array_payload(body["tools"])[0])["function"])[
+            "name"
+        ]
+        == "inspect_image"
+    )
 
 
 @pytest.mark.parametrize("reasoning", [REASONING_OFF, REASONING_ON])
 def test_build_request_body_does_not_invent_catalog_wide_reasoning_control(
     qwencloud_provider: OpenAIChatProvider,
-    reasoning,
+    reasoning: ReasoningPolicy,
 ) -> None:
     request = MessagesRequest.model_validate(
         {
@@ -111,7 +121,7 @@ def test_build_request_body_does_not_invent_catalog_wide_reasoning_control(
         }
     )
 
-    body = qwencloud_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(qwencloud_provider, request, reasoning=reasoning)
     extra_body = body.get("extra_body", {})
 
     for field in (
@@ -121,7 +131,7 @@ def test_build_request_body_does_not_invent_catalog_wide_reasoning_control(
         "thinking_budget",
     ):
         assert field not in body
-        assert field not in extra_body
+        assert field not in object_payload(extra_body)
 
 
 def test_build_request_body_replays_prior_reasoning_content(
@@ -144,64 +154,51 @@ def test_build_request_body_replays_prior_reasoning_content(
         }
     )
 
-    body = qwencloud_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(qwencloud_provider, request)
 
-    assert body["messages"][1] == {
+    assert array_payload(body["messages"])[1] == {
         "role": "assistant",
         "content": "The answer is 42.",
         "reasoning_content": "Work through it.",
     }
     assert (
-        qwencloud_provider._profile.reasoning_delta(
+        qwencloud_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
-        )
+        )[1]
         == "next thought"
     )
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_standard_endpoint_base_url_and_auth(
-    qwencloud_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "qwen3.7-plus",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "qwencloud",
-                    },
-                    {
-                        "id": "deepseek-v4-pro",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "qwencloud",
-                    },
-                ],
-            },
-        )
-
-    await qwencloud_provider._client.close()
-    qwencloud_provider._client = AsyncOpenAI(
-        api_key="wire-qwencloud-key",
-        base_url=QWENCLOUD_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_standard_endpoint_base_url_and_auth() -> None:
+    provider = profiled_provider(
+        "qwencloud",
+        make_provider_config(
+            api_key="wire-qwencloud-key", base_url=QWENCLOUD_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await qwencloud_provider.list_model_infos()
-    finally:
-        await qwencloud_provider.cleanup()
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": "qwen3.7-plus",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "qwencloud",
+                },
+                {
+                    "id": "deepseek-v4-pro",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "qwencloud",
+                },
+            ],
+        },
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -209,20 +206,16 @@ async def test_model_catalog_uses_standard_endpoint_base_url_and_auth(
             ProviderModelInfo("deepseek-v4-pro"),
         }
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == (
+    assert str(response.request.url) == (
         "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/models"
     )
-    assert requests[0].headers["authorization"] == "Bearer wire-qwencloud-key"
+    assert response.request.headers["authorization"] == "Bearer wire-qwencloud-key"
 
 
 @pytest.mark.asyncio
 async def test_empty_model_catalog_fails_instead_of_publishing_partial_state(
     qwencloud_provider: OpenAIChatProvider,
 ) -> None:
-    qwencloud_provider._client.models.list = AsyncMock(
-        return_value=SimpleNamespace(data=[])
-    )
-
+    payload: JsonObject = {"data": []}
     with pytest.raises(ModelListResponseError, match="did not include any model ids"):
-        await qwencloud_provider.list_model_infos()
+        await list_standard_models(qwencloud_provider, payload)

@@ -1,18 +1,28 @@
 import asyncio
 import contextlib
 import sys
+from collections.abc import Callable, Coroutine
+from contextvars import Context
+from types import ModuleType
+from unittest.mock import AsyncMock
 
 import pytest
 
 from free_claude_code.messaging.models import IncomingMessage, MessageScope
+from free_claude_code.messaging.trees import QueueEntry
 from free_claude_code.messaging.trees import manager as manager_module
 from free_claude_code.messaging.trees.manager import TreeQueueManager
+from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.trees.transitions import (
     AdmissionRejection,
     CancellationReason,
+    CancellationResult,
     CancellationUiOwner,
+    CompletionResult,
+    MessageSubtreeRemovalResult,
     NodeClaim,
 )
+from tests.assertions import cancel_pending
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -34,7 +44,7 @@ async def _wait_for_no_tasks(manager: TreeQueueManager) -> None:
         if manager.task_count() == 0:
             return
         checkpoint = asyncio.Event()
-        loop.call_soon(checkpoint.set)
+        _ = loop.call_soon(checkpoint.set)
         await checkpoint.wait()
     assert manager.task_count() == 0
 
@@ -67,7 +77,7 @@ async def test_cancelled_finisher_cannot_erase_or_overlap_a_new_claim() -> None:
         finally:
             active -= 1
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     await root_started.wait()
 
@@ -113,6 +123,7 @@ async def test_cancelled_runner_exception_cannot_fail_or_skip_queued_claim() -> 
     manager = TreeQueueManager(
         process,
         unexpected_failure_callback=unexpected_failures.append,
+        store=AsyncMock(),
     )
     await manager.admit(_incoming("root"), "status-root")
     await root_started.wait()
@@ -163,7 +174,7 @@ async def test_terminal_operation_serializes_with_successor_task_publication(
         finally:
             child_exited.set()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     root = await manager.admit(_incoming("root"), "status-root")
     assert root.claim is not None
     await root_started.wait()
@@ -172,23 +183,27 @@ async def test_terminal_operation_serializes_with_successor_task_publication(
         "status-child",
         parent_reference_id="root",
     )
-    tree = manager._repository.get_tree(root.claim.identity)
-    assert tree is not None
-    original_finish = tree.finish_and_claim_next
+    original_finish = MessageTree.finish_and_claim_next
 
-    async def pause_after_successor_selection(claim_id: str):
-        completion = await original_finish(claim_id)
+    async def pause_after_successor_selection(
+        tree: MessageTree, claim_id: str
+    ) -> CompletionResult:
+        completion = await original_finish(tree, claim_id)
         if completion.next_claim is not None:
             successor_selected.set()
             await release_successor_publication.wait()
         return completion
 
     monkeypatch.setattr(
-        tree,
+        MessageTree,
         "finish_and_claim_next",
         pause_after_successor_selection,
     )
-    operation_task: asyncio.Task | None = None
+    operation_task: (
+        asyncio.Task[CancellationResult]
+        | asyncio.Task[MessageSubtreeRemovalResult]
+        | None
+    ) = None
     try:
         release_root.set()
         await successor_selected.wait()
@@ -240,7 +255,7 @@ async def test_duplicate_admission_is_rejected_and_processed_once() -> None:
         started.set()
         await release.wait()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     first = await manager.admit(_incoming("root"), "status-root")
     duplicate = await manager.admit(_incoming("root"), "status-duplicate")
     await started.wait()
@@ -260,7 +275,7 @@ async def test_node_and_status_references_are_published_together() -> None:
     async def process(_claim: NodeClaim) -> None:
         await release.wait()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
 
     assert await manager.resolve_node_id(_SCOPE, "root") == "root"
@@ -282,16 +297,17 @@ async def test_callback_failure_does_not_block_the_next_claim() -> None:
             child_started.set()
             await release_child.wait()
 
-    async def broken_queue_callback(_queue) -> None:
+    async def broken_queue_callback(_queue: tuple[QueueEntry, ...]) -> None:
         raise RuntimeError("UI unavailable")
 
-    async def broken_started_callback(_claim) -> None:
+    async def broken_started_callback(_claim: NodeClaim) -> None:
         raise RuntimeError("UI unavailable")
 
     manager = TreeQueueManager(
         process,
         queue_update_callback=broken_queue_callback,
         node_started_callback=broken_started_callback,
+        store=AsyncMock(),
     )
     await manager.admit(_incoming("root"), "status-root")
     await manager.admit(
@@ -315,7 +331,7 @@ async def test_branch_removal_cannot_leave_a_detached_running_descendant() -> No
             root_started.set()
             await release_root.wait()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     await root_started.wait()
     await manager.admit(
@@ -355,7 +371,7 @@ async def test_clear_all_drains_terminal_claim_task_before_returning() -> None:
         finally:
             cleanup_finished.set()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     await terminal.wait()
 
@@ -387,10 +403,10 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
                 cleanup_finished.set()
             raise
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     checkpoint = asyncio.Event()
-    asyncio.get_running_loop().call_soon(checkpoint.set)
+    _ = asyncio.get_running_loop().call_soon(checkpoint.set)
     await checkpoint.wait()
 
     clear_task = asyncio.create_task(
@@ -399,9 +415,9 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     await runner_cancelled.wait()
 
     try:
-        clear_task.cancel()
+        cancel_pending(clear_task)
         cancellation_checkpoint = asyncio.Event()
-        asyncio.get_running_loop().call_soon(cancellation_checkpoint.set)
+        _ = asyncio.get_running_loop().call_soon(cancellation_checkpoint.set)
         await cancellation_checkpoint.wait()
 
         assert not clear_task.done()
@@ -414,7 +430,7 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     finally:
         release_cleanup.set()
         if not clear_task.done():
-            clear_task.cancel()
+            _ = clear_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await clear_task
         await _wait_for_no_tasks(manager)
@@ -429,7 +445,7 @@ async def test_eager_task_factory_cannot_run_claim_before_admission_returns() ->
         started.set()
         await release.wait()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     loop = asyncio.get_running_loop()
     original_factory = loop.get_task_factory()
     try:
@@ -463,11 +479,16 @@ async def test_claim_launch_uses_portable_event_loop_task_contract(
     loop = asyncio.get_running_loop()
     original_create_task = loop.create_task
 
-    def portable_create_task(coro, *, name=None, context=None):
+    def portable_create_task(
+        coro: Coroutine[object, object, None],
+        *,
+        name: str | None = None,
+        context: Context | None = None,
+    ) -> asyncio.Task[None]:
         return original_create_task(coro, name=name, context=context)
 
     monkeypatch.setattr(loop, "create_task", portable_create_task)
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
 
     decision = await manager.admit(_incoming("root"), "status-root")
     await asyncio.wait_for(manager.wait_idle(), timeout=1)
@@ -481,7 +502,7 @@ async def test_claim_launch_uses_portable_event_loop_task_contract(
     reason="uvloop is not installed on this Python platform",
 )
 def test_claim_launch_runs_on_uvloop() -> None:
-    uvloop = pytest.importorskip("uvloop")
+    uvloop: ModuleType = pytest.importorskip("uvloop")
 
     async def scenario() -> None:
         processed = asyncio.Event()
@@ -489,14 +510,18 @@ def test_claim_launch_runs_on_uvloop() -> None:
         async def process(_claim: NodeClaim) -> None:
             processed.set()
 
-        manager = TreeQueueManager(process)
+        manager = TreeQueueManager(process, store=AsyncMock())
         decision = await manager.admit(_incoming("root"), "status-root")
         await asyncio.wait_for(manager.wait_idle(), timeout=1)
 
         assert decision.accepted is True
         assert processed.is_set()
 
-    uvloop.run(scenario())
+    run: Callable[[Coroutine[object, object, None]], None] | None = getattr(
+        uvloop, "run", None
+    )
+    assert run is not None
+    run(scenario())
 
 
 @pytest.mark.asyncio
@@ -523,7 +548,9 @@ async def test_absorbed_pre_run_cancellation_cannot_start_node_processor() -> No
         except asyncio.CancelledError:
             callback_absorbed_cancellation.set()
 
-    manager = TreeQueueManager(process, node_started_callback=announce_started)
+    manager = TreeQueueManager(
+        process, node_started_callback=announce_started, store=AsyncMock()
+    )
     await manager.admit(_incoming("root"), "status-root")
     await root_started.wait()
     child = await manager.admit(
@@ -576,7 +603,7 @@ async def test_same_scoped_root_can_be_readmitted_while_detached_claim_finishes(
         new_started.set()
         await release_new.wait()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     old = await manager.admit(_incoming("root"), "status-root")
     await old_started.wait()
 
@@ -628,7 +655,7 @@ async def test_active_error_claim_can_be_cancelled_again(
                 second_cancellation.set()
                 raise
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     await started.wait()
 

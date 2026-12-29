@@ -1,14 +1,18 @@
 """OpenRouter provider implementation."""
 
-import json
+from typing import override
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.diagnostics import extract_upstream_error_detail
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import is_wire_mapping, load_json_value
 from free_claude_code.core.reasoning import ReasoningEffort
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.core.text import text_or
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.model_listing import extract_tool_capable_model_infos
 from free_claude_code.providers.openai_chat import (
     OpenAIChatBehavior,
@@ -34,12 +38,32 @@ _REQUEST_POLICY = OpenAIChatRequestPolicy(
 class OpenRouterChatBehavior(OpenAIChatBehavior):
     """OpenRouter Chat adaptation without HTTP ownership."""
 
+    def __init__(self) -> None:
+        super().__init__(_PROFILE)
+
+    @override
+    def media_rejected(self, error: Exception) -> bool:
+        return super().media_rejected(error) or _image_routing_rejected(error)
+
+    @override
+    def failure_override(self, error: Exception) -> ExecutionFailure | None:
+        if not _image_routing_rejected(error):
+            return None
+        return ExecutionFailure(
+            FailureKind.INVALID_REQUEST,
+            400,
+            "No OpenRouter endpoint for this request supports image input. "
+            "Remove the image or choose an image-capable model.",
+            False,
+        )
+
+    @override
     def reasoning_disable_rejected(self, error: Exception) -> bool:
         detail = extract_upstream_error_detail(error)
         if detail.status_code not in {None, 200}:
             return False
         try:
-            payload = json.loads(detail.body_text or "")
+            payload = load_json_value(text_or(detail.body_text, ""))
         except ValueError:
             return False
         if not isinstance(payload, dict):
@@ -59,19 +83,25 @@ class OpenRouterProvider(OpenAIChatProvider):
     """OpenRouter provider using the OpenAI-compatible Chat Completions API."""
 
     def __init__(
-        self, config: ProviderConfig, *, admission: ProviderAdmissionController
+        self,
+        config: ProviderConfig,
+        *,
+        admission: ProviderAdmission,
+        history_cache: HistoryModeCache | None = None,
     ):
         super().__init__(
             config,
-            behavior=OpenRouterChatBehavior(_PROFILE),
+            behavior=OpenRouterChatBehavior(),
             admission=admission,
+            history_cache=history_cache,
         )
 
+    @override
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
         """Advertise OpenRouter tool models with reasoning capability metadata."""
         payload = await self._list_models_payload()
         return extract_tool_capable_model_infos(
-            payload, provider_name=self._provider_name
+            payload, provider_name=self.profile.provider_name
         )
 
 
@@ -80,3 +110,26 @@ _PROFILE = OpenAIChatProfile(
     ReasoningObject(tuple((effort, effort.value) for effort in ReasoningEffort)),
     structured_reasoning_details=True,
 )
+
+
+def _image_routing_rejected(error: Exception) -> bool:
+    """Whether OpenRouter found no endpoint for the model that accepts images."""
+    if getattr(error, "status_code", None) != 404:
+        return False
+    body: object = getattr(error, "body", None)
+    if is_wire_mapping(body) and "error" in body:
+        if any(field in body for field in ("code", "message", "metadata")):
+            return False
+        body = body["error"]
+    if not is_wire_mapping(body):
+        return False
+    code = body.get("code")
+    if not isinstance(code, int) or code != 404:
+        return False
+    if not isinstance(body.get("message"), str):
+        return False
+    metadata = body.get("metadata")
+    return (
+        is_wire_mapping(metadata)
+        and metadata.get("failed_routing_step") == "Filter by Image Support"
+    )

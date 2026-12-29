@@ -1,12 +1,17 @@
-import asyncio
+import json
+import mimetypes
+import os
 from dataclasses import replace
 from pathlib import Path
+from typing import Never, Self
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from fastapi.applications import FastAPI
 from fastapi.testclient import TestClient
 
+from free_claude_code.api.dependencies import app_services
 from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
     ConnectedAccountState,
@@ -17,14 +22,34 @@ from free_claude_code.application.model_metadata import (
     ProviderModelRefreshResult,
 )
 from free_claude_code.config.admin.values import MASKED_SECRET
+from free_claude_code.config.api_keys import normalize_api_keys
+from free_claude_code.config.env_files import (
+    dotenv_values_from_file,
+    dotenv_values_from_text,
+)
+from free_claude_code.config.loader import settings_from_env
+from free_claude_code.config.model_refs import ModelFallback, decode_model_fallbacks
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.server_urls import local_admin_url
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.version import package_version
-from tests.api.support import create_test_app, provider_manager_for_app, runtime_for_app
+from tests.api.support import (
+    create_test_app,
+    post_config,
+    provider_manager_for_app,
+    runtime_for_app,
+)
+from tests.wire_payload import (
+    array_payload,
+    object_array,
+    object_payload,
+    response_object,
+    string_payload,
+)
 
 
-def _local_client(app):
+def _local_client(app: FastAPI) -> TestClient:
     return TestClient(
         app,
         base_url="http://127.0.0.1",
@@ -44,12 +69,12 @@ def _local_client(app):
         f"/admin/assets/{package_version()}/chat_sessions.css",
     ),
 )
-def test_retired_chat_urls_are_not_served(path):
+def test_retired_chat_urls_are_not_served(path: str) -> None:
     client = _local_client(create_test_app())
     assert client.get(path).status_code == 404
 
 
-def test_admin_retains_code_without_chat_markup():
+def test_admin_retains_code_without_chat_markup() -> None:
     client = _local_client(create_test_app())
     response = client.get("/admin")
     assert response.status_code == 200
@@ -59,12 +84,14 @@ def test_admin_retains_code_without_chat_markup():
     assert client.get("/admin/code").status_code == 200
 
 
-def test_admin_retirement_preview_apply_and_runtime_agree(monkeypatch, tmp_path):
+def test_admin_retirement_preview_apply_and_runtime_agree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nMODEL=groq/default\nMODEL_OPUS=groq/managed\n"
         "GITHUB_MODELS_TOKEN=preserve-secret\nGITHUB_MODELS_PROXY=http://user:secret@proxy.test\nPRIVATE=hidden\n",
         encoding="utf-8",
@@ -72,34 +99,87 @@ def test_admin_retirement_preview_apply_and_runtime_agree(monkeypatch, tmp_path)
     monkeypatch.setenv("MODEL_OPUS", "github_models/retired-process")
     app = create_test_app()
     client = _local_client(app)
-    body = client.post(
-        "/admin/api/config/apply",
-        json={
-            "values": {
-                "MODEL_SONNET": "github_models/stale",
-                "MODEL_OPUS": "deepseek/cannot-unlock",
-                "MODEL_FALLBACKS": "groq/a,github_models/old,deepseek/b",
-            }
-        },
-    ).json()
-    assert body["applied"]
+    body = response_object(
+        post_config(
+            client,
+            "/admin/api/config/apply",
+            json={
+                "values": {
+                    "MODEL_SONNET": "github_models/stale",
+                    "MODEL_OPUS": "deepseek/cannot-unlock",
+                    "MODEL_FALLBACKS": "groq/a,github_models/old,deepseek/b",
+                }
+            },
+        )
+    )
+    assert body["applied"] is True
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=groq/default" in text
     assert "MODEL_SONNET" not in text
     assert "MODEL_OPUS=groq/managed" in text
-    assert "MODEL_FALLBACKS=groq/a,deepseek/b" in text
+    assert decode_model_fallbacks(
+        dotenv_values_from_file(env_file)["MODEL_FALLBACKS"]
+    ) == (ModelFallback(model="groq/a"), ModelFallback(model="deepseek/b"))
     assert "preserve-secret" in text and "http://user:secret@proxy.test" in text
-    assert "preserve-secret" not in body["env_preview"]
-    assert "http://user:secret@proxy.test" not in body["env_preview"]
-    assert "PRIVATE=********" in body["env_preview"]
+    assert "preserve-secret" not in string_payload(body["env_preview"])
+    assert "http://user:secret@proxy.test" not in string_payload(body["env_preview"])
+    assert "PRIVATE=********" in string_payload(body["env_preview"])
     effective = provider_manager_for_app(app).current_settings()
     assert effective.model == "groq/default"
     assert effective.model_opus is None and effective.model_sonnet is None
-    assert effective.model_fallbacks == ("groq/a", "deepseek/b")
+    assert effective.model_fallbacks == (
+        ModelFallback(model="groq/a"),
+        ModelFallback(model="deepseek/b"),
+    )
+
+
+def test_admin_super_migration_preview_apply_and_runtime_agree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    _clear_process_config(monkeypatch)
+    old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    env_file = tmp_path / ".fcc" / ".env"
+    env_file.parent.mkdir(parents=True)
+    _ = env_file.write_text(
+        "FCC_CONFIG_SCHEMA=2\nMODEL=groq/default\nMODEL_OPUS=groq/managed\nPRIVATE=hidden\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MODEL_OPUS", old)
+    app = create_test_app()
+    client = _local_client(app)
+    submission = {
+        "values": {
+            "MODEL": old,
+            "MODEL_SONNET": old,
+            "MODEL_OPUS": "deepseek/cannot-unlock",
+            "MODEL_FALLBACKS": f"{old},{new},groq/backup",
+            "REASONING_SONNET": "off",
+        }
+    }
+    response = post_config(client, "/admin/api/config/apply", json=submission)
+    assert response.status_code == 200
+    body = response_object(response)
+    assert body["applied"] is True
+    assert old not in string_payload(body["env_preview"])
+    assert "PRIVATE=********" in string_payload(body["env_preview"])
+    values = dotenv_values_from_file(env_file)
+    assert values["MODEL"] == values["MODEL_SONNET"] == new
+    assert values["MODEL_OPUS"] == "groq/managed"
+    assert values["REASONING_SONNET"] == "off"
+    assert values["PRIVATE"] == "hidden"
+    effective = provider_manager_for_app(app).current_settings()
+    assert effective.model == effective.model_sonnet == effective.model_opus == new
+    assert effective.model_fallbacks == (
+        ModelFallback(model=new),
+        ModelFallback(model="groq/backup"),
+    )
+    assert os.environ["MODEL_OPUS"] == old
 
 
 @pytest.fixture(autouse=True)
-def _offline_credential_checks(monkeypatch):
+def _offline_credential_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests exercise config persistence; probe HTTP has its own suite."""
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials",
@@ -107,31 +187,22 @@ def _offline_credential_checks(monkeypatch):
     )
 
 
-def _set_home(monkeypatch, tmp_path: Path) -> None:
+def _set_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
 
-def _clear_process_config(monkeypatch) -> None:
+def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "MODEL",
         "MODEL_FALLBACKS",
-        "NVIDIA_NIM_API_KEY",
-        "HUGGINGFACE_API_KEY",
-        "OPENROUTER_API_KEY",
-        "AWS_BEARER_TOKEN_BEDROCK",
-        "BEDROCK_BASE_URL",
         "BEDROCK_PROXY",
-        "OLLAMA_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
         "PROXY_AUTH_ENABLED",
         "TELEGRAM_PROXY_URL",
         "FCC_ENV_FILE",
-        "CLOUDFLARE_API_TOKEN",
-        "CLOUDFLARE_ACCOUNT_ID",
         "GITHUB_MODELS_TOKEN",
-        "SAMBANOVA_API_KEY",
         "HOST",
         "PORT",
         "FCC_OPEN_BROWSER",
@@ -144,28 +215,30 @@ def _clear_process_config(monkeypatch) -> None:
     ):
         monkeypatch.delenv(key, raising=False)
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.proxy_attr is None:
-            continue
-        alias = Settings.model_fields[descriptor.proxy_attr].validation_alias
-        if alias is not None:
-            monkeypatch.delenv(str(alias), raising=False)
+        for key in (
+            descriptor.credential_env,
+            descriptor.base_url_env,
+            descriptor.proxy_env,
+            *(option.env for option in descriptor.options),
+        ):
+            if key is not None:
+                monkeypatch.delenv(key, raising=False)
 
 
 def _catalog_proxy_env_keys() -> tuple[str, ...]:
-    keys: list[str] = []
-    for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.proxy_attr is None:
-            continue
-        alias = Settings.model_fields[descriptor.proxy_attr].validation_alias
-        if alias is not None:
-            keys.append(str(alias))
-    return tuple(keys)
+    return tuple(
+        descriptor.proxy_env
+        for descriptor in PROVIDER_CATALOG.values()
+        if descriptor.proxy_env is not None
+    )
 
 
 @pytest.mark.parametrize(
     "path", ["/admin", "/admin/model_config", "/admin/messaging", "/admin/integrations"]
 )
-def test_admin_page_is_loopback_only(monkeypatch, tmp_path, path):
+def test_admin_page_is_loopback_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
     _set_home(monkeypatch, tmp_path)
     app = create_test_app()
 
@@ -174,7 +247,9 @@ def test_admin_page_is_loopback_only(monkeypatch, tmp_path, path):
     assert remote_client.get(path).status_code == 403
 
 
-def test_admin_page_uses_installed_version(monkeypatch, tmp_path):
+def test_admin_page_uses_installed_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     monkeypatch.setattr(
         "free_claude_code.api.admin_routes.package_version",
@@ -212,14 +287,18 @@ def test_admin_page_uses_installed_version(monkeypatch, tmp_path):
         ("code_sessions.js", "text/javascript"),
         ("session_ui.js", "text/javascript"),
         ("model_combobox.js", "text/javascript"),
+        ("providers/openrouter.svg", "image/svg+xml"),
+        ("providers/lightning.png", "image/png"),
     ),
 )
 def test_admin_versioned_assets_serve_packaged_files(
-    monkeypatch,
-    tmp_path,
-    filename,
-    media_type,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    filename: str,
+    media_type: str,
+) -> None:
+    mimetypes.init()
+    monkeypatch.setitem(mimetypes.types_map, Path(filename).suffix, "text/plain")
     asset_path = (
         Path(__file__).resolve().parents[2]
         / "src"
@@ -238,7 +317,9 @@ def test_admin_versioned_assets_serve_packaged_files(
     assert response.content == asset_path.read_bytes()
 
 
-def test_admin_versioned_logo_reuses_packaged_app_icon(monkeypatch, tmp_path):
+def test_admin_versioned_logo_reuses_packaged_app_icon(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     asset_path = (
         Path(__file__).resolve().parents[2]
         / "src"
@@ -269,7 +350,9 @@ def test_admin_versioned_logo_reuses_packaged_app_icon(monkeypatch, tmp_path):
         "/admin/api/config",
     ),
 )
-def test_admin_responses_are_never_cached(monkeypatch, tmp_path, path):
+def test_admin_responses_are_never_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
     _set_home(monkeypatch, tmp_path)
     response = _local_client(create_test_app()).get(path)
 
@@ -300,12 +383,12 @@ def test_admin_responses_are_never_cached(monkeypatch, tmp_path, path):
     ),
 )
 def test_admin_http_errors_are_never_cached(
-    monkeypatch,
-    tmp_path,
-    path,
-    client_host,
-    expected_status,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    path: str,
+    client_host: str,
+    expected_status: int,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     client = TestClient(
         create_test_app(),
@@ -319,7 +402,9 @@ def test_admin_http_errors_are_never_cached(
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_admin_apply_payload_validation_errors_are_never_cached(monkeypatch, tmp_path):
+def test_admin_apply_payload_validation_errors_are_never_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
 
     response = _local_client(create_test_app()).post(
@@ -332,7 +417,9 @@ def test_admin_apply_payload_validation_errors_are_never_cached(monkeypatch, tmp
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_admin_unexpected_errors_are_never_cached(monkeypatch, tmp_path):
+def test_admin_unexpected_errors_are_never_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     client = TestClient(
         create_test_app(),
@@ -351,7 +438,9 @@ def test_admin_unexpected_errors_are_never_cached(monkeypatch, tmp_path):
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_admin_cache_policy_does_not_match_similar_public_paths(monkeypatch, tmp_path):
+def test_admin_cache_policy_does_not_match_similar_public_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
 
     response = _local_client(create_test_app()).get("/administrator")
@@ -360,7 +449,7 @@ def test_admin_cache_policy_does_not_match_similar_public_paths(monkeypatch, tmp
     assert "cache-control" not in response.headers
 
 
-def test_admin_api_fetches_bypass_browser_cache():
+def test_admin_api_fetches_bypass_browser_cache() -> None:
     script = Path("src/free_claude_code/api/admin_static/admin.js").read_text(
         encoding="utf-8"
     )
@@ -436,8 +525,8 @@ class _FakeConnectedAccount:
 
 
 def test_admin_connected_account_routes_are_safe_loopback_only_and_uncached(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     account = _FakeConnectedAccount()
     app = create_test_app(connected_accounts={"openai": account})
@@ -478,12 +567,12 @@ def test_admin_connected_account_routes_are_safe_loopback_only_and_uncached(
 )
 @pytest.mark.parametrize("payload", [{}, {"mode": None}])
 def test_admin_login_uses_the_provider_default(
-    monkeypatch,
-    tmp_path,
-    provider_id,
-    default_mode,
-    payload,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    provider_id: str,
+    default_mode: str,
+    payload: JsonObject,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     account = _FakeConnectedAccount(provider_id)
     client = _local_client(
@@ -506,8 +595,8 @@ def test_admin_login_uses_the_provider_default(
 
 @pytest.mark.parametrize("mode", ["browser", "unrecognized"])
 def test_admin_rejects_unsupported_login_modes_before_starting(
-    monkeypatch, tmp_path, mode
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
     _set_home(monkeypatch, tmp_path)
     account = _FakeConnectedAccount("github_copilot")
     client = _local_client(
@@ -524,8 +613,8 @@ def test_admin_rejects_unsupported_login_modes_before_starting(
 
 
 def test_admin_connected_account_identity_modes_and_disconnect_are_independent(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     openai = _FakeConnectedAccount()
     copilot = _FakeConnectedAccount("github_copilot")
@@ -537,8 +626,10 @@ def test_admin_connected_account_identity_modes_and_disconnect_are_independent(
         )
     )
 
-    openai_status = client.get("/admin/api/providers/openai/auth").json()
-    copilot_status = client.get("/admin/api/providers/github_copilot/auth").json()
+    openai_status = response_object(client.get("/admin/api/providers/openai/auth"))
+    copilot_status = response_object(
+        client.get("/admin/api/providers/github_copilot/auth")
+    )
     assert openai_status["email"] == "safe@example.com"
     assert openai_status["supported_login_modes"] == ["browser", "device"]
     assert copilot_status["display_identity"] == "octocat"
@@ -553,12 +644,17 @@ def test_admin_connected_account_identity_modes_and_disconnect_are_independent(
     assert openai.cancelled is False
     disconnected = client.delete("/admin/api/providers/github_copilot/auth")
     assert disconnected.status_code == 200
-    assert disconnected.json()["connected"] is False
-    assert disconnected.json()["supported_login_modes"] == ["device"]
-    assert client.get("/admin/api/providers/openai/auth").json()["connected"] is True
+    assert response_object(disconnected)["connected"] is False
+    assert response_object(disconnected)["supported_login_modes"] == ["device"]
+    assert (
+        response_object(client.get("/admin/api/providers/openai/auth"))["connected"]
+        is True
+    )
 
 
-def test_admin_openai_keeps_explicit_device_login(monkeypatch, tmp_path):
+def test_admin_openai_keeps_explicit_device_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     account = _FakeConnectedAccount()
     client = _local_client(create_test_app(connected_accounts={"openai": account}))
@@ -571,7 +667,9 @@ def test_admin_openai_keeps_explicit_device_login(monkeypatch, tmp_path):
     assert account.started_modes == [ConnectedAccountLoginMode.DEVICE]
 
 
-def test_admin_rejects_auth_routes_for_non_connected_provider(monkeypatch, tmp_path):
+def test_admin_rejects_auth_routes_for_non_connected_provider(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
 
     response = _local_client(create_test_app()).get(
@@ -581,7 +679,9 @@ def test_admin_rejects_auth_routes_for_non_connected_provider(monkeypatch, tmp_p
     assert response.status_code == 404
 
 
-def test_admin_page_no_longer_renders_generated_env_panel(monkeypatch, tmp_path):
+def test_admin_page_no_longer_renders_generated_env_panel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     app = create_test_app()
 
@@ -592,7 +692,9 @@ def test_admin_page_no_longer_renders_generated_env_panel(monkeypatch, tmp_path)
     assert "envPreview" not in response.text
 
 
-def test_admin_page_no_longer_renders_global_status_header(monkeypatch, tmp_path):
+def test_admin_page_no_longer_renders_global_status_header(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     app = create_test_app()
 
@@ -604,7 +706,7 @@ def test_admin_page_no_longer_renders_global_status_header(monkeypatch, tmp_path
     assert "modelBadge" not in response.text
 
 
-def test_admin_static_no_longer_fetches_global_status_header():
+def test_admin_static_no_longer_fetches_global_status_header() -> None:
     script = Path("src/free_claude_code/api/admin_static/admin.js").read_text(
         encoding="utf-8"
     )
@@ -616,7 +718,7 @@ def test_admin_static_no_longer_fetches_global_status_header():
     assert "modelBadge" not in script
 
 
-def test_admin_static_hides_managed_source_label():
+def test_admin_static_hides_managed_source_label() -> None:
     script = Path("src/free_claude_code/api/admin_static/admin.js").read_text(
         encoding="utf-8"
     )
@@ -627,16 +729,16 @@ def test_admin_static_hides_managed_source_label():
     assert "sourceEl.textContent = source" in script
 
 
-def test_admin_static_places_reasoning_fields_in_model_config():
+def test_admin_static_places_reasoning_fields_in_model_config() -> None:
     script = Path("src/free_claude_code/api/admin_static/admin.js").read_text(
         encoding="utf-8"
     )
 
-    assert 'sections: ["models", "reasoning", "web_tools"]' in script
+    assert 'sections: ["models", "web_tools"]' in script
     assert 'sections: ["models", "thinking", "web_tools"]' not in script
 
 
-def test_admin_static_model_combobox_owns_dropdown_and_search_behavior():
+def test_admin_static_model_combobox_owns_dropdown_and_search_behavior() -> None:
     script = Path("src/free_claude_code/api/admin_static/admin.js").read_text(
         encoding="utf-8"
     )
@@ -655,7 +757,6 @@ def test_admin_static_model_combobox_owns_dropdown_and_search_behavior():
     assert 'this.toggle.className = "model-combobox-toggle"' in combobox_script
     assert "class FccModelCombobox" in combobox_script
     assert 'input.addEventListener("click", () => this.open())' in combobox_script
-    assert "value.toLocaleLowerCase().includes(normalizedQuery)" in combobox_script
     assert 'event.key === "ArrowDown" || event.key === "ArrowUp"' in combobox_script
     assert "this.setActive(this.visibleOptions.length - 1)" in combobox_script
     assert 'event.key === "Enter"' in combobox_script
@@ -666,7 +767,9 @@ def test_admin_static_model_combobox_owns_dropdown_and_search_behavior():
     assert styles.count("background-image: var(--dropdown-chevron)") == 2
 
 
-def test_admin_static_model_combobox_preserves_custom_slugs_and_none_semantics():
+def test_admin_static_model_combobox_preserves_custom_slugs_and_none_semantics() -> (
+    None
+):
     script = Path("src/free_claude_code/api/admin_static/admin.js").read_text(
         encoding="utf-8"
     )
@@ -681,7 +784,9 @@ def test_admin_static_model_combobox_preserves_custom_slugs_and_none_semantics()
     assert '"warn"' in script
 
 
-def test_admin_config_masks_secrets_and_exposes_manifest(monkeypatch, tmp_path):
+def test_admin_config_masks_secrets_and_exposes_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
@@ -689,8 +794,8 @@ def test_admin_config_masks_secrets_and_exposes_manifest(monkeypatch, tmp_path):
     response = _local_client(app).get("/admin/api/config")
 
     assert response.status_code == 200
-    body = response.json()
-    keys = {field["key"] for field in body["fields"]}
+    body = response_object(response)
+    keys = {object_payload(field)["key"] for field in array_payload(body["fields"])}
     assert "MODEL_FABLE" in keys
     assert "REASONING_FABLE" in keys
     assert "ANTHROPIC_AUTH_TOKEN" in keys
@@ -715,52 +820,50 @@ def test_admin_config_masks_secrets_and_exposes_manifest(monkeypatch, tmp_path):
     assert "CLAUDE_CLI_BIN" not in keys
     assert "LOG_FILE" not in keys
     auth_field = next(
-        field for field in body["fields"] if field["key"] == "ANTHROPIC_AUTH_TOKEN"
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "ANTHROPIC_AUTH_TOKEN"
     )
-    assert auth_field["secret"] is True
-    assert auth_field["value"] == MASKED_SECRET
-    assert auth_field["source"] == "default"
-    assert auth_field["nullable"] is False
+    assert object_payload(auth_field)["secret"] is True
+    assert object_payload(auth_field)["value"] == MASKED_SECRET
+    assert object_payload(auth_field)["source"] == "default"
+    assert object_payload(auth_field)["nullable"] is False
     telegram_proxy_field = next(
-        field for field in body["fields"] if field["key"] == "TELEGRAM_PROXY_URL"
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "TELEGRAM_PROXY_URL"
     )
-    assert telegram_proxy_field["secret"] is True
-    assert telegram_proxy_field["value"] is None
-    assert telegram_proxy_field["configured"] is False
-    assert telegram_proxy_field["nullable"] is True
+    assert object_payload(telegram_proxy_field)["secret"] is True
+    assert object_payload(telegram_proxy_field)["value"] is None
+    assert object_payload(telegram_proxy_field)["configured"] is False
+    assert object_payload(telegram_proxy_field)["nullable"] is True
     assert body["paths"] == {"managed": str(tmp_path / ".fcc" / ".env")}
     catalog_smoke_keys = {
         f"FCC_SMOKE_MODEL_{provider_id.upper()}" for provider_id in PROVIDER_CATALOG
     }
     actual_smoke_keys = {
-        field["key"]
-        for field in body["fields"]
-        if field["key"].startswith("FCC_SMOKE_MODEL_")
+        object_payload(field)["key"]
+        for field in array_payload(body["fields"])
+        if string_payload(object_payload(field)["key"]).startswith("FCC_SMOKE_MODEL_")
     }
     assert actual_smoke_keys == catalog_smoke_keys | {
         "FCC_SMOKE_MODEL_MISTRAL_REASONING"
     }
     open_browser_field = next(
-        field for field in body["fields"] if field["key"] == "FCC_OPEN_BROWSER"
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "FCC_OPEN_BROWSER"
     )
-    assert open_browser_field["type"] == "boolean"
-    assert open_browser_field["value"] == "true"
-    assert open_browser_field["restart_required"] is False
-    progress_timeout_field = next(
-        field for field in body["fields"] if field["key"] == "PROVIDER_PROGRESS_TIMEOUT"
-    )
-    assert progress_timeout_field["label"] == "Provider Progress Timeout"
-    assert progress_timeout_field["section"] == "runtime"
-    assert progress_timeout_field["type"] == "number"
-    assert progress_timeout_field["value"] == "600.0"
-    assert progress_timeout_field["advanced"] is True
-    assert progress_timeout_field["restart_required"] is False
-    assert "non-empty protocol event" in progress_timeout_field["description"]
-    assert "Independent of HTTP Read Timeout" in progress_timeout_field["description"]
+    assert object_payload(open_browser_field)["type"] == "boolean"
+    assert object_payload(open_browser_field)["value"] == "true"
+    assert object_payload(open_browser_field)["restart_required"] is False
+    assert "PROVIDER_PROGRESS_TIMEOUT" not in {
+        object_payload(field)["key"] for field in array_payload(body["fields"])
+    }
     model_field_types = {
-        field["key"]: field["type"]
-        for field in body["fields"]
-        if field["key"]
+        field["key"]: object_payload(field)["type"]
+        for field in object_array(body["fields"])
+        if object_payload(field)["key"]
         in {
             "MODEL",
             "MODEL_FABLE",
@@ -779,22 +882,32 @@ def test_admin_config_masks_secrets_and_exposes_manifest(monkeypatch, tmp_path):
         "MODEL_FALLBACKS": "model_list",
     }
     fallback_field = next(
-        field for field in body["fields"] if field["key"] == "MODEL_FALLBACKS"
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "MODEL_FALLBACKS"
     )
-    assert fallback_field["label"] == "Fallback Models"
-    assert fallback_field["value"] is None
-    assert fallback_field["nullable"] is True
-    assert fallback_field["restart_required"] is False
-    assert "fails before output" in fallback_field["description"]
-    assert "every client" in fallback_field["description"]
-    assert "multiple providers" in fallback_field["description"]
+    assert object_payload(fallback_field)["label"] == "Fallback Models"
+    assert object_payload(fallback_field)["value"] is None
+    assert object_payload(fallback_field)["nullable"] is True
+    assert object_payload(fallback_field)["restart_required"] is False
+    assert "fails before output" in string_payload(
+        object_payload(fallback_field)["description"]
+    )
+    assert "every client" in string_payload(
+        object_payload(fallback_field)["description"]
+    )
+    assert "multiple providers" in string_payload(
+        object_payload(fallback_field)["description"]
+    )
     reasoning_policy = next(
-        field for field in body["fields"] if field["key"] == "REASONING_POLICY"
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "REASONING_POLICY"
     )
-    assert reasoning_policy["section"] == "reasoning"
-    assert reasoning_policy["type"] == "select"
-    assert reasoning_policy["value"] == "client"
-    assert reasoning_policy["options"] == [
+    assert object_payload(reasoning_policy)["section"] == "models"
+    assert object_payload(reasoning_policy)["type"] == "select"
+    assert object_payload(reasoning_policy)["value"] == "client"
+    assert object_payload(reasoning_policy)["options"] == [
         {"value": "off", "label": "Off"},
         {"value": "client", "label": "From client"},
         {"value": "low", "label": "Low"},
@@ -804,14 +917,26 @@ def test_admin_config_masks_secrets_and_exposes_manifest(monkeypatch, tmp_path):
         {"value": "max", "label": "Max"},
     ]
     route_reasoning = next(
-        field for field in body["fields"] if field["key"] == "REASONING_FABLE"
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "REASONING_FABLE"
     )
-    assert route_reasoning["options"] == [
+    assert object_payload(route_reasoning)["options"] == [
         {"value": "inherit", "label": "Inherit"},
-        *reasoning_policy["options"],
+        *array_payload(object_payload(reasoning_policy)["options"]),
     ]
+    assert all(
+        object_payload(field)["section"] == "models"
+        for field in array_payload(body["fields"])
+        if string_payload(object_payload(field)["key"]).startswith("REASONING_")
+    )
+    assert "reasoning" not in {
+        object_payload(section)["id"] for section in array_payload(body["sections"])
+    }
     restart_required = {
-        field["key"] for field in body["fields"] if field["restart_required"] is True
+        object_payload(field)["key"]
+        for field in array_payload(body["fields"])
+        if object_payload(field)["restart_required"] is True
     }
     assert {
         "ANTHROPIC_AUTH_TOKEN",
@@ -825,11 +950,14 @@ def test_admin_config_masks_secrets_and_exposes_manifest(monkeypatch, tmp_path):
     } <= restart_required
 
 
-def test_admin_models_include_configured_and_cached_canonical_slugs():
-    settings = Settings()
-    settings.model = "nvidia_nim/configured-model"
-    settings.model_opus = "open_router/anthropic/configured-opus"
-    settings.open_router_api_key = "open-router-key"
+def test_admin_models_include_configured_and_cached_canonical_slugs() -> None:
+    settings = settings_from_env(
+        {
+            "MODEL": "nvidia_nim/configured-model",
+            "MODEL_OPUS": "open_router/anthropic/configured-opus",
+            "OPENROUTER_API_KEY": normalize_api_keys("open-router-key"),
+        }
+    )
     app = create_test_app(settings)
     provider_manager_for_app(app).cache_model_infos(
         "open_router",
@@ -842,7 +970,11 @@ def test_admin_models_include_configured_and_cached_canonical_slugs():
     response = _local_client(app).get("/admin/api/models")
 
     assert response.status_code == 200
-    assert response.json() == {
+    assert {
+        key: value
+        for key, value in response_object(response).items()
+        if key != "model_labels"
+    } == {
         "models": [
             "nvidia_nim/configured-model",
             "open_router/anthropic/configured-opus",
@@ -852,12 +984,17 @@ def test_admin_models_include_configured_and_cached_canonical_slugs():
     }
 
 
-def test_admin_model_refresh_returns_the_updated_canonical_catalog():
-    settings = Settings()
-    settings.model = "deepseek/deepseek-chat"
-    settings.deepseek_api_key = "deepseek-key"
+def test_admin_model_refresh_returns_the_updated_canonical_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = settings_from_env(
+        {
+            "MODEL": "deepseek/deepseek-chat",
+            "DEEPSEEK_API_KEY": normalize_api_keys("deepseek-key"),
+        }
+    )
     app = create_test_app(settings)
-    runtime = app.state.services.admin
+    runtime = app_services(app).admin
 
     async def refresh_models() -> ProviderModelRefreshResult:
         provider_manager_for_app(app).cache_model_infos(
@@ -866,68 +1003,93 @@ def test_admin_model_refresh_returns_the_updated_canonical_catalog():
         )
         return ProviderModelRefreshResult(refreshed_provider_ids=("deepseek",))
 
-    runtime.refresh_models = AsyncMock(side_effect=refresh_models)
-
-    response = _local_client(app).post("/admin/api/models/refresh")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "models": ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"],
-        "failed_providers": [],
-    }
-    runtime.refresh_models.assert_awaited_once_with()
-
-
-def test_admin_model_refresh_reports_partial_provider_failures():
-    settings = Settings()
-    settings.model = "deepseek/deepseek-chat"
-    app = create_test_app(settings)
-    runtime = app.state.services.admin
-    runtime.refresh_models = AsyncMock(
-        return_value=ProviderModelRefreshResult(
-            refreshed_provider_ids=("deepseek",),
-            failed_provider_ids=("open_router",),
-        )
+    monkeypatch.setattr(
+        runtime, "refresh_models", AsyncMock(side_effect=refresh_models)
     )
 
     response = _local_client(app).post("/admin/api/models/refresh")
 
     assert response.status_code == 200
-    assert response.json() == {
+    assert {
+        key: value
+        for key, value in response_object(response).items()
+        if key != "model_labels"
+    } == {
+        "models": ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"],
+        "failed_providers": [],
+    }
+    assert isinstance(runtime.refresh_models, AsyncMock)
+    runtime.refresh_models.assert_awaited_once_with()
+
+
+def test_admin_model_refresh_reports_partial_provider_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(model="deepseek/deepseek-chat")
+    app = create_test_app(settings)
+    runtime = app_services(app).admin
+    monkeypatch.setattr(
+        runtime,
+        "refresh_models",
+        AsyncMock(
+            return_value=ProviderModelRefreshResult(
+                refreshed_provider_ids=("deepseek",),
+                failed_provider_ids=("open_router",),
+            )
+        ),
+    )
+
+    response = _local_client(app).post("/admin/api/models/refresh")
+
+    assert response.status_code == 200
+    assert {
+        key: value
+        for key, value in response_object(response).items()
+        if key != "model_labels"
+    } == {
         "models": ["deepseek/deepseek-chat"],
         "failed_providers": ["open_router"],
     }
 
 
-def test_admin_config_preserves_managed_env_source_contract(monkeypatch, tmp_path):
+def test_admin_config_preserves_managed_env_source_contract(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text("MODEL=open_router/managed-model\n", encoding="utf-8")
+    _ = env_file.write_text("MODEL=open_router/managed-model\n", encoding="utf-8")
     app = create_test_app()
 
     response = _local_client(app).get("/admin/api/config")
 
     assert response.status_code == 200
-    body = response.json()
-    model_field = next(field for field in body["fields"] if field["key"] == "MODEL")
-    assert model_field["source"] == "managed_env"
-    assert model_field["locked"] is False
+    body = response_object(response)
+    model_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "MODEL"
+    )
+    assert object_payload(model_field)["source"] == "managed_env"
+    assert object_payload(model_field)["locked"] is False
 
 
-def test_admin_apply_persists_open_browser_for_next_launch(monkeypatch, tmp_path):
+def test_admin_apply_persists_open_browser_for_next_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"FCC_OPEN_BROWSER": False}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["pending_fields"] == []
     assert body["restart"] == {
@@ -940,69 +1102,62 @@ def test_admin_apply_persists_open_browser_for_next_launch(monkeypatch, tmp_path
     assert "FCC_OPEN_BROWSER=false" in managed_env.read_text(encoding="utf-8")
 
 
-def test_admin_apply_hot_publishes_provider_progress_timeout(monkeypatch, tmp_path):
-    _set_home(monkeypatch, tmp_path)
-    _clear_process_config(monkeypatch)
-    app = create_test_app()
-
-    response = _local_client(app).post(
-        "/admin/api/config/apply",
-        json={"values": {"PROVIDER_PROGRESS_TIMEOUT": 900}},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["applied"] is True
-    assert body["pending_fields"] == []
-    assert body["restart"]["required"] is False
-    assert (
-        provider_manager_for_app(app).current_settings().provider_progress_timeout
-        == 900.0
-    )
-    managed_env = tmp_path / ".fcc" / ".env"
-    assert "PROVIDER_PROGRESS_TIMEOUT=900" in managed_env.read_text(encoding="utf-8")
-
-
-def test_admin_apply_hot_publishes_ordered_model_fallbacks(monkeypatch, tmp_path):
+def test_admin_apply_hot_publishes_ordered_model_fallbacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
     value = "open_router/vendor/model-a,groq/vendor/model-b"
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL_FALLBACKS": value}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert body["restart"]["required"] is False
+    assert object_payload(body["restart"])["required"] is False
     assert provider_manager_for_app(app).current_settings().model_fallbacks == (
-        "open_router/vendor/model-a",
-        "groq/vendor/model-b",
+        ModelFallback(model="open_router/vendor/model-a"),
+        ModelFallback(model="groq/vendor/model-b"),
     )
     managed_env = tmp_path / ".fcc" / ".env"
-    assert f"MODEL_FALLBACKS={value}" in managed_env.read_text(encoding="utf-8")
+    assert (
+        decode_model_fallbacks(dotenv_values_from_file(managed_env)["MODEL_FALLBACKS"])
+        == provider_manager_for_app(app).current_settings().model_fallbacks
+    )
 
-    loaded = _local_client(app).get("/admin/api/config").json()
-    field = next(item for item in loaded["fields"] if item["key"] == "MODEL_FALLBACKS")
-    assert field["value"] == value
-    assert field["source"] == "managed_env"
+    loaded = response_object(_local_client(app).get("/admin/api/config"))
+    field = next(
+        item
+        for item in array_payload(loaded["fields"])
+        if object_payload(item)["key"] == "MODEL_FALLBACKS"
+    )
+    assert (
+        decode_model_fallbacks(object_payload(field)["value"])
+        == provider_manager_for_app(app).current_settings().model_fallbacks
+    )
+    assert object_payload(field)["source"] == "managed_env"
 
 
-def test_admin_apply_null_removes_model_fallbacks(monkeypatch, tmp_path):
+def test_admin_apply_null_removes_model_fallbacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nMODEL_FALLBACKS=open_router/vendor/model-a\n",
         encoding="utf-8",
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL_FALLBACKS": None}},
     )
@@ -1013,61 +1168,71 @@ def test_admin_apply_null_removes_model_fallbacks(monkeypatch, tmp_path):
     assert "MODEL_FALLBACKS=" not in env_file.read_text(encoding="utf-8")
 
 
-def test_admin_rejects_invalid_provider_progress_timeout_without_writing(
-    monkeypatch,
-    tmp_path,
-):
+def test_admin_ignores_retired_progress_setting_without_writing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"PROVIDER_PROGRESS_TIMEOUT": 0}},
     )
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["applied"] is False
-    assert body["valid"] is False
-    assert any("PROVIDER_PROGRESS_TIMEOUT" in error for error in body["errors"])
+    body = response_object(response)
+    assert body["applied"] is True
+    assert body["valid"] is True
+    assert body["errors"] == []
+    assert "provider_progress_timeout" not in (
+        provider_manager_for_app(app).current_settings().model_dump()
+    )
     managed_env = tmp_path / ".fcc" / ".env"
     assert "PROVIDER_PROGRESS_TIMEOUT=" not in managed_env.read_text(encoding="utf-8")
 
 
-def test_admin_apply_masks_telegram_proxy_credentials(monkeypatch, tmp_path):
+def test_admin_apply_masks_telegram_proxy_credentials(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
     proxy_url = "https://user:password@proxy.example:8443"
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"TELEGRAM_PROXY_URL": proxy_url}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "TELEGRAM_PROXY_URL=********" in body["env_preview"]
-    assert proxy_url not in body["env_preview"]
+    assert "TELEGRAM_PROXY_URL=********" in string_payload(body["env_preview"])
+    assert proxy_url not in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert f"TELEGRAM_PROXY_URL={proxy_url}" in text
 
 
-def test_admin_apply_null_removes_optional_secret(monkeypatch, tmp_path):
+def test_admin_apply_null_removes_optional_secret(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nTELEGRAM_PROXY_URL=https://secret.invalid\n",
         encoding="utf-8",
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"TELEGRAM_PROXY_URL": None}},
     )
@@ -1079,82 +1244,100 @@ def test_admin_apply_null_removes_optional_secret(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("submitted", [MASKED_SECRET, "", "   "])
 def test_admin_apply_masked_or_blank_secret_is_unchanged(
-    monkeypatch,
-    tmp_path,
-    submitted,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    submitted: str,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nOPENROUTER_API_KEY=original-secret\n",
         encoding="utf-8",
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"OPENROUTER_API_KEY": submitted}},
     )
 
     assert response.status_code == 200
     assert response.json()["applied"] is True
-    assert "OPENROUTER_API_KEY=original-secret" in env_file.read_text(encoding="utf-8")
+    assert json.loads(
+        dotenv_values_from_text(env_file.read_text(encoding="utf-8"))[
+            "OPENROUTER_API_KEY"
+        ]
+    ) == ["original-secret"]
 
 
-def test_admin_apply_rejects_bad_model_shape(monkeypatch, tmp_path):
+def test_admin_apply_rejects_bad_model_shape(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL": "missing-provider-prefix"}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is False
     assert body["valid"] is False
-    assert any("provider type" in error for error in body["errors"])
+    assert any(
+        "provider type" in string_payload(error)
+        for error in array_payload(body["errors"])
+    )
 
 
-def test_admin_apply_rejects_duplicate_model_fallbacks(monkeypatch, tmp_path):
+def test_admin_apply_rejects_duplicate_model_fallbacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
     duplicate = "groq/vendor/model,groq/vendor/model"
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL_FALLBACKS": duplicate}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is False
     assert body["valid"] is False
-    assert any("duplicate" in error.lower() for error in body["errors"])
+    assert any(
+        "duplicate" in string_payload(error).lower()
+        for error in array_payload(body["errors"])
+    )
 
 
 @pytest.mark.parametrize("proxy_key", _catalog_proxy_env_keys())
 def test_admin_apply_rejects_invalid_catalog_provider_proxy(
-    monkeypatch,
-    tmp_path,
-    proxy_key,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    proxy_key: str,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     invalid_proxy = "not-a-proxy://user:leaked-secret@proxy.example:8080"
 
-    response = _local_client(create_test_app()).post(
+    response = post_config(
+        _local_client(create_test_app()),
         "/admin/api/config/apply",
         json={"values": {proxy_key: invalid_proxy}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is False
     assert body["valid"] is False
     assert body["errors"] == [
@@ -1177,11 +1360,14 @@ def test_admin_apply_rejects_invalid_catalog_provider_proxy(
         "  http://127.0.0.1:8080  ",
     ),
 )
-def test_admin_apply_accepts_httpx_provider_proxy(monkeypatch, tmp_path, proxy):
+def test_admin_apply_accepts_httpx_provider_proxy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, proxy: str
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
 
-    response = _local_client(create_test_app()).post(
+    response = post_config(
+        _local_client(create_test_app()),
         "/admin/api/config/apply",
         json={"values": {"OPENAI_PROXY": proxy}},
     )
@@ -1201,50 +1387,56 @@ def test_admin_apply_accepts_httpx_provider_proxy(monkeypatch, tmp_path, proxy):
         "http://proxy.example:notaport",
     ),
 )
-def test_admin_apply_rejects_unusable_provider_proxy(monkeypatch, tmp_path, proxy):
+def test_admin_apply_rejects_unusable_provider_proxy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, proxy: str
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
 
-    response = _local_client(create_test_app()).post(
+    response = post_config(
+        _local_client(create_test_app()),
         "/admin/api/config/apply",
         json={"values": {"OPENAI_PROXY": proxy}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is False
     assert body["valid"] is False
-    assert len(body["errors"]) == 1
-    assert body["errors"][0].startswith("OPENAI_PROXY: must be a proxy URL")
-    assert "OPENAI_PROXY=********" in body["env_preview"]
+    assert len(array_payload(body["errors"])) == 1
+    assert string_payload(array_payload(body["errors"])[0]).startswith(
+        "OPENAI_PROXY: must be a proxy URL"
+    )
+    assert "OPENAI_PROXY=********" in string_payload(body["env_preview"])
 
 
 def test_admin_apply_rejects_invalid_provider_proxy_without_side_effects(
-    monkeypatch,
-    tmp_path,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text("MODEL=open_router/test-model\n", encoding="utf-8")
+    _ = env_file.write_text("MODEL=open_router/test-model\n", encoding="utf-8")
     callbacks: list[str] = []
 
     def restart_callback() -> None:
         callbacks.append("restart")
 
     app = create_test_app(restart_callback=restart_callback)
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
     invalid_proxy = "invalid://user:leaked-secret@proxy.example:8080"
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"OPENAI_PROXY": invalid_proxy}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["valid"] is False
     assert body["applied"] is False
     assert body["pending_fields"] == []
@@ -1255,21 +1447,22 @@ def test_admin_apply_rejects_invalid_provider_proxy_without_side_effects(
 
 
 def test_admin_apply_validates_retained_proxy_and_allows_removal(
-    monkeypatch,
-    tmp_path,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
     invalid_proxy = "invalid://proxy.example:8080"
     original = f"GROQ_PROXY={invalid_proxy}\n"
-    env_file.write_text(original, encoding="utf-8")
+    _ = env_file.write_text(original, encoding="utf-8")
     app = create_test_app()
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
 
-    rejected = _local_client(app).post(
+    rejected = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL": "open_router/test-model"}},
     )
@@ -1278,7 +1471,8 @@ def test_admin_apply_validates_retained_proxy_and_allows_removal(
     assert rejected.json()["applied"] is False
     assert env_file.read_bytes() == baseline
 
-    removed = _local_client(app).post(
+    removed = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"GROQ_PROXY": None}},
     )
@@ -1290,40 +1484,42 @@ def test_admin_apply_validates_retained_proxy_and_allows_removal(
 
 @pytest.mark.parametrize("submitted", (MASKED_SECRET, "", "   "))
 def test_admin_apply_preserves_valid_stored_proxy_secret(
-    monkeypatch,
-    tmp_path,
-    submitted,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    submitted: str,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "OPENAI_PROXY=http://user:password@127.0.0.1:8080\n",
         encoding="utf-8",
     )
 
-    response = _local_client(create_test_app()).post(
+    response = post_config(
+        _local_client(create_test_app()),
         "/admin/api/config/apply",
         json={"values": {"OPENAI_PROXY": submitted}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["valid"] is True
-    assert "OPENAI_PROXY=********" in body["env_preview"]
+    assert "OPENAI_PROXY=********" in string_payload(body["env_preview"])
     assert "password" not in response.text
 
 
 def test_admin_apply_writes_complete_managed_env_and_masks_preview(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1334,13 +1530,15 @@ def test_admin_apply_writes_complete_managed_env_and_masks_preview(
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "OPENROUTER_API_KEY=********" in body["env_preview"]
+    assert "OPENROUTER_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text("utf-8")
     assert "MODEL=open_router/test-model" in text
-    assert "OPENROUTER_API_KEY=router-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["OPENROUTER_API_KEY"]) == [
+        "router-secret"
+    ]
     assert "ANTHROPIC_AUTH_TOKEN=" not in text
     assert "PROXY_AUTH_ENABLED=" not in text
     assert "HOST=" not in text
@@ -1353,12 +1551,15 @@ def test_admin_apply_writes_complete_managed_env_and_masks_preview(
     }
 
 
-def test_admin_apply_writes_fireworks_key_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_fireworks_key_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1369,21 +1570,26 @@ def test_admin_apply_writes_fireworks_key_and_masks_preview(monkeypatch, tmp_pat
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "FIREWORKS_API_KEY=********" in body["env_preview"]
+    assert "FIREWORKS_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=fireworks/test-model" in text
-    assert "FIREWORKS_API_KEY=fw-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["FIREWORKS_API_KEY"]) == [
+        "fw-secret"
+    ]
 
 
-def test_admin_apply_writes_gemini_key_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_gemini_key_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1394,21 +1600,24 @@ def test_admin_apply_writes_gemini_key_and_masks_preview(monkeypatch, tmp_path):
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "GEMINI_API_KEY=********" in body["env_preview"]
+    assert "GEMINI_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=gemini/models/gemini-3.1-flash-lite" in text
-    assert "GEMINI_API_KEY=gm-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["GEMINI_API_KEY"]) == ["gm-secret"]
 
 
-def test_admin_apply_writes_groq_key_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_groq_key_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1419,21 +1628,24 @@ def test_admin_apply_writes_groq_key_and_masks_preview(monkeypatch, tmp_path):
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "GROQ_API_KEY=********" in body["env_preview"]
+    assert "GROQ_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=groq/llama-3.3-70b-versatile" in text
-    assert "GROQ_API_KEY=gq-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["GROQ_API_KEY"]) == ["gq-secret"]
 
 
-def test_admin_apply_writes_sambanova_key_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_sambanova_key_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1444,21 +1656,26 @@ def test_admin_apply_writes_sambanova_key_and_masks_preview(monkeypatch, tmp_pat
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "SAMBANOVA_API_KEY=********" in body["env_preview"]
+    assert "SAMBANOVA_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=sambanova/Meta-Llama-3.3-70B-Instruct" in text
-    assert "SAMBANOVA_API_KEY=sn-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["SAMBANOVA_API_KEY"]) == [
+        "sn-secret"
+    ]
 
 
-def test_admin_apply_writes_cerebras_key_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_cerebras_key_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1469,21 +1686,26 @@ def test_admin_apply_writes_cerebras_key_and_masks_preview(monkeypatch, tmp_path
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "CEREBRAS_API_KEY=********" in body["env_preview"]
+    assert "CEREBRAS_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=cerebras/llama3.1-8b" in text
-    assert "CEREBRAS_API_KEY=cb-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["CEREBRAS_API_KEY"]) == [
+        "cb-secret"
+    ]
 
 
-def test_admin_apply_writes_bedrock_region_config_and_masks_key(monkeypatch, tmp_path):
+def test_admin_apply_writes_bedrock_region_config_and_masks_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1495,22 +1717,27 @@ def test_admin_apply_writes_bedrock_region_config_and_masks_key(monkeypatch, tmp
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "AWS_BEARER_TOKEN_BEDROCK=********" in body["env_preview"]
+    assert "AWS_BEARER_TOKEN_BEDROCK=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=bedrock/openai.gpt-oss-120b" in text
-    assert "AWS_BEARER_TOKEN_BEDROCK=bedrock-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["AWS_BEARER_TOKEN_BEDROCK"]) == [
+        "bedrock-secret"
+    ]
     assert "BEDROCK_BASE_URL=https://bedrock-mantle.us-west-2.api.aws/v1" in text
 
 
-def test_admin_apply_writes_cloudflare_fields_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_cloudflare_fields_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1522,23 +1749,28 @@ def test_admin_apply_writes_cloudflare_fields_and_masks_preview(monkeypatch, tmp
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "CLOUDFLARE_API_TOKEN=********" in body["env_preview"]
-    assert "CLOUDFLARE_ACCOUNT_ID=cf-account" in body["env_preview"]
+    assert "CLOUDFLARE_API_TOKEN=********" in string_payload(body["env_preview"])
+    assert "CLOUDFLARE_ACCOUNT_ID=cf-account" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=cloudflare/@cf/moonshotai/kimi-k2.6" in text
-    assert "CLOUDFLARE_API_TOKEN=cf-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["CLOUDFLARE_API_TOKEN"]) == [
+        "cf-secret"
+    ]
     assert "CLOUDFLARE_ACCOUNT_ID=cf-account" in text
 
 
-def test_admin_apply_writes_huggingface_key_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_huggingface_key_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1549,14 +1781,16 @@ def test_admin_apply_writes_huggingface_key_and_masks_preview(monkeypatch, tmp_p
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["pending_fields"] == ["HUGGINGFACE_API_KEY"]
-    assert "HUGGINGFACE_API_KEY=********" in body["env_preview"]
+    assert "HUGGINGFACE_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=huggingface/openai/gpt-oss-120b:fastest" in text
-    assert "HUGGINGFACE_API_KEY=hf-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["HUGGINGFACE_API_KEY"]) == [
+        "hf-secret"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1567,16 +1801,16 @@ def test_admin_apply_writes_huggingface_key_and_masks_preview(monkeypatch, tmp_p
     ],
 )
 def test_admin_key_change_requires_restart_for_active_voice_backend(
-    monkeypatch,
-    tmp_path,
-    device,
-    credential_key,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    device: str,
+    credential_key: str,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "VOICE_NOTE_ENABLED=true",
@@ -1589,13 +1823,14 @@ def test_admin_key_change_requires_restart_for_active_voice_backend(
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {credential_key: "new-key"}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["pending_fields"] == [credential_key]
     assert body["restart"] == {
@@ -1620,26 +1855,27 @@ def test_admin_key_change_requires_restart_for_active_voice_backend(
     ],
 )
 def test_admin_constructor_captured_setting_requires_restart(
-    monkeypatch,
-    tmp_path,
-    key,
-    initial,
-    updated,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    key: str,
+    initial: str,
+    updated: str,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(f"{key}={initial}\n", encoding="utf-8")
+    _ = env_file.write_text(f"{key}={initial}\n", encoding="utf-8")
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {key: updated}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["pending_fields"] == [key]
     assert body["restart"] == {
@@ -1650,12 +1886,15 @@ def test_admin_constructor_captured_setting_requires_restart(
     }
 
 
-def test_admin_apply_writes_cohere_key_and_masks_preview(monkeypatch, tmp_path):
+def test_admin_apply_writes_cohere_key_and_masks_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1666,23 +1905,26 @@ def test_admin_apply_writes_cohere_key_and_masks_preview(monkeypatch, tmp_path):
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "COHERE_API_KEY=********" in body["env_preview"]
+    assert "COHERE_API_KEY=********" in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=cohere/command-a-plus-05-2026" in text
-    assert "COHERE_API_KEY=cohere-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["COHERE_API_KEY"]) == [
+        "cohere-secret"
+    ]
 
 
 def test_admin_apply_replaces_retired_model_and_ignores_retired_credential(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -1693,9 +1935,9 @@ def test_admin_apply_replaces_retired_model_and_ignores_retired_credential(
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
-    assert "GITHUB_MODELS_TOKEN" not in body["env_preview"]
+    assert "GITHUB_MODELS_TOKEN" not in string_payload(body["env_preview"])
     env_file = tmp_path / ".fcc" / ".env"
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=" not in text
@@ -1703,13 +1945,13 @@ def test_admin_apply_replaces_retired_model_and_ignores_retired_credential(
 
 
 def test_admin_apply_preserves_hidden_diagnostics_and_smoke_values(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "MODEL=nvidia_nim/old-model",
@@ -1722,13 +1964,14 @@ def test_admin_apply_preserves_hidden_diagnostics_and_smoke_values(
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL": "open_router/test-model"}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     text = env_file.read_text("utf-8")
     assert "MODEL=open_router/test-model" in text
@@ -1736,12 +1979,14 @@ def test_admin_apply_preserves_hidden_diagnostics_and_smoke_values(
     assert "FCC_SMOKE_MODEL_ZAI=zai/smoke-model" in text
 
 
-def test_admin_apply_preserves_unrecognized_managed_zai_base_url(monkeypatch, tmp_path):
+def test_admin_apply_preserves_unrecognized_managed_zai_base_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "MODEL=zai/glm-5.2",
@@ -1754,25 +1999,28 @@ def test_admin_apply_preserves_unrecognized_managed_zai_base_url(monkeypatch, tm
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL": "zai/glm-5.2"}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     text = env_file.read_text("utf-8")
-    assert "ZAI_API_KEY=zai-secret" in text
+    assert json.loads(dotenv_values_from_text(text)["ZAI_API_KEY"]) == ["zai-secret"]
     assert "ZAI_BASE_URL=https://custom.zai.invalid/v1" in text
 
 
-def test_admin_apply_preserves_unrecognized_managed_assignments(monkeypatch, tmp_path):
+def test_admin_apply_preserves_unrecognized_managed_assignments(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "MODEL=open_router/test-model",
@@ -1785,13 +2033,14 @@ def test_admin_apply_preserves_unrecognized_managed_assignments(monkeypatch, tmp
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL": "open_router/test-model"}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     text = env_file.read_text("utf-8")
     assert "MODEL=open_router/test-model" in text
@@ -1799,7 +2048,59 @@ def test_admin_apply_preserves_unrecognized_managed_assignments(monkeypatch, tmp
     assert "CLAUDE_CLI_BIN=claude-custom" in text
 
 
-def test_admin_apply_restart_required_reports_automatic_restart(monkeypatch, tmp_path):
+@pytest.mark.parametrize("already_saved", [True, False])
+def test_admin_ignores_retired_request_settings_and_preserves_saved_values(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, already_saved: bool
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    _clear_process_config(monkeypatch)
+    retired = {
+        "FAST_PREFIX_DETECTION": "true",
+        "ENABLE_NETWORK_PROBE_MOCK": "false",
+        "ENABLE_TITLE_GENERATION_SKIP": "obsolete-invalid-boolean",
+        "ENABLE_SUGGESTION_MODE_SKIP": "true",
+        "ENABLE_FILEPATH_EXTRACTION_MOCK": "false",
+    }
+    saved = {"UNRELATED_CUSTOM_SETTING": "keep-me"}
+    if already_saved:
+        saved.update(retired)
+    env_file = tmp_path / ".fcc" / ".env"
+    env_file.parent.mkdir(parents=True)
+    _ = env_file.write_text(
+        "\n".join(f"{key}={value}" for key, value in saved.items()) + "\n",
+        encoding="utf-8",
+    )
+    with _local_client(create_test_app()) as client:
+        response = client.get("/admin/api/config")
+        assert response.status_code == 200
+        fields = {
+            object_payload(field)["key"]
+            for field in array_payload(response_object(response)["fields"])
+        }
+        assert fields.isdisjoint(retired)
+
+        response = post_config(
+            client,
+            "/admin/api/config/apply",
+            json={"values": {**dict.fromkeys(retired, "false"), "LOG_LEVEL": "DEBUG"}},
+        )
+
+    assert response.status_code == 200
+    assert response_object(response)["applied"] is True
+    values = dotenv_values_from_text(env_file.read_text(encoding="utf-8"))
+    assert values["LOG_LEVEL"] == "DEBUG"
+    if not already_saved:
+        assert values.keys().isdisjoint(retired)
+    for key, value in saved.items():
+        assert values[key] == value
+        assert f"{key}=********" in string_payload(
+            response_object(response)["env_preview"]
+        )
+
+
+def test_admin_apply_restart_required_reports_automatic_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     callbacks: list[str] = []
@@ -1808,15 +2109,18 @@ def test_admin_apply_restart_required_reports_automatic_restart(monkeypatch, tmp
         callbacks.append("restart")
 
     app = create_test_app(restart_callback=restart_callback)
-    instance_id = _local_client(app).get("/admin/api/status").json()["instance_id"]
+    instance_id = response_object(_local_client(app).get("/admin/api/status"))[
+        "instance_id"
+    ]
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"PORT": "9090"}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["pending_fields"] == ["PORT"]
     assert body["restart"] == {
@@ -1830,22 +2134,24 @@ def test_admin_apply_restart_required_reports_automatic_restart(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("origin", ["http://127.0.0.1:8082", "http://localhost:9090"])
-def test_admin_restart_status_can_be_read_from_another_local_address(origin):
+def test_admin_restart_status_can_be_read_from_another_local_address(
+    origin: str,
+) -> None:
     app = create_test_app()
     response = _local_client(app).get("/admin/api/status", headers={"Origin": origin})
     assert response.status_code == 200
     assert response.headers["Access-Control-Allow-Origin"] == origin
     assert response.headers["Vary"] == "Origin"
-    initial = response.json()
+    initial = response_object(response)
     assert initial["status"] == "running"
-    assert isinstance(initial["instance_id"], str) and initial["instance_id"]
+    assert isinstance(initial["instance_id"], str) and initial["instance_id"] != ""
     runtime_for_app(app).begin_shutdown()
-    stopping = _local_client(app).get("/admin/api/status").json()
+    stopping = response_object(_local_client(app).get("/admin/api/status"))
     assert stopping["status"] == "stopping"
     assert stopping["instance_id"] == initial["instance_id"]
 
 
-def test_admin_restart_status_does_not_allow_a_remote_web_origin():
+def test_admin_restart_status_does_not_allow_a_remote_web_origin() -> None:
     response = _local_client(create_test_app()).get(
         "/admin/api/status", headers={"Origin": "https://example.com"}
     )
@@ -1853,18 +2159,21 @@ def test_admin_restart_status_does_not_allow_a_remote_web_origin():
     assert "Access-Control-Allow-Origin" not in response.headers
 
 
-def test_admin_apply_restart_required_reports_manual_fallback(monkeypatch, tmp_path):
+def test_admin_apply_restart_required_reports_manual_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"PORT": "9091"}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["pending_fields"] == ["PORT"]
     assert body["restart"] == {
@@ -1876,8 +2185,8 @@ def test_admin_apply_restart_required_reports_manual_fallback(monkeypatch, tmp_p
 
 
 def test_restart_signal_failure_reports_saved_config_and_manual_restart(
-    monkeypatch, tmp_path, caplog
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
 
@@ -1886,11 +2195,13 @@ def test_restart_signal_failure_reports_saved_config_and_manual_restart(
 
     app = create_test_app(restart_callback=restart_callback)
     client = _local_client(app)
-    original_port = client.get("/admin/api/status").json()["port"]
-    response = client.post("/admin/api/config/apply", json={"values": {"PORT": "9090"}})
+    original_port = response_object(client.get("/admin/api/status"))["port"]
+    response = post_config(
+        client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
+    )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is True
     assert body["restart"] == {
         "required": True,
@@ -1899,7 +2210,7 @@ def test_restart_signal_failure_reports_saved_config_and_manual_restart(
         "fields": ["PORT"],
     }
     assert "PORT=9090" in (tmp_path / ".fcc" / ".env").read_text()
-    status = client.get("/admin/api/status").json()
+    status = response_object(client.get("/admin/api/status"))
     assert status["port"] == original_port
     assert status["pending_fields"] == ["PORT"]
     assert "private restart failure detail" not in response.text + caplog.text
@@ -1911,8 +2222,11 @@ def test_restart_signal_failure_reports_saved_config_and_manual_restart(
 )
 @pytest.mark.parametrize("signal_recovers", [False, True])
 def test_pending_restart_survives_later_apply(
-    monkeypatch, tmp_path, followup, signal_recovers
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    followup: JsonObject,
+    signal_recovers: bool,
+) -> None:
     from unittest.mock import MagicMock
 
     from free_claude_code.config.loader import ManagedConfigStore
@@ -1930,23 +2244,30 @@ def test_pending_restart_survives_later_apply(
     )
     app = create_test_app(settings, restart_callback=callback)
     client = _local_client(app)
-    assert client.post(
-        "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
-    ).json()["restart"]["required"]
-    result = client.post("/admin/api/config/apply", json={"values": followup}).json()
+    initial = response_object(
+        post_config(
+            client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
+        )
+    )
+    assert object_payload(initial["restart"])["required"] is True
+    result = response_object(
+        post_config(client, "/admin/api/config/apply", json={"values": followup})
+    )
     fields = ["PORT", "LOG_LEVEL"] if "LOG_LEVEL" in followup else ["PORT"]
     assert result["applied"] is True
-    assert result["restart"]["required"] is True
-    assert result["restart"]["automatic"] is signal_recovers
-    assert result["restart"]["fields"] == fields
+    assert object_payload(result["restart"])["required"] is True
+    assert object_payload(result["restart"])["automatic"] is signal_recovers
+    assert object_payload(result["restart"])["fields"] == fields
     assert callback.call_count == 2
-    status = client.get("/admin/api/status").json()
+    status = response_object(client.get("/admin/api/status"))
     assert status["port"] == settings.port
     assert status["pending_fields"] == ([] if signal_recovers else fields)
     assert provider_manager_for_app(app).current_generation_id == 1
 
 
-def test_reverting_pending_restart_restores_hot_apply(monkeypatch, tmp_path):
+def test_reverting_pending_restart_restores_hot_apply(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from unittest.mock import MagicMock
 
     from free_claude_code.config.loader import ManagedConfigStore
@@ -1959,33 +2280,50 @@ def test_reverting_pending_restart_restores_hot_apply(monkeypatch, tmp_path):
     callback = MagicMock(side_effect=RuntimeError("restart failed"))
     app = create_test_app(settings, restart_callback=callback)
     client = _local_client(app)
-    client.post("/admin/api/config/apply", json={"values": {"PORT": "9090"}})
+    assert (
+        post_config(
+            client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
+        ).status_code
+        == 200
+    )
     with patch.object(provider_manager_for_app(app), "_start_pass", MagicMock()):
-        result = client.post(
-            "/admin/api/config/apply",
-            json={"values": {"PORT": str(settings.port), "MODEL": "nvidia_nim/new"}},
-        ).json()
+        result = response_object(
+            post_config(
+                client,
+                "/admin/api/config/apply",
+                json={
+                    "values": {"PORT": str(settings.port), "MODEL": "nvidia_nim/new"}
+                },
+            )
+        )
     assert result["applied"] is True
-    assert result["restart"]["required"] is False
+    assert object_payload(result["restart"])["required"] is False
     assert callback.call_count == 1
-    status = client.get("/admin/api/status").json()
+    status = response_object(client.get("/admin/api/status"))
     assert status["pending_fields"] == []
     assert status["port"] == settings.port
     assert status["model"] == "nvidia_nim/new"
 
 
-def test_admin_process_env_values_are_locked_and_not_written(monkeypatch, tmp_path):
+def test_admin_process_env_values_are_locked_and_not_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     monkeypatch.setenv("MODEL", "open_router/process-model")
     app = create_test_app()
 
-    config = _local_client(app).get("/admin/api/config").json()
-    model_field = next(field for field in config["fields"] if field["key"] == "MODEL")
-    assert model_field["locked"] is True
-    assert model_field["source"] == "process"
+    config = response_object(_local_client(app).get("/admin/api/config"))
+    model_field = next(
+        field
+        for field in array_payload(config["fields"])
+        if object_payload(field)["key"] == "MODEL"
+    )
+    assert object_payload(model_field)["locked"] is True
+    assert object_payload(model_field)["source"] == "process"
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL": "deepseek/managed-model"}},
     )
@@ -1996,19 +2334,24 @@ def test_admin_process_env_values_are_locked_and_not_written(monkeypatch, tmp_pa
 
 
 def test_admin_process_model_fallbacks_are_locked_and_not_written(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     monkeypatch.setenv("MODEL_FALLBACKS", "open_router/process-model")
     app = create_test_app()
 
-    config = _local_client(app).get("/admin/api/config").json()
-    field = next(item for item in config["fields"] if item["key"] == "MODEL_FALLBACKS")
-    assert field["locked"] is True
-    assert field["source"] == "process"
+    config = response_object(_local_client(app).get("/admin/api/config"))
+    field = next(
+        item
+        for item in array_payload(config["fields"])
+        if object_payload(item)["key"] == "MODEL_FALLBACKS"
+    )
+    assert object_payload(field)["locked"] is True
+    assert object_payload(field)["source"] == "process"
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MODEL_FALLBACKS": "groq/managed-model"}},
     )
@@ -2018,22 +2361,32 @@ def test_admin_process_model_fallbacks_are_locked_and_not_written(
     assert "MODEL_FALLBACKS=" not in env_file.read_text("utf-8")
 
 
-def test_admin_never_reads_arbitrary_current_directory_env(monkeypatch, tmp_path):
+def test_admin_never_reads_arbitrary_current_directory_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text(
+    _ = (tmp_path / ".env").write_text(
         "MODEL=deepseek/deepseek-chat\nDEEPSEEK_API_KEY=deepseek-secret\n",
         encoding="utf-8",
     )
     app = create_test_app()
 
-    config = _local_client(app).get("/admin/api/config").json()
-    model_field = next(field for field in config["fields"] if field["key"] == "MODEL")
-    assert model_field["value"] == "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    assert model_field["source"] == "default"
+    config = response_object(_local_client(app).get("/admin/api/config"))
+    model_field = next(
+        field
+        for field in array_payload(config["fields"])
+        if object_payload(field)["key"] == "MODEL"
+    )
+    assert (
+        object_payload(model_field)["value"]
+        == "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    )
+    assert object_payload(model_field)["source"] == "default"
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {}},
     )
@@ -2044,18 +2397,21 @@ def test_admin_never_reads_arbitrary_current_directory_env(monkeypatch, tmp_path
     assert "DEEPSEEK_API_KEY=deepseek-secret" not in managed_text
 
 
-def test_admin_migration_removes_blank_required_managed_values(monkeypatch, tmp_path):
+def test_admin_migration_removes_blank_required_managed_values(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "MESSAGING_PLATFORM=\nWHISPER_DEVICE=\n",
         encoding="utf-8",
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"NVIDIA_NIM_API_KEY": "nim-secret"}},
     )
@@ -2063,25 +2419,28 @@ def test_admin_migration_removes_blank_required_managed_values(monkeypatch, tmp_
     assert response.status_code == 200
     assert response.json()["applied"] is True
     managed_text = (tmp_path / ".fcc" / ".env").read_text("utf-8")
-    assert "NVIDIA_NIM_API_KEY=nim-secret" in managed_text
+    assert json.loads(dotenv_values_from_text(managed_text)["NVIDIA_NIM_API_KEY"]) == [
+        "nim-secret"
+    ]
     assert "MESSAGING_PLATFORM=" not in managed_text
     assert "WHISPER_DEVICE=" not in managed_text
 
 
 def test_admin_migrates_empty_auth_token_to_explicit_disabled_state(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "ANTHROPIC_AUTH_TOKEN=\nPROVIDER_RATE_LIMIT=1\n",
         encoding="utf-8",
     )
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"PROVIDER_RATE_LIMIT": "2"}},
     )
@@ -2103,40 +2462,77 @@ def test_admin_migrates_empty_auth_token_to_explicit_disabled_state(
     ],
 )
 def test_admin_apply_rejects_missing_required_value_without_writing(
-    monkeypatch,
-    tmp_path,
-    submitted,
-    message,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    submitted: str | None,
+    message: str,
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
     original = "ANTHROPIC_AUTH_TOKEN=\nMESSAGING_PLATFORM=none\n"
-    env_file.write_text(original, encoding="utf-8")
+    _ = env_file.write_text(original, encoding="utf-8")
     app = create_test_app()
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={"values": {"MESSAGING_PLATFORM": submitted}},
     )
 
     assert response.status_code == 200
-    body = response.json()
+    body = response_object(response)
     assert body["applied"] is False
     assert body["valid"] is False
-    assert f"MESSAGING_PLATFORM: {message}" in body["errors"]
+    assert f"MESSAGING_PLATFORM: {message}" in array_payload(body["errors"])
     assert env_file.read_bytes() == baseline
 
 
-def test_admin_apply_preserves_false_and_numeric_zero(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("key", "saved"),
+    [
+        ("ALIBABA_CLOUD_BASE_URL", "https://custom.test/v1"),
+        ("VERTEX_LOCATION", "us-central1"),
+    ],
+)
+@pytest.mark.parametrize("submitted", [None, ""])
+def test_admin_apply_clears_catalog_value_back_to_its_default(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    key: str,
+    saved: str,
+    submitted: str | None,
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    monkeypatch.setenv(key, "from-shell")
+    _clear_process_config(monkeypatch)
+    env_file = tmp_path / ".fcc" / ".env"
+    env_file.parent.mkdir(parents=True)
+    _ = env_file.write_text(f"ANTHROPIC_AUTH_TOKEN=\n{key}={saved}\n", encoding="utf-8")
+    app = create_test_app()
+
+    response = post_config(
+        _local_client(app),
+        "/admin/api/config/apply",
+        json={"values": {key: submitted}},
+    )
+
+    assert response_object(response)["applied"] is True
+    assert key not in env_file.read_text("utf-8")
+
+
+def test_admin_apply_preserves_false_and_numeric_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
-    response = _local_client(app).post(
+    response = post_config(
+        _local_client(app),
         "/admin/api/config/apply",
         json={
             "values": {
@@ -2153,72 +2549,72 @@ def test_admin_apply_preserves_false_and_numeric_zero(monkeypatch, tmp_path):
     assert "HTTP_WRITE_TIMEOUT=0" in managed
 
 
-def test_admin_local_provider_status_reports_reachable(monkeypatch, tmp_path):
+@pytest.mark.parametrize("provider_id", ["lmstudio", "llamacpp", "ollama"])
+def test_admin_local_provider_status_reports_reachable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider_id: str
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
     class FakeAsyncClient:
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: object, **kwargs: object):
             pass
 
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, *args):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> httpx.Response:
             return httpx.Response(200, json={"data": []})
 
     with patch("free_claude_code.api.admin_routes.httpx.AsyncClient", FakeAsyncClient):
-        response = _local_client(app).get("/admin/api/providers/local-status")
+        response = _local_client(app).get(
+            f"/admin/api/providers/{provider_id}/local-status"
+        )
 
     assert response.status_code == 200
-    providers = response.json()["providers"]
-    assert {provider["status"] for provider in providers} == {"reachable"}
+    assert response.json()["provider_id"] == provider_id
+    assert response.json()["status"] == "reachable"
 
 
-def test_admin_local_provider_status_checks_all_providers_concurrently(
-    monkeypatch, tmp_path
-):
+def test_admin_local_provider_status_checks_only_requested_provider(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
     calls = 0
-    active = 0
-    max_active = 0
 
-    class SlowAsyncClient:
-        def __init__(self, *args, **kwargs):
+    class CountingAsyncClient:
+        def __init__(self, *args: object, **kwargs: object):
             pass
 
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, *args):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
-            nonlocal active, calls, max_active
+        async def get(self, url: str) -> httpx.Response:
+            nonlocal calls
             calls += 1
-            active += 1
-            max_active = max(max_active, active)
-            await asyncio.sleep(0.01)
-            active -= 1
             return httpx.Response(200, json={"data": []})
 
-    with patch("free_claude_code.api.admin_routes.httpx.AsyncClient", SlowAsyncClient):
-        response = _local_client(app).get("/admin/api/providers/local-status")
+    with patch(
+        "free_claude_code.api.admin_routes.httpx.AsyncClient", CountingAsyncClient
+    ):
+        response = _local_client(app).get("/admin/api/providers/lmstudio/local-status")
 
     assert response.status_code == 200
-    assert calls == 3
-    assert max_active == 3
+    assert calls == 1
 
 
 def test_admin_config_exposes_structured_provider_configuration_targets(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
 
@@ -2226,33 +2622,37 @@ def test_admin_config_exposes_structured_provider_configuration_targets(
 
     assert response.status_code == 200
     providers = {
-        provider["provider_id"]: provider
-        for provider in response.json()["provider_status"]
+        object_payload(provider)["provider_id"]: provider
+        for provider in object_array(response_object(response)["provider_status"])
     }
-    assert providers["nvidia_nim"]["configuration_keys"] == ["NVIDIA_NIM_API_KEY"]
-    assert providers["nvidia_nim"]["missing_configuration_keys"] == [
+    assert object_payload(providers["nvidia_nim"])["configuration_keys"] == [
         "NVIDIA_NIM_API_KEY"
     ]
-    assert "configuration" not in providers["nvidia_nim"]
-    assert providers["lmstudio"]["status"] == "configured"
-    assert providers["lmstudio"]["configuration_keys"] == ["LM_STUDIO_BASE_URL"]
+    assert object_payload(providers["nvidia_nim"])["missing_configuration_keys"] == [
+        "NVIDIA_NIM_API_KEY"
+    ]
+    assert "configuration" not in object_payload(providers["nvidia_nim"])
+    assert object_payload(providers["lmstudio"])["status"] == "configured"
+    assert object_payload(providers["lmstudio"])["configuration_keys"] == [
+        "LM_STUDIO_BASE_URL"
+    ]
 
 
 def test_admin_local_provider_failure_does_not_return_exception_text(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     app = create_test_app()
 
     class FailingAsyncClient:
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, *args):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> Never:
             raise RuntimeError(
                 "Provider rejected credential CREDENTIAL[unrecognized-format-987654321]"
             )
@@ -2261,18 +2661,19 @@ def test_admin_local_provider_failure_does_not_return_exception_text(
         "free_claude_code.api.admin_routes.httpx.AsyncClient",
         return_value=FailingAsyncClient(),
     ):
-        response = _local_client(app).get("/admin/api/providers/local-status")
+        response = _local_client(app).get("/admin/api/providers/lmstudio/local-status")
 
     assert response.status_code == 200
-    providers = response.json()["providers"]
-    assert {provider["status"] for provider in providers} == {"offline"}
-    for provider in providers:
-        assert provider["message"] == (
-            "Could not connect. Verify the URL and that the local provider is running."
-        )
-        assert "CREDENTIAL[unrecognized-format-987654321]" not in provider["message"]
-        assert "RuntimeError" not in provider["message"]
-        assert "error_type" not in provider
+    provider = response_object(response)
+    assert provider["status"] == "offline"
+    assert provider["message"] == (
+        "Could not connect. Verify the URL and that the local provider is running."
+    )
+    assert "CREDENTIAL[unrecognized-format-987654321]" not in provider["message"]
+    assert "RuntimeError" not in provider["message"]
+    assert provider["error_type"] == "unexpected_error"
+    assert "CREDENTIAL[unrecognized-format-987654321]" not in response.text
+    assert "RuntimeError" not in response.text
 
 
 @pytest.mark.parametrize(
@@ -2287,8 +2688,8 @@ def test_admin_local_provider_failure_does_not_return_exception_text(
     ),
 )
 def test_admin_provider_test_route_preserves_runtime_result(
-    monkeypatch, tmp_path, result
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, result: JsonObject
+) -> None:
     _set_home(monkeypatch, tmp_path)
     app = create_test_app()
     runtime = runtime_for_app(app)
@@ -2303,7 +2704,27 @@ def test_admin_provider_test_route_preserves_runtime_result(
     assert response.json() == result
 
 
-def test_admin_launch_url_uses_loopback_for_wildcard_host():
+def test_admin_provider_test_exposes_completed_attempt_failure() -> None:
+    app = create_test_app()
+    manager = provider_manager_for_app(app)
+    message = "The model-list request returned HTTP 403."
+    result = ProviderModelRefreshResult(
+        failed_provider_ids=("nvidia_nim",),
+        failure_messages={"nvidia_nim": message},
+    )
+    with patch.object(manager, "refresh_provider", new=AsyncMock(return_value=result)):
+        response = _local_client(app).post(
+            "/admin/api/providers/nvidia_nim/test", json={}
+        )
+    assert response.status_code == 200
+    assert response.json() == {
+        "provider_id": "nvidia_nim",
+        "ok": False,
+        "message": message,
+    }
+
+
+def test_admin_launch_url_uses_loopback_for_wildcard_host() -> None:
     settings = Settings.model_construct(host="0.0.0.0", port=8082)
 
     assert local_admin_url(settings) == "http://127.0.0.1:8082/admin"

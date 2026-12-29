@@ -23,37 +23,38 @@ def ensure_atexit_registered() -> None:
     with _lock:
         if _atexit_registered:
             return
-        atexit.register(kill_all_best_effort)
+        _ = atexit.register(kill_all_best_effort)
         _atexit_registered = True
 
 
 def register_pid(pid: int) -> None:
-    if not pid:
+    if pid == 0:
         return
     ensure_atexit_registered()
     with _lock:
-        _pids.add(int(pid))
+        _pids.add(pid)
 
 
 def unregister_pid(pid: int) -> None:
-    if not pid:
+    if pid == 0:
         return
     with _lock:
-        _pids.discard(int(pid))
+        _pids.discard(pid)
 
 
 def kill_pid_tree_best_effort(pid: int) -> None:
     """Kill a tracked process and its children where the platform supports it."""
-    if not pid:
+    if pid == 0:
         return
     if os.name == "nt":
         try:
             # /T kills child processes, /F forces termination.
-            subprocess.run(
+            _ = subprocess.run(
                 ["taskkill", "/PID", str(pid), "/T", "/F"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except Exception as e:
             logger.debug("process_registry: taskkill failed pid=%s: %s", pid, e)

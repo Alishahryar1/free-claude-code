@@ -2,7 +2,10 @@
 
 from dataclasses import dataclass, field
 
-from free_claude_code.application.model_catalog import CatalogModel
+from free_claude_code.application.model_catalog import (
+    CatalogModel,
+    context_window_for_client,
+)
 from free_claude_code.config.server_urls import proxy_v1_url
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
@@ -51,9 +54,9 @@ def build_hermes_managed_config(
 ) -> HermesManagedConfig:
     """Translate an FCC catalog into one invocation-specific Hermes overlay."""
 
-    if not models:
+    if len(models) == 0:
         raise ValueError("Hermes requires at least one routable FCC model")
-    if not nonce or not nonce.isalnum():
+    if nonce == "" or not nonce.isalnum():
         raise ValueError("Hermes configuration nonce must be alphanumeric")
 
     wire_slugs = tuple(model.wire_slug for model in models)
@@ -68,7 +71,7 @@ def build_hermes_managed_config(
     model_overrides = {
         model.wire_slug: override
         for model in models
-        if (override := _model_override(model))
+        if (len(override := _model_override(model)) > 0)
     }
     config: JsonObject = {
         "providers": {
@@ -97,7 +100,7 @@ def build_hermes_managed_config(
         "fallback_model": [],
         "auxiliary": auxiliary,
     }
-    if model_overrides:
+    if len(model_overrides) > 0:
         config["model_overrides"] = {"custom": model_overrides}
     return HermesManagedConfig(
         config=config,
@@ -127,8 +130,7 @@ def _model_override(model: CatalogModel) -> JsonObject:
         override["supports_reasoning"] = model.supports_reasoning
     if model.input_modalities is not None:
         override["supports_vision"] = ModelInputModality.IMAGE in model.input_modalities
-    if model.context_window_tokens is not None:
-        override["context_window"] = model.context_window_tokens
+    override["context_window"] = context_window_for_client(model)
     if model.max_output_tokens is not None:
         override["max_output_tokens"] = model.max_output_tokens
     return override

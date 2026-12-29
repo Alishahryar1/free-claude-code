@@ -13,6 +13,7 @@ from free_claude_code.cli.commands import (
     open_admin_when_ready,
 )
 from free_claude_code.config.paths import config_dir_path
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 
 
@@ -57,7 +58,7 @@ class DesktopController:
     ) -> None:
         self._supervisor = supervisor
         self._open_admin = open_admin
-        self._server_run = run_server or supervisor.run
+        self._server_run = run_server if run_server is not None else supervisor.run
         self._thread_lock = threading.Lock()
         self._server_thread: threading.Thread | None = None
         self._tray = tray_factory(self)
@@ -88,7 +89,7 @@ class DesktopController:
         with self._thread_lock:
             thread = self._server_thread
         if thread is not None and thread.is_alive():
-            self._supervisor.request_restart()
+            _ = self._supervisor.request_restart()
             return
         self._start_server()
 
@@ -114,15 +115,20 @@ class DesktopController:
         self._server_run()
 
 
-def launch_desktop(tray_factory: DesktopTrayFactory) -> None:
+def launch_desktop(
+    tray_factory: DesktopTrayFactory, *, auto_started: bool = False
+) -> None:
     """Show the tray before acquiring configuration, singleton and server ownership."""
     supervisor = ServerSupervisor(console_logging=False)
 
-    def reuse_existing(settings) -> bool:
-        reused = open_admin_when_ready(settings, stop_event=supervisor.stop_event)
-        if reused:
+    def reuse_existing(settings: Settings) -> bool:
+        if auto_started:
             controller.quit()
-        return reused
+            return True
+        try:
+            return open_admin_when_ready(settings, stop_event=supervisor.stop_event)
+        finally:
+            controller.quit()
 
     def run_server() -> None:
         instance_lock = InterprocessFileLock(config_dir_path() / "desktop.lock")
@@ -134,9 +140,10 @@ def launch_desktop(tray_factory: DesktopTrayFactory) -> None:
             return
         if not acquired:
             try:
-                open_admin_when_ready(
-                    load_server_settings(), stop_event=supervisor.stop_event
-                )
+                if not auto_started:
+                    _ = open_admin_when_ready(
+                        load_server_settings(), stop_event=supervisor.stop_event
+                    )
             finally:
                 controller.quit()
             return

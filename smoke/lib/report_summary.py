@@ -1,9 +1,10 @@
 """Summarize smoke JSON reports for local and workflow triage."""
 
-import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+
+from tests.wire_payload import decode_object, object_array
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,9 +15,9 @@ class SmokeSummary:
 
     @property
     def has_regression(self) -> bool:
-        return bool(
-            self.classifications.get("product_failure", 0)
-            or self.classifications.get("harness_bug", 0)
+        return any(
+            self.classifications.get(kind, 0) > 0
+            for kind in ("product_failure", "harness_bug")
         )
 
 
@@ -27,12 +28,11 @@ def summarize_reports(results_dir: Path) -> SmokeSummary:
     outcomes = 0
     for path in sorted(results_dir.glob("report-*.json")):
         reports += 1
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        for outcome in payload.get("outcomes", []):
-            if not isinstance(outcome, dict):
-                continue
+        payload = decode_object(path.read_text(encoding="utf-8"))
+        for outcome in object_array(payload.get("outcomes", [])):
             outcomes += 1
-            counts[str(outcome.get("classification") or "unknown")] += 1
+            classification = outcome.get("classification")
+            counts[str(classification) if bool(classification) else "unknown"] += 1
     return SmokeSummary(
         reports=reports,
         outcomes=outcomes,

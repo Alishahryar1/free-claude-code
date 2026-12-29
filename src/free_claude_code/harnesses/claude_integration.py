@@ -6,47 +6,40 @@ import sys
 from pathlib import Path
 from typing import cast
 
-import json5
-
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
-from free_claude_code.harnesses.claude import claude_proxy_values
-from free_claude_code.harnesses.config_file import atomic_write_text
+from free_claude_code.core.text import text_or
+from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
+from free_claude_code.harnesses.config_file import (
+    atomic_write_text,
+    read_json,
+    xdg_config_home,
+)
 
 _ENV = "claudeCode.environmentVariables"
 _LOGIN = "claudeCode.disableLoginPrompt"
-_ONBOARDING = "hasCompletedOnboarding"
 
 
 def settings_path() -> Path:
     """Locate the current user's standard native VS Code settings."""
     home = Path.home()
     if sys.platform == "win32":
-        root = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
+        root = Path(text_or(os.environ.get("APPDATA"), home / "AppData/Roaming"))
     elif sys.platform == "darwin":
         root = home / "Library/Application Support"
     else:
-        root = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-        if not root.is_absolute():
-            root = home / ".config"
+        root = xdg_config_home(home)
     return root / "Code/User/settings.json"
-
-
-def claude_state_path() -> Path:
-    return Path.home() / ".claude.json"
 
 
 def _read_object(path: Path) -> JsonObject:
     try:
-        source = path.read_text(encoding="utf-8-sig")
+        document = read_json(path)
     except FileNotFoundError:
         return {}
-    document = json5.loads(source, allow_duplicate_keys=False)
     if not isinstance(document, dict):
         raise ValueError("Settings must be an object")
-    # Also reject non-finite JSON5 numbers before any operation or status result.
-    json.dumps(document, allow_nan=False)
-    return cast(JsonObject, document)
+    return document
 
 
 def _read(path: Path, names: set[str]) -> tuple[JsonObject, list[JsonObject]]:
@@ -83,61 +76,106 @@ def _connected(
     )
 
 
+def _connect(
+    path: Path,
+    document: JsonObject,
+    entries: list[JsonObject],
+    values: dict[str, str],
+) -> bool:
+    before = json.dumps(document, allow_nan=False)
+    document[_LOGIN] = True
+    entries[:] = [entry for entry in entries if entry["name"] != HOST_MANAGED]
+    remaining = dict(values)
+    for entry in entries:
+        name = cast(str, entry["name"])
+        if name in remaining:
+            entry["value"] = remaining.pop(name)
+    entries.extend({"name": name, "value": value} for name, value in remaining.items())
+    document[_ENV] = entries
+    settings_changed = json.dumps(document, allow_nan=False) != before
+    if settings_changed:
+        atomic_write_text(path, json.dumps(document, indent=2, allow_nan=False) + "\n")
+    return settings_changed
+
+
+def refresh_connected(path: Path, proxy_root_url: str, auth_token: str) -> bool:
+    """Apply current settings only to an existing connection, even from release one."""
+    path = path.resolve()
+    values = claude_ide_values(proxy_root_url, auth_token)
+    document, entries = _read(path, set(values))
+    if not _connected(document, entries, values):
+        return False
+    return _connect(path, document, entries, values)
+
+
+def _disconnect(
+    path: Path, document: JsonObject, entries: list[JsonObject], values: dict[str, str]
+) -> None:
+    before = json.dumps(document, allow_nan=False)
+    _ = document.pop(_LOGIN, None)
+    retained = [
+        entry
+        for entry in entries
+        if entry["name"] not in values and entry["name"] != HOST_MANAGED
+    ]
+    if len(retained) != len(entries):
+        if len(retained) > 0:
+            document[_ENV] = retained
+        else:
+            _ = document.pop(_ENV, None)
+    if json.dumps(document, allow_nan=False) != before:
+        atomic_write_text(path, json.dumps(document, indent=2, allow_nan=False) + "\n")
+
+
+def disconnect_existing(
+    path: Path, proxy_root_url: str | None, auth_token: str | None
+) -> bool:
+    """Remove a recognized connection; stop cleanup when ownership is uncertain."""
+    path = path.resolve()
+    values = claude_ide_values(text_or(proxy_root_url, ""), text_or(auth_token, ""))
+    document, entries = _read(path, set(values))
+    environment = {entry["name"]: entry["value"] for entry in entries}
+    matching_url = proxy_root_url is not None and same_proxy_url(
+        environment.get("ANTHROPIC_BASE_URL"), proxy_root_url
+    )
+    matching_token = (
+        auth_token is not None and environment.get("ANTHROPIC_AUTH_TOKEN") == auth_token
+    )
+    # Login and discovery preferences can change without changing the gateway.
+    if matching_url and matching_token:
+        _disconnect(path, document, entries, values)
+        return True
+    if (
+        matching_url
+        or matching_token
+        or (
+            document.get(_LOGIN) is True
+            and environment.get("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY") == "1"
+        )
+    ):
+        raise ValueError("Existing gateway connection identity cannot be confirmed")
+    return False
+
+
 def configure(
     path: Path,
-    state_path: Path,
     proxy_root_url: str,
     auth_token: str,
     connected: bool | None = None,
 ) -> JsonObject:
     """Inspect, connect, or disconnect; preserve unrelated values, not formatting."""
     path = path.resolve()
-    values = claude_proxy_values(proxy_root_url, auth_token)
+    values = claude_ide_values(proxy_root_url, auth_token)
     document, entries = _read(path, set(values))
-    onboarding: JsonObject = {}
-    if connected is not False:
-        state_path = state_path.resolve()
-        onboarding = _read_object(state_path)
+    if connected is True:
+        _ = _connect(path, document, entries, values)
+    elif connected is False:
+        _disconnect(path, document, entries, values)
     if connected is not None:
-        before = json.dumps(document, allow_nan=False)
-        if connected:
-            document[_LOGIN] = True
-            remaining = dict(values)
-            for entry in entries:
-                name = cast(str, entry["name"])
-                if name in remaining:
-                    entry["value"] = remaining.pop(name)
-            entries.extend(
-                {"name": name, "value": value} for name, value in remaining.items()
-            )
-            document[_ENV] = entries
-        else:
-            document.pop(_LOGIN, None)
-            retained = [entry for entry in entries if entry["name"] not in values]
-            if len(retained) != len(entries):
-                if retained:
-                    document[_ENV] = retained
-                else:
-                    document.pop(_ENV, None)
-        settings_changed = json.dumps(document, allow_nan=False) != before
-        settings_content = json.dumps(document, indent=2, allow_nan=False) + "\n"
-        if connected and onboarding.get(_ONBOARDING) is not True:
-            onboarding[_ONBOARDING] = True
-            atomic_write_text(
-                state_path, json.dumps(onboarding, indent=2, allow_nan=False) + "\n"
-            )
-        if settings_changed:
-            atomic_write_text(path, settings_content)
         document, entries = _read(path, set(values))
-        if connected:
-            onboarding = _read_object(state_path)
-    result: JsonObject = {
-        "connected": _connected(document, entries, values)
-        and onboarding.get(_ONBOARDING) is True,
-    }
+    result: JsonObject = {"connected": _connected(document, entries, values)}
     if connected is None:
         result["paths"] = {
             "vscode_settings": str(path),
-            "claude_state": str(state_path),
         }
     return result

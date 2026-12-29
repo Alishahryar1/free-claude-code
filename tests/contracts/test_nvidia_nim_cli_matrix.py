@@ -1,20 +1,21 @@
-import json
 import subprocess
 from pathlib import Path
-from typing import cast
+from unittest.mock import MagicMock
+
+import pytest
 
 from free_claude_code.config.settings import Settings
 from smoke.lib.claude_cli_matrix import (
     ClaudeCliRun,
-    _build_claude_cli_command,
-    _subagent_probe_options,
     make_outcome,
     regression_failures,
     run_claude_cli,
+    run_cli_feature_probes,
     write_matrix_report,
 )
-from smoke.lib.config import DEFAULT_TARGETS, SmokeConfig
+from smoke.lib.config import DEFAULT_TARGETS, ProviderModel, SmokeConfig
 from smoke.lib.server import RunningServer
+from tests.wire_payload import array_payload, decode_object, object_payload
 
 
 def _smoke_config(tmp_path: Path) -> SmokeConfig:
@@ -37,7 +38,7 @@ def _smoke_config(tmp_path: Path) -> SmokeConfig:
 
 
 def test_nvidia_nim_cli_matrix_report_shape_and_redaction(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("NVIDIA_NIM_API_KEY", "secret-nim-key")
     run = ClaudeCliRun(
@@ -64,53 +65,72 @@ def test_nvidia_nim_cli_matrix_report_shape_and_redaction(
         target="nvidia_nim_cli",
         filename_prefix="nvidia-nim-cli",
     )
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = decode_object(path.read_text(encoding="utf-8"))
 
     assert path.name.startswith("nvidia-nim-cli-matrix-test-worker-")
     assert payload["target"] == "nvidia_nim_cli"
     assert payload["models"] == ["nvidia_nim/z-ai/glm-5.2"]
-    saved = payload["outcomes"][0]
-    assert saved["feature"] == "basic_text"
-    assert saved["classification"] == "passed"
-    assert saved["request_count"] == 1
-    assert saved["token_evidence"]["marker_present"] is True
-    assert saved["token_evidence"]["agent_catalog_present"] is False
-    assert saved["token_evidence"]["agent_tool_count"] == 0
-    assert saved["token_evidence"]["agent_result_count"] == 0
+    saved = array_payload(payload["outcomes"])[0]
+    assert object_payload(saved)["feature"] == "basic_text"
+    assert object_payload(saved)["classification"] == "passed"
+    assert object_payload(saved)["request_count"] == 1
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["marker_present"]
+        is True
+    )
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["agent_catalog_present"]
+        is False
+    )
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["agent_tool_count"] == 0
+    )
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["agent_result_count"]
+        == 0
+    )
     assert "secret-nim-key" not in path.read_text(encoding="utf-8")
 
 
-def test_cli_matrix_normalizes_missing_captured_output(
-    tmp_path: Path, monkeypatch
-) -> None:
+@pytest.fixture
+def cli_commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    commands: list[list[str]] = []
+
     def fake_run_captured_text(
         command: list[str],
         **_kwargs: object,
     ) -> subprocess.CompletedProcess[str]:
-        return cast(
-            subprocess.CompletedProcess[str],
-            subprocess.CompletedProcess(
-                args=command,
-                returncode=0,
-                stdout=None,
-                stderr=None,
-            ),
+        commands.append(command)
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=0,
+            stdout=None,
+            stderr=None,
         )
 
     monkeypatch.setattr(
         "smoke.lib.claude_cli_matrix.run_captured_text",
         fake_run_captured_text,
     )
-    server = RunningServer(
+    return commands
+
+
+@pytest.fixture
+def cli_server(tmp_path: Path, cli_commands: list[list[str]]) -> RunningServer:
+    return RunningServer(
         base_url="http://127.0.0.1:9999",
         port=9999,
         log_path=tmp_path / "server.log",
-        process=cast(subprocess.Popen[bytes], object()),
+        process=MagicMock(spec=subprocess.Popen),
     )
 
+
+def test_cli_matrix_normalizes_missing_captured_output(
+    tmp_path: Path, cli_server: RunningServer
+) -> None:
     run = run_claude_cli(
         claude_bin="claude",
-        server=server,
+        server=cli_server,
         config=_smoke_config(tmp_path),
         cwd=tmp_path / "workspace",
         prompt="hello",
@@ -134,7 +154,7 @@ def test_cli_matrix_normalizes_missing_captured_output(
 
 
 def test_openrouter_free_cli_matrix_report_shape_and_redaction(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "secret-openrouter-key")
     run = ClaudeCliRun(
@@ -161,19 +181,30 @@ def test_openrouter_free_cli_matrix_report_shape_and_redaction(
         target="openrouter_free_cli",
         filename_prefix="openrouter-free-cli",
     )
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = decode_object(path.read_text(encoding="utf-8"))
 
     assert path.name.startswith("openrouter-free-cli-matrix-test-worker-")
     assert payload["target"] == "openrouter_free_cli"
     assert payload["models"] == ["open_router/nvidia/nemotron-3-super-120b-a12b:free"]
-    saved = payload["outcomes"][0]
-    assert saved["feature"] == "basic_text"
-    assert saved["classification"] == "passed"
-    assert saved["request_count"] == 1
-    assert saved["token_evidence"]["marker_present"] is True
-    assert saved["token_evidence"]["agent_catalog_present"] is False
-    assert saved["token_evidence"]["agent_tool_count"] == 0
-    assert saved["token_evidence"]["agent_result_count"] == 0
+    saved = array_payload(payload["outcomes"])[0]
+    assert object_payload(saved)["feature"] == "basic_text"
+    assert object_payload(saved)["classification"] == "passed"
+    assert object_payload(saved)["request_count"] == 1
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["marker_present"]
+        is True
+    )
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["agent_catalog_present"]
+        is False
+    )
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["agent_tool_count"] == 0
+    )
+    assert (
+        object_payload(object_payload(saved)["token_evidence"])["agent_result_count"]
+        == 0
+    )
     assert "secret-openrouter-key" not in path.read_text(encoding="utf-8")
 
 
@@ -557,25 +588,35 @@ def test_cli_matrix_deterministic_provider_400_is_not_upstream_unavailable(
     assert outcome.classification == "model_feature_failure"
 
 
-def test_cli_matrix_default_command_uses_bare_mode() -> None:
-    command = _build_claude_cli_command(
+def test_cli_matrix_default_command_uses_bare_mode(
+    cli_server: RunningServer, tmp_path: Path
+) -> None:
+    command = run_claude_cli(
+        server=cli_server,
+        config=_smoke_config(tmp_path),
+        cwd=tmp_path,
         claude_bin="claude",
         prompt="hello",
         tools="Read",
-    )
+    ).command
 
     assert command[:2] == ("claude", "--bare")
     assert "--tools" in command
     assert "Read" in command
 
 
-def test_cli_matrix_auto_mode_exposes_tool_without_preapproval() -> None:
-    command = _build_claude_cli_command(
+def test_cli_matrix_auto_mode_exposes_tool_without_preapproval(
+    cli_server: RunningServer, tmp_path: Path
+) -> None:
+    command = run_claude_cli(
+        server=cli_server,
+        config=_smoke_config(tmp_path),
+        cwd=tmp_path,
         claude_bin="claude",
         prompt="read the marker",
         tools="Bash",
         auto_mode=True,
-    )
+    ).command
 
     assert command[command.index("--permission-mode") + 1] == "auto"
     assert command[command.index("--tools") + 1] == "Bash"
@@ -583,22 +624,24 @@ def test_cli_matrix_auto_mode_exposes_tool_without_preapproval() -> None:
     assert "--allowedTools" not in command
 
 
-def test_cli_matrix_subagent_command_uses_agent_without_bare_or_task() -> None:
-    bare, tools, pre_tool_args, extra_args = _subagent_probe_options("{}")
-    command = _build_claude_cli_command(
+def test_cli_matrix_subagent_command_uses_agent_without_bare_or_task(
+    tmp_path: Path, cli_server: RunningServer, cli_commands: list[list[str]]
+) -> None:
+    _ = run_cli_feature_probes(
         claude_bin="claude",
-        prompt="hello",
-        tools=tools,
-        bare=bare,
-        pre_tool_args=pre_tool_args,
-        extra_args=extra_args,
+        server=cli_server,
+        smoke_config=_smoke_config(tmp_path),
+        provider_model=ProviderModel("nvidia_nim", "nvidia_nim/test-model", "test"),
+        model_dir=tmp_path,
+        marker_prefix="test",
     )
-
+    [command] = [cmd for cmd in cli_commands if "--agents" in cmd]
     assert "--bare" not in command
     assert command[command.index("--setting-sources") + 1] == "local"
     assert "--strict-mcp-config" in command
     assert command[command.index("--mcp-config") + 1] == '{"mcpServers":{}}'
     assert command[command.index("--tools") + 1] == "Agent,Read"
     assert command[command.index("--allowedTools") + 1] == "Agent,Read"
-    assert command[command.index("--agents") + 1] == "{}"
+    agents = decode_object(command[command.index("--agents") + 1])
+    assert object_payload(agents["smoke_reader"])["tools"] == ["Read"]
     assert "Task,Read" not in command

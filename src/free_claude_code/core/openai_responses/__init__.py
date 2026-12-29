@@ -8,14 +8,23 @@ from .errors import (
     openai_error_type_for_failure,
     openai_failure_payload,
 )
-from .events import OPENAI_RESPONSES_SSE_HEADERS, committed_response_failure_frame
+from .events import (
+    OPENAI_RESPONSES_SSE_HEADERS,
+    committed_response_failure_frame,
+    format_response_sse_event,
+    responses_event_index,
+)
 from .ids import (
     new_call_id,
     new_message_item_id,
     new_reasoning_item_id,
     new_response_id,
 )
-from .messages_request import ResponsesMessagesRequest, build_responses_messages_request
+from .messages_request import (
+    ResponsesMessagesRequest,
+    build_responses_messages_request,
+    build_responses_messages_suffix,
+)
 from .messages_stream import AnthropicToResponsesStream
 from .models import OpenAIResponsesRequest
 from .native import NativeResponsesRelay, build_native_responses_request
@@ -32,7 +41,6 @@ from .streaming.completion import (
     reasoning_output_item,
     tool_item,
 )
-from .streaming.error_mapping import replay_unsafe_function_call_error
 from .streaming.event_builders import ResponseEventBuilder
 from .streaming.ledger import ResponsesOutputLedger
 from .tokens import estimate_responses_input_tokens
@@ -41,6 +49,8 @@ from .tool_adaptation import (
     ResponsesToolEventAdapter,
     ResponsesToolPolicy,
 )
+from .tool_calls import ResponsesToolCallBuffer, is_client_call
+from .tool_search import is_client_search
 from .tools import (
     ResponsesToolIdentity,
     flatten_responses_tool_name,
@@ -61,6 +71,7 @@ __all__ = [
     "ResponsesProviderStream",
     "ResponsesStreamFailure",
     "ResponsesToolAdapter",
+    "ResponsesToolCallBuffer",
     "ResponsesToolEventAdapter",
     "ResponsesToolIdentity",
     "ResponsesToolPolicy",
@@ -69,10 +80,14 @@ __all__ = [
     "build_native_responses_request",
     "build_responses_chat_request",
     "build_responses_messages_request",
+    "build_responses_messages_suffix",
     "build_responses_provider_request",
     "committed_response_failure_frame",
     "estimate_responses_input_tokens",
     "flatten_responses_tool_name",
+    "format_response_sse_event",
+    "is_client_call",
+    "is_client_search",
     "new_call_id",
     "new_message_item_id",
     "new_reasoning_item_id",
@@ -82,7 +97,7 @@ __all__ = [
     "openai_error_type_for_failure",
     "openai_failure_payload",
     "reasoning_output_item",
-    "replay_unsafe_function_call_error",
+    "responses_event_index",
     "responses_reasoning_config",
     "responses_reasoning_policy",
     "responses_stream_failure_from_event",

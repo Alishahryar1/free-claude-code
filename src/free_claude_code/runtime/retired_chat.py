@@ -23,7 +23,7 @@ def remove_retired_chat_history() -> None:
         )
         for path in files:
             try:
-                path.lstat()
+                _ = path.lstat()
             except FileNotFoundError:
                 continue
             break

@@ -10,13 +10,16 @@ from typing import Never, cast
 import simplejson
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 from .errors import ResponsesConversionError
+from .ids import tool_item_id_for_kind
 from .models import OpenAIResponsesRequest
 from .tool_search import (
     ClientSearchHistory,
     active_client_tools,
     is_client_search,
+    is_unfinished_search_call,
     normalize_tool_search,
     resolve_client_search_history,
     search_function_name,
@@ -49,6 +52,12 @@ class _DefinitionEdit:
     namespace: str | None
     scope: str | None
 
+    def matching_fields(self, incoming: JsonObject) -> int:
+        return sum(
+            key in incoming and incoming[key] == value
+            for key, value in self.adapted.items()
+        )
+
 
 class ResponsesToolAdapter:
     """Prepare one request and retain only the information needed to undo edits."""
@@ -70,11 +79,28 @@ class ResponsesToolAdapter:
             if policy.client_tool_search
             else ClientSearchHistory(frozenset(), {})
         )
+        input_items = (
+            self.request.input
+            if isinstance(self.request.input, list)
+            else []
+            if self.request.input is None
+            else [self.request.input]
+        )
+        retained_input = [
+            (index, item)
+            for index, item in enumerate(input_items)
+            if index not in self._search_history.omitted_items
+        ]
+        self.input_source_indices = tuple(index for index, _ in retained_input)
+        if len(self._search_history.omitted_items) > 0 and len(retained_input) == 0:
+            raise ResponsesConversionError(
+                "Responses request must contain usable input."
+            )
         if policy == ResponsesToolPolicy():
             return
         client_search = policy.client_tool_search and (
-            self._search_history.client_items
-            or any(is_client_search(tool) for tool in request.tools or [])
+            len(self._search_history.client_items) > 0
+            or any(is_client_search(tool) for tool in request.listed_tools)
         )
         if client_search:
             self.request.tools = active_client_tools(
@@ -87,12 +113,12 @@ class ResponsesToolAdapter:
         ):
             self._register_tools(self.request.tools)
             if isinstance(self.request.input, list):
-                for index, item in enumerate(self.request.input):
+                for index, item in retained_input:
                     if isinstance(item, dict) and item.get("type") in (
                         "function_call",
                         "custom_tool_call",
                     ):
-                        self._wire_name(_call_identity(item))
+                        _ = self._wire_name(_call_identity(item))
                     elif (
                         isinstance(item, dict)
                         and item.get("type") == "tool_search_output"
@@ -104,12 +130,11 @@ class ResponsesToolAdapter:
                         )
         if client_search:
             self._search_name = search_function_name(self._wire_names.values())
-        if self.request.tools:
+        if self.request.tools is not None and len(self.request.tools) > 0:
             self.request.tools = cast(list[JsonObject], self._tools(self.request.tools))
         if isinstance(self.request.input, list):
             self.request.input = [
-                self._input(item, index)
-                for index, item in enumerate(self.request.input)
+                self._input(item, index) for index, item in retained_input
             ]
         if (
             policy.custom_tools_as_functions
@@ -150,7 +175,7 @@ class ResponsesToolAdapter:
                 self._register_tools(tool.get("tools"), _name(tool))
             elif tool.get("type") in ("function", "custom"):
                 identity = _definition_identity(tool, namespace)
-                self._wire_name(identity)
+                _ = self._wire_name(identity)
                 self._declared.add(identity)
 
     def _tools(
@@ -225,7 +250,7 @@ class ResponsesToolAdapter:
             }
             if self._policy.flatten_namespaces:
                 tool = {**tool, "name": wire_name}
-                tool.pop("namespace", None)
+                _ = tool.pop("namespace", None)
             if kind == "custom":
                 tool = {
                     **{key: child for key, child in tool.items() if key != "custom"},
@@ -235,11 +260,11 @@ class ResponsesToolAdapter:
                     "parameters": custom_tool_input_schema(),
                     "strict": False,
                 }
-                tool.pop("format", None)
-                if description := custom_tool_description(source):
+                _ = tool.pop("format", None)
+                if (description := custom_tool_description(source)) not in (None, ""):
                     tool["description"] = description
         if self._policy.flatten_namespaces:
-            tool.pop("namespace", None)
+            _ = tool.pop("namespace", None)
         if self._policy.explicit_search_parameters:
             tool = normalize_tool_search(tool)
         if self._policy.text_only_web_search and kind in {
@@ -313,7 +338,7 @@ class ResponsesToolAdapter:
                     ),
                 }
                 if self._policy.flatten_namespaces:
-                    call.pop("namespace", None)
+                    _ = call.pop("namespace", None)
                 return call
             if self._policy.flatten_namespaces:
                 return {
@@ -358,7 +383,7 @@ class ResponsesToolAdapter:
                 "name": self._wire_name(identity),
             }
             if self._policy.flatten_namespaces:
-                result.pop("namespace", None)
+                _ = result.pop("namespace", None)
             return result
         children = choice.get("tools")
         if isinstance(children, list):
@@ -387,7 +412,7 @@ class ResponsesToolAdapter:
             if wire_name == name
             and (namespace is None or identity.namespace == namespace)
         }
-        if not candidates and self._policy.flatten_namespaces:
+        if len(candidates) == 0 and self._policy.flatten_namespaces:
             candidates = {
                 identity
                 for identity in self._declared
@@ -397,35 +422,6 @@ class ResponsesToolAdapter:
         if len(candidates) > 1 and self._policy.flatten_namespaces:
             raise ResponsesConversionError("Ambiguous tool name returned by provider.")
         return next(iter(candidates)) if len(candidates) == 1 else None
-
-    def prepare_arguments(
-        self, name: str, arguments: str, *, namespace: str | None = None
-    ) -> str:
-        """Validate provider arguments before publishing a completed tool call."""
-        identity = self._identity({"name": name, "namespace": namespace})
-        if identity is not None and identity.kind == "custom":
-            return json.dumps(
-                {"input": custom_tool_input_text_from_arguments(arguments)},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-        try:
-            parsed = json.loads(
-                arguments,
-                parse_float=_canonical_number,
-                parse_constant=_reject_json_constant,
-            )
-        except ValueError as exc:
-            raise ResponsesConversionError("Invalid tool call arguments.") from exc
-        if not isinstance(parsed, dict):
-            raise ResponsesConversionError("Tool call arguments must be a JSON object.")
-        return simplejson.dumps(
-            parsed,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            allow_nan=False,
-            use_decimal=True,
-        )
 
     def restore_item(self, value: JsonValue) -> JsonValue:
         if not isinstance(value, dict):
@@ -438,42 +434,27 @@ class ResponsesToolAdapter:
         if value.get("type") != "function_call":
             return value
         identity = self._identity(value)
-        if value.get("status") == "completed" and (
-            self._policy.client_tool_search or self._policy.flatten_namespaces
-        ):
-            raw = value.get("arguments")
-            value = {
-                **value,
-                "arguments": self.prepare_arguments(
-                    _name(value),
-                    raw if isinstance(raw, str) else "",
-                    namespace=_namespace(value),
-                ),
-            }
         if self._is_search(value):
-            raw = value.get("arguments")
-            try:
-                arguments = (
-                    {}
-                    if value.get("status") == "in_progress"
-                    else json.loads(
-                        raw,
-                        parse_float=_canonical_number,
-                        parse_constant=_reject_json_constant,
+            arguments = value.get("arguments")
+            if not is_unfinished_search_call(value):
+                try:
+                    arguments = (
+                        json.loads(
+                            arguments,
+                            parse_float=_canonical_number,
+                            parse_constant=_reject_json_constant,
+                        )
+                        if isinstance(arguments, str) and arguments != ""
+                        else None
                     )
-                    if isinstance(raw, str) and raw
-                    else None
-                )
-            except ValueError as exc:
-                raise ResponsesConversionError(
-                    "Invalid client search arguments."
-                ) from exc
-            if not isinstance(arguments, dict) or (
-                not raw and value.get("status") != "in_progress"
-            ):
-                raise ResponsesConversionError(
-                    "Client search arguments must be a JSON object."
-                )
+                except ValueError as exc:
+                    raise ResponsesConversionError(
+                        "Invalid client search arguments."
+                    ) from exc
+                if not isinstance(arguments, dict):
+                    raise ResponsesConversionError(
+                        "Client search arguments must be a JSON object."
+                    )
             return {
                 **{
                     key: child
@@ -505,6 +486,8 @@ class ResponsesToolAdapter:
         }
         if identity.namespace is not None:
             item["namespace"] = identity.namespace
+        if isinstance(item_id := item.get("id"), str):
+            item["id"] = tool_item_id_for_kind(item_id, kind="custom")
         return item
 
     def restore_tools(
@@ -534,7 +517,12 @@ class ResponsesToolAdapter:
                 else:
                     identity = (
                         self._identity(
-                            {**tool, "namespace": namespace or _namespace(tool)}
+                            {
+                                **tool,
+                                "namespace": namespace
+                                if namespace not in (None, "")
+                                else _namespace(tool),
+                            }
                         )
                         if self._policy.flatten_namespaces
                         and tool.get("type") in ("function", "custom")
@@ -556,20 +544,17 @@ class ResponsesToolAdapter:
                         "custom",
                     ):
                         if identity is None:
-                            edits = []
+                            edits.clear()
                     else:
                         edits = [edit for edit in edits if edit.namespace == namespace]
                     scoped = [edit for edit in edits if edit.scope == scope]
-                    if scoped:
+                    if len(scoped) > 0:
                         edits = scoped
-                    if edits:
+                    if len(edits) > 0:
                         incoming = tool
                         edit = max(
                             edits,
-                            key=lambda edit: sum(
-                                key in incoming and incoming[key] == value
-                                for key, value in edit.adapted.items()
-                            ),
+                            key=lambda candidate: candidate.matching_fields(incoming),
                         )
                         tool = dict(tool)
                         for key in edit.original.keys() | edit.adapted.keys():
@@ -579,7 +564,7 @@ class ResponsesToolAdapter:
                                 if key in edit.original:
                                     tool[key] = deepcopy(edit.original[key])
                                 else:
-                                    tool.pop(key, None)
+                                    _ = tool.pop(key, None)
                     elif identity is not None:
                         tool = {**tool, "name": identity.name}
                     if (
@@ -627,11 +612,38 @@ class ResponsesToolAdapter:
             }
         return value
 
+    def restore_argument_identity(self, data: JsonObject) -> None:
+        if not self._policy.flatten_namespaces:
+            return
+        identity = self._identity(data)
+        if identity is not None:
+            data["name"] = identity.name
+            if identity.namespace is not None:
+                data["namespace"] = identity.namespace
+
+    def restore_tool_settings(self, response: JsonObject) -> None:
+        """Restore only fields the upstream response actually echoed."""
+        use_original = (
+            self._policy.client_tool_search or self._policy.flatten_namespaces
+        )
+        if "tools" in response:
+            if use_original:
+                original = self.original.tools
+                response["tools"] = deepcopy(original) if original is not None else []
+            else:
+                response["tools"] = self.restore_tools(response["tools"])
+        if "tool_choice" in response:
+            response["tool_choice"] = (
+                self.original.effective_tool_choice
+                if use_original
+                else self.restore_choice(response["tool_choice"])
+            )
+
     def event_adapter(self) -> ResponsesToolEventAdapter | None:
         if (
             self._policy.client_tool_search
             or self._policy.flatten_namespaces
-            or self._edits
+            or len(self._edits) > 0
             or any(identity.kind == "custom" for identity in self._identities.values())
         ):
             return ResponsesToolEventAdapter(self)
@@ -645,58 +657,31 @@ class ResponsesToolEventAdapter:
         self._tools = tools
         self._custom_items: set[str] = set()
         self._search_items: set[str] = set()
-        self._function_items: set[str] = set()
-        self._sequence = 0
 
     def feed(
         self, event_type: str, payload: JsonObject
     ) -> Iterable[tuple[str, JsonObject]]:
         data = deepcopy(payload)
-        sequence = data.get("sequence_number")
-        if isinstance(sequence, int) and not isinstance(sequence, bool):
-            self._sequence = max(self._sequence, sequence)
         original_item = data.get("item")
         item = self._tools.restore_item(original_item)
         if isinstance(item, dict):
             data["item"] = item
-            if item.get("type") == "function_call" and (
-                self._tools._policy.client_tool_search
-                or self._tools._policy.flatten_namespaces
-            ):
+            if item.get("type") == "tool_search_call":
                 if isinstance(item_id := item.get("id"), str):
-                    self._function_items.add(item_id)
-                if event_type == "response.output_item.added":
-                    item["arguments"] = ""
+                    self._search_items.add(item_id)
                 if (
-                    event_type == "response.output_item.done"
-                    and item.get("status") == "completed"
+                    event_type == "response.output_item.added"
+                    and isinstance(original_item, dict)
+                    and original_item.get("type") == "function_call"
                 ):
-                    coordinates = {
-                        "item_id": item.get("id"),
-                        "output_index": data.get("output_index"),
-                    }
-                    arguments = item.get("arguments", "")
-                    yield self._emit(
-                        "response.function_call_arguments.delta",
-                        {**coordinates, "delta": arguments},
-                    )
-                    identity = {
-                        key: item[key] for key in ("name", "namespace") if key in item
-                    }
-                    yield self._emit(
-                        "response.function_call_arguments.done",
-                        {**coordinates, **identity, "arguments": arguments},
-                    )
-            if item.get("type") == "tool_search_call" and isinstance(
-                item_id := item.get("id"), str
-            ):
-                self._search_items.add(item_id)
+                    arguments: JsonObject = {}
+                    item["arguments"] = arguments
             if (
                 isinstance(original_item, dict)
                 and original_item.get("type") == "function_call"
                 and item.get("type") == "custom_tool_call"
             ):
-                if isinstance(item_id := item.get("id"), str):
+                if isinstance(item_id := original_item.get("id"), str):
                     self._custom_items.add(item_id)
                 if event_type == "response.output_item.added":
                     item["input"] = ""
@@ -705,7 +690,7 @@ class ResponsesToolEventAdapter:
                         "item_id": item.get("id"),
                         "output_index": data.get("output_index"),
                     }
-                    if item["input"]:
+                    if bool(item["input"]):
                         yield self._emit(
                             "response.custom_tool_call_input.delta",
                             {**coordinates, "delta": item["input"]},
@@ -720,45 +705,30 @@ class ResponsesToolEventAdapter:
                 "response.function_call_arguments.delta",
                 "response.function_call_arguments.done",
             }
-            and data.get("item_id")
-            in self._custom_items | self._search_items | self._function_items
+            and data.get("item_id") in self._custom_items | self._search_items
         ):
             return
-        if (
-            self._tools._policy.flatten_namespaces
-            and event_type == "response.function_call_arguments.done"
-        ):
-            identity = self._tools._identity(data)
-            if identity is not None:
-                data["name"] = identity.name
-                if identity.namespace is not None:
-                    data["namespace"] = identity.namespace
+        if event_type == "response.function_call_arguments.done":
+            self._tools.restore_argument_identity(data)
         response = data.get("response")
         if isinstance(response, dict):
             if isinstance(output := response.get("output"), list):
-                response["output"] = [
-                    self._tools.restore_item(value) for value in output
-                ]
-            if "tools" in response:
-                response["tools"] = (
-                    deepcopy(self._tools.original.tools or [])
-                    if self._tools._policy.client_tool_search
-                    or self._tools._policy.flatten_namespaces
-                    else self._tools.restore_tools(response["tools"])
-                )
-            if "tool_choice" in response:
-                response["tool_choice"] = (
-                    self._tools.original.tool_choice or "auto"
-                    if self._tools._policy.client_tool_search
-                    or self._tools._policy.flatten_namespaces
-                    else self._tools.restore_choice(response["tool_choice"])
-                )
+                restored: list[JsonValue] = []
+                for value in output:
+                    try:
+                        restored.append(self._tools.restore_item(value))
+                    except ResponsesConversionError:
+                        if event_type != "response.failed":
+                            raise
+                        # An unusable call in a failed snapshot must not replace
+                        # the provider's error or prevent safe model fallback.
+                response["output"] = restored
+            self._tools.restore_tool_settings(response)
         yield self._emit(event_type, data)
 
-    def _emit(self, event_type: str, payload: JsonObject) -> tuple[str, JsonObject]:
-        payload = {**payload, "type": event_type, "sequence_number": self._sequence}
-        self._sequence += 1
-        return event_type, payload
+    @staticmethod
+    def _emit(event_type: str, payload: JsonObject) -> tuple[str, JsonObject]:
+        return event_type, {**payload, "type": event_type}
 
 
 def _name(value: Mapping[str, JsonValue]) -> str:
@@ -776,7 +746,7 @@ def _definition_identity(
     return ResponsesToolIdentity(
         kind=kind,
         name=_name(source),
-        namespace=namespace or _namespace(source) or _namespace(value),
+        namespace=text_or(namespace, text_or(_namespace(source), _namespace(value))),
     )
 
 
@@ -793,7 +763,7 @@ def _namespace(value: Mapping[str, JsonValue]) -> str | None:
 
 
 def _scope(value: Mapping[str, JsonValue]) -> str | None:
-    return optional_str(value.get("call_id")) or optional_str(value.get("id"))
+    return text_or(optional_str(value.get("call_id")), optional_str(value.get("id")))
 
 
 def _canonical_number(value: str) -> int | Decimal:

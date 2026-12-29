@@ -1,6 +1,5 @@
 """Native OpenAI Responses request and event handling."""
 
-import uuid
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import cast
@@ -10,7 +9,8 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 
 from .errors import openai_error_from_failure
-from .events import format_response_sse_event
+from .events import canonical_position, format_response_sse_event
+from .ids import new_response_id, tool_item_id_for_kind
 from .models import OpenAIResponsesRequest
 from .reasoning import responses_reasoning_config, responses_reasoning_policy
 
@@ -31,15 +31,36 @@ def build_native_responses_request(
         JsonObject,
         request.model_dump(mode="json", exclude_none=True),
     )
+    if isinstance(items := body.get("input"), list):
+        for item in items:
+            if not isinstance(item, dict) or item.get("type") not in (
+                "function_call",
+                "custom_tool_call",
+            ):
+                continue
+            item_id = item.get("id")
+            if isinstance(item_id, str) and item_id != tool_item_id_for_kind(
+                item_id,
+                kind="custom" if item["type"] == "custom_tool_call" else "function",
+            ):
+                # Full calls replay by call_id; incompatible item IDs are optional.
+                del item["id"]
     body["model"] = model
     body["stream"] = True
     body["store"] = False
-    body.pop("previous_response_id", None)
+    _ = body.pop("previous_response_id", None)
     if reasoning != responses_reasoning_policy(request.reasoning):
-        if reasoning_config := responses_reasoning_config(reasoning):
+        raw_reasoning = body.get("reasoning")
+        reasoning_config = (
+            dict(raw_reasoning) if isinstance(raw_reasoning, dict) else {}
+        )
+        _ = reasoning_config.pop("effort", None)
+        for key, value in responses_reasoning_config(reasoning).items():
+            _ = reasoning_config.setdefault(key, value)
+        if len(reasoning_config) > 0:
             body["reasoning"] = reasoning_config
         else:
-            body.pop("reasoning", None)
+            _ = body.pop("reasoning", None)
     return body
 
 
@@ -66,6 +87,9 @@ class NativeResponsesRelay:
         return self._terminal_type is not None
 
     def feed(self, event_type: str, payload: Mapping[str, object]) -> str:
+        return format_response_sse_event(event_type, self.project(event_type, payload))
+
+    def project(self, event_type: str, payload: Mapping[str, object]) -> JsonObject:
         """Format public model metadata and canonical whole-second timestamps."""
 
         if self._terminal_type is not None:
@@ -74,6 +98,10 @@ class NativeResponsesRelay:
                 f"event {self._terminal_type!r}."
             )
         data = cast(JsonObject, deepcopy(dict(payload)))
+        # Recovery and output assembly use indexes as integer positions.
+        for field in ("output_index", "content_index", "summary_index"):
+            if field in data and (index := canonical_position(data[field])) is not None:
+                data[field] = index
         response = data.get("response")
         if isinstance(response, dict):
             response["model"] = self._public_model
@@ -85,44 +113,34 @@ class NativeResponsesRelay:
                     response[field] = int(timestamp)
             self._response = cast(JsonObject, deepcopy(response))
             response_id = response.get("id")
-            if isinstance(response_id, str) and response_id:
+            if isinstance(response_id, str) and response_id != "":
                 self._response_id = response_id
-        sequence_number = data.get("sequence_number")
-        if isinstance(sequence_number, int) and not isinstance(sequence_number, bool):
-            self._next_sequence_number = max(
-                self._next_sequence_number,
-                sequence_number + 1,
-            )
+        data["sequence_number"] = self._next_sequence_number
+        self._next_sequence_number += 1
         if event_type in _TERMINAL_EVENT_TYPES:
             self._terminal_type = event_type
-        return format_response_sse_event(event_type, data)
+        return data
 
-    def synthesize_failure(self, failure: ExecutionFailure) -> str:
+    def failure_payload(self, failure: ExecutionFailure) -> JsonObject:
         """Terminate one already-public truncated stream with a safe failure."""
 
         if self._terminal_type is not None:
             raise ValueError(
                 f"Cannot synthesize failure after {self._terminal_type!r}."
             )
-        response = (
+        response: JsonObject = (
             deepcopy(self._response)
             if self._response is not None
-            else cast(
-                JsonObject,
-                {
-                    "id": self._response_id or f"resp_{uuid.uuid4().hex}",
-                    "object": "response",
-                    "output": [],
-                },
-            )
+            else {"object": "response", "output": []}
         )
-        response["id"] = (
-            self._response_id or response.get("id") or (f"resp_{uuid.uuid4().hex}")
-        )
+        if self._response_id is not None:
+            response["id"] = self._response_id
+        elif not bool(response.get("id")):
+            response["id"] = new_response_id()
         response["model"] = self._public_model
         response["status"] = "failed"
         response["error"] = cast(JsonValue, openai_error_from_failure(failure))
-        return self.feed(
+        return self.project(
             "response.failed",
             {
                 "type": "response.failed",

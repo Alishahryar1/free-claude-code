@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import override
 from unittest.mock import AsyncMock
 
 import pytest
@@ -22,14 +23,10 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotUnavailable,
 )
 from tests.providers.copilot_support import FakeRuntime
+from tests.providers.support import wait_for_login
+from tests.wire_payload import decode_object
 
 DEVICE = ConnectedAccountLoginMode.DEVICE
-
-
-async def settled(manager: CopilotAuthManager) -> None:
-    async with asyncio.timeout(2):
-        while manager.status().state is ConnectedAccountState.CONNECTING:
-            await asyncio.sleep(0)
 
 
 @pytest.mark.asyncio
@@ -43,9 +40,9 @@ async def test_existing_native_profile_connects_persists_only_safe_state_and_res
     )
     assert not manager.is_connected() and runtime.start_calls == 0
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     assert manager.is_connected() and manager.status().display_identity == "@octocat"
-    state = json.loads(path.read_text())
+    state = decode_object(path.read_text())
     assert set(state) == {"schema_version", "enabled", "identity", "revision"}
     assert state["enabled"] is True
     await manager.close()
@@ -56,7 +53,7 @@ async def test_existing_native_profile_connects_persists_only_safe_state_and_res
     assert restarted.is_connected() and replacement.start_calls == 0
     assert list(await restarted.models()) == ["model"]
     await restarted.disconnect()
-    assert json.loads(path.read_text())["enabled"] is False
+    assert decode_object(path.read_text())["enabled"] is False
     assert replacement.close_calls == 1
     await restarted.close()
 
@@ -67,7 +64,7 @@ async def test_reconnect_survives_stale_broker_construction(
     tmp_path: Path, login_finishes_first: bool
 ) -> None:
     path = tmp_path / "state.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 "schema_version": 1,
@@ -99,12 +96,12 @@ async def test_reconnect_survives_stale_broker_construction(
         await login_runtime.model_entered.wait()
         if login_finishes_first:
             login_runtime.model_gate.set()
-            await settled(manager)
+            await wait_for_login(manager)
         release.set()
         # A stale connection must retire independently of unfinished login discovery.
         await asyncio.wait({old_fetch}, timeout=0.1)
         login_runtime.model_gate.set()
-        await settled(manager)
+        await wait_for_login(manager)
         assert manager.is_connected(), manager.status().message
         with pytest.raises(ExecutionFailure) as error:
             await old_fetch
@@ -150,7 +147,7 @@ async def test_device_login_challenge_and_fresh_validation_after_cli_finishes(
     )
     assert signed_out.close_calls == 1
     release.set()
-    await settled(manager)
+    await wait_for_login(manager)
     assert manager.is_connected() and signed_in.model_calls == 1
     await manager.close()
 
@@ -208,9 +205,10 @@ async def test_login_timeout_cleans_up_and_reports_local_deadline(
         login_timeout_s=0.02,
     )
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     assert exited.is_set() and not manager.is_connected()
-    assert "FCC's time limit" in (manager.status().message or "")
+    message = manager.status().message
+    assert message is not None and "FCC's time limit" in message
     await manager.close()
 
 
@@ -224,7 +222,7 @@ async def test_profile_change_invalidates_revision_before_credentials_leave_leas
         runtime_factory=AsyncMock(side_effect=lambda: runtime),
     )
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     revision = manager.status().revision
     async with manager.lease("model") as lease:
         runtime.current_identity = CopilotIdentity("github.com", "other")
@@ -247,7 +245,7 @@ async def test_disconnect_invalidates_new_admission_and_waits_for_response_lease
         runtime_factory=AsyncMock(side_effect=lambda: runtime),
     )
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     async with manager.lease("model"):
         task = asyncio.create_task(manager.disconnect())
         await asyncio.sleep(0)
@@ -273,7 +271,7 @@ async def test_failed_persistence_never_reports_connected(tmp_path: Path) -> Non
     path.unlink()
     path.mkdir()
     runtime.model_gate.set()
-    await settled(manager)
+    await wait_for_login(manager)
     assert (
         not manager.is_connected()
         and manager.status().state is ConnectedAccountState.ERROR
@@ -302,6 +300,7 @@ async def test_cancel_reports_and_retains_failed_runtime_cleanup(
     class Runtime(FakeRuntime):
         fail_close = True
 
+        @override
         async def close(self) -> None:
             if self.fail_close:
                 raise CopilotUnavailable("Owned runtime could not be stopped.")
@@ -321,7 +320,9 @@ async def test_cancel_reports_and_retains_failed_runtime_cleanup(
     try:
         status = await cancellation
         assert status.state is ConnectedAccountState.ERROR
-        assert "cleanup" in (status.message or "").lower()
+        assert (
+            "cleanup" in (status.message if status.message is not None else "").lower()
+        )
         assert not status.connected
     finally:
         runtime.fail_close = False

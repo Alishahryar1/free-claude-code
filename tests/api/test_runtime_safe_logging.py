@@ -1,18 +1,21 @@
 """Safe default logging tests for the application runtime owner."""
 
+import asyncio
 import logging
-from unittest.mock import AsyncMock, patch
+from typing import Never
+from unittest.mock import patch
 
 import pytest
 
 from free_claude_code.config.settings import Settings
-from free_claude_code.runtime.application import ApplicationRuntime, best_effort
-from free_claude_code.runtime.configuration import ConfigurationService
-from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from free_claude_code.runtime.lifecycle import best_effort
+from free_claude_code.runtime.messaging_service import MessagingService
 
 
 @pytest.mark.asyncio
-async def test_messaging_start_failure_default_logs_exclude_traceback(caplog):
+async def test_messaging_start_failure_default_logs_exclude_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     settings = Settings().model_copy(
         update={
             "messaging_platform": "telegram",
@@ -21,20 +24,25 @@ async def test_messaging_start_failure_default_logs_exclude_traceback(caplog):
             "log_api_error_tracebacks": False,
         }
     )
-    runtime = ApplicationRuntime(
-        ProviderRuntimeManager(settings),
-        configuration=AsyncMock(spec=ConfigurationService),
+    messaging = MessagingService(
+        settings=lambda: settings,
+        database=None,
+        http_ready=asyncio.Event(),
+        is_draining=lambda: False,
         transcriber=None,
+        transcriber_factory=None,
     )
 
     with (
         patch(
-            "free_claude_code.runtime.application.messaging_platform_factory.create_messaging_components",
+            "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
             side_effect=RuntimeError("SECRET_RUNTIME_DETAIL"),
         ),
         caplog.at_level(logging.ERROR),
     ):
-        await runtime._start_messaging_if_configured()
+        messaging.start()
+        await messaging.wait_background_tasks()
+        assert messaging.snapshot()["state"] == "failed"
 
     blob = " | ".join(record.getMessage() for record in caplog.records)
     assert "SECRET_RUNTIME_DETAIL" not in blob
@@ -42,8 +50,10 @@ async def test_messaging_start_failure_default_logs_exclude_traceback(caplog):
 
 
 @pytest.mark.asyncio
-async def test_best_effort_default_logs_exclude_exception_text(caplog):
-    async def boom():
+async def test_best_effort_default_logs_exclude_exception_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def boom() -> Never:
         raise ValueError("SECRET_SHUTDOWN")
 
     with caplog.at_level(logging.WARNING):
@@ -55,8 +65,10 @@ async def test_best_effort_default_logs_exclude_exception_text(caplog):
 
 
 @pytest.mark.asyncio
-async def test_best_effort_verbose_includes_exception_text(caplog):
-    async def boom():
+async def test_best_effort_verbose_includes_exception_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def boom() -> Never:
         raise ValueError("VISIBLE_SHUTDOWN")
 
     with caplog.at_level(logging.WARNING):

@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .cli_event_constants import STATUS_MESSAGE_PREFIXES
@@ -14,9 +15,9 @@ from .command_dispatcher import (
 )
 from .models import AdmissionToken, IncomingMessage, MessageScope
 from .platforms.ports import OutboundMessenger
-from .session import SessionStore
 from .trees import (
     AdmissionRejection,
+    MessagingStore,
     NodeClaim,
     QueueDecision,
     QueueEntry,
@@ -32,7 +33,7 @@ class MessagingTurnIntake:
         *,
         platform_name: str,
         outbound: OutboundMessenger,
-        session_store: SessionStore,
+        session_store: MessagingStore,
         command_context: MessagingCommandContext,
         resolve_reply: Callable[[MessageScope, str], Awaitable[ReplyTarget | None]],
         admit_turn: Callable[
@@ -41,7 +42,6 @@ class MessagingTurnIntake:
         ],
         format_status: Callable[[str, str, str | None], str],
         get_parse_mode: Callable[[], str | None],
-        record_outgoing_message: Callable[[str, str, str | None, str], bool],
     ) -> None:
         self.platform_name = platform_name
         self.outbound = outbound
@@ -51,7 +51,6 @@ class MessagingTurnIntake:
         self._admit_turn = admit_turn
         self._format_status = format_status
         self._get_parse_mode = get_parse_mode
-        self._record_outgoing_message = record_outgoing_message
 
     async def handle_message(
         self,
@@ -67,13 +66,13 @@ class MessagingTurnIntake:
         if await dispatch_command(self._command_context, incoming, cmd_base):
             return
 
-        text = incoming.text or ""
+        text = text_or(incoming.text, "")
         if any(text.startswith(p) for p in STATUS_MESSAGE_PREFIXES):
             return
 
         reply_target: ReplyTarget | None = None
 
-        if incoming.is_reply() and incoming.reply_to_message_id:
+        if incoming.is_reply() and incoming.reply_to_message_id not in (None, ""):
             reply_id = incoming.reply_to_message_id
             reply_target = await self._resolve_reply(incoming.scope, reply_id)
             if reply_target is not None:
@@ -83,7 +82,7 @@ class MessagingTurnIntake:
 
         node_id = incoming.message_id
         status_text = self._get_initial_status(reply_target)
-        if incoming.status_message_id:
+        if incoming.status_message_id not in (None, ""):
             status_msg_id = incoming.status_message_id
             await self.outbound.queue_edit_message(
                 incoming.chat_id,
@@ -100,9 +99,6 @@ class MessagingTurnIntake:
                 fire_and_forget=False,
                 message_thread_id=incoming.message_thread_id,
             )
-        self._record_outgoing_message(
-            incoming.platform, incoming.chat_id, status_msg_id, "status"
-        )
         if status_msg_id is None:
             return
 
@@ -139,7 +135,7 @@ class MessagingTurnIntake:
             )
             return
 
-        if decision.position is not None and status_msg_id:
+        if decision.position is not None and status_msg_id != "":
             trace_event(
                 stage="routing",
                 event="turn.queued",
@@ -170,7 +166,7 @@ class MessagingTurnIntake:
         """Remove messages created by an admission that cannot commit."""
         message_ids = {status_message_id}
         if include_prompt:
-            message_ids.add(str(incoming.message_id))
+            message_ids.add(incoming.message_id)
         try:
             await self.outbound.queue_delete_messages(
                 incoming.chat_id,
@@ -183,7 +179,7 @@ class MessagingTurnIntake:
                 type(exc).__name__,
             )
         try:
-            self.session_store.forget_tracked_message_ids(
+            await self.session_store.forget_tracked_message_ids(
                 incoming.platform,
                 incoming.chat_id,
                 message_ids,

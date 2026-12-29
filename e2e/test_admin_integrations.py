@@ -1,11 +1,20 @@
 import json
 import tomllib
-from itertools import pairwise
+from itertools import groupby, pairwise
+from pathlib import Path
 
 import pytest
-from playwright.sync_api import expect
+from playwright.sync_api import Page, Route, expect
 
-from free_claude_code.harnesses import claude_integration
+from e2e.layout import visible_bounds
+from e2e.navigation import assert_page_loaded
+from free_claude_code.harnesses import claude_integration, claude_onboarding
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_payload,
+    response_object,
+)
 
 
 @pytest.mark.parametrize(
@@ -13,20 +22,25 @@ from free_claude_code.harnesses import claude_integration
     [
         ("claude-vscode", "openClaudeIntegration"),
         ("codex", "openCodexIntegration"),
+        ("claude-desktop", "openClaudeDesktopIntegration"),
+        ("jetbrains-acp", "openJetBrainsIntegration"),
     ],
 )
 @pytest.mark.parametrize("connected", [False, True])
 def test_connection_check_uses_disabled_loading_button(
-    page, admin_base_url, integration, button_id, connected
-):
+    page: Page, admin_base_url: str, integration: str, button_id: str, connected: bool
+) -> None:
     pending = []
-    page.route(
-        f"**/admin/api/integrations/{integration}", lambda route: pending.append(route)
-    )
-    page.goto(f"{admin_base_url}/admin/integrations")
+
+    def hold_check(route: Route) -> None:
+        pending.append(route)
+        page.evaluate("window.integrationChecks = (window.integrationChecks || 0) + 1")
+
+    _ = page.route(f"**/admin/api/integrations/{integration}", hold_check)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator(f"#{button_id}")
     for visit in range(2):
-        if visit:
+        if visit != 0:
             page.get_by_role("button", name="Providers", exact=True).click()
             page.get_by_role("button", name="Integrations", exact=True).click()
         expect(button).to_be_disabled()
@@ -40,8 +54,17 @@ def test_connection_check_uses_disabled_loading_button(
             == "integration-spinner"
         )
         expect(page.locator("#view-integrations .status-pill")).to_have_count(0)
+        page.wait_for_function(
+            "count => window.integrationChecks >= count", arg=visit + 1
+        ).dispose()
         assert len(pending) == 1
-        pending.pop().fulfill(json={"connected": connected, "paths": None})
+        pending.pop().fulfill(
+            json={
+                "connected": connected,
+                "paths": None,
+                "update": {"state": "ready", "changed": False, "message": None},
+            }
+        )
         expect(button).to_be_enabled()
         expect(button).to_have_text("Disconnect" if connected else "Connect")
         expect(button).to_have_attribute("aria-busy", "false")
@@ -49,35 +72,30 @@ def test_connection_check_uses_disabled_loading_button(
 
 @pytest.mark.parametrize("width", [1280, 1200, 390])
 def test_codex_connect_disconnect_and_modal_paths(
-    page, admin_base_url, tmp_path, width
-):
+    page: Page, admin_base_url: str, tmp_path: Path, width: int
+) -> None:
     page.set_viewport_size({"width": width, "height": 900})
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#openClaudeIntegration")).to_be_enabled()
     expect(page.locator("#messageArea")).to_have_text("")
     cards = page.locator("#view-integrations > article")
-    expect(cards).to_have_count(3)
-    expect(cards.locator("h3")).to_have_text(
-        [
-            "Claude Code in VS Code",
-            "Codex in VS Code and App",
-            "Claude Code in JetBrains ACP",
-        ]
-    )
+    expect(cards.first).to_be_visible()
     expect(page.locator("#claudeIntegrationStatus")).to_have_count(0)
     expect(page.locator("#openCodexIntegration")).to_be_enabled()
     expect(page.locator("#codexIntegrationStatus")).to_have_count(0)
-    expect(cards.nth(1)).to_contain_text(
-        "Use FCC's models in the Codex VS Code extension and desktop app."
-    )
-    bounds = [card.bounding_box() for card in cards.all()]
+    bounds = [visible_bounds(card) for card in cards.all()]
     if width >= 1200:
-        assert len({bound["y"] for bound in bounds}) == 1
-        assert all(right["x"] > left["x"] for left, right in pairwise(bounds))
         descriptions = [
-            card.locator(".section-heading p").bounding_box() for card in cards.all()
+            visible_bounds(card.locator(".section-heading p")) for card in cards.all()
         ]
-        assert len({description["y"] for description in descriptions}) == 1
+        for _, row in groupby(range(len(bounds)), key=lambda index: bounds[index]["y"]):
+            indices = list(row)
+            assert all(
+                bounds[right]["x"] > bounds[left]["x"]
+                for left, right in pairwise(indices)
+            )
+            assert len({descriptions[index]["y"] for index in indices}) == 1
+        assert bounds[1]["y"] == bounds[0]["y"]
     else:
         assert all(right["y"] > left["y"] for left, right in pairwise(bounds))
     assert page.locator("body").evaluate(
@@ -110,7 +128,7 @@ def test_codex_connect_disconnect_and_modal_paths(
     expect(dialog).not_to_be_visible()
     assert not path.exists()
     path.parent.mkdir()
-    path.write_text('model = "my-choice" # Keep this\n')
+    _ = path.write_text('model = "my-choice" # Keep this\n')
     opener.click()
     page.locator("#confirmCodexIntegration").click()
     expect(dialog).not_to_be_visible()
@@ -119,17 +137,17 @@ def test_codex_connect_disconnect_and_modal_paths(
     expect(opener).to_have_css("color", "rgb(239, 68, 68)")
     if width >= 1200:
         buttons = [
-            button.bounding_box()
-            for button in page.locator(".integration-card > button").all()
+            visible_bounds(card.get_by_role("button").first) for card in cards.all()
         ]
-        assert len({button["y"] for button in buttons}) == 1
+        for _, row in groupby(range(len(bounds)), key=lambda index: bounds[index]["y"]):
+            assert len({buttons[index]["y"] for index in row}) == 1
         assert len({button["height"] for button in buttons}) == 1
     expect(page.locator("#codexIntegrationMessage")).to_have_text(
         "Settings saved. Restart Codex and select an FCC model."
     )
     assert tomllib.loads(path.read_text())["model"] == "my-choice"
     assert "# Keep this" in path.read_text()
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(opener).to_have_text("Disconnect")
     opener.click()
     expect(page.locator("#confirmCodexIntegration")).to_have_text("Disconnect")
@@ -149,85 +167,11 @@ def test_codex_connect_disconnect_and_modal_paths(
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_jetbrains_preview_connect_is_noop_and_modal_dismisses(
-    page, admin_base_url, tmp_path, width
-):
-    page.set_viewport_size({"width": width, "height": 900})
-    page.goto(f"{admin_base_url}/admin/integrations")
-    expect(page.locator("#messageArea")).to_have_text("")
-    expect(page.locator("#openClaudeIntegration")).to_be_enabled()
-    expect(page.locator("#openCodexIntegration")).to_be_enabled()
-    opener = page.locator("#openJetBrainsIntegration")
-    expect(opener).to_be_enabled()
-    expect(opener).to_have_text("Connect")
-    card = page.locator("#view-integrations > article").nth(2)
-    expect(card).to_contain_text(
-        "Use FCC's models in Claude Code through JetBrains ACP."
-    )
-    expect(card.get_by_role("status")).to_have_count(0)
-    page.screenshot(path=str(tmp_path / f"jetbrains-card-{width}.png"), full_page=True)
-    paths = [
-        tmp_path / ".fcc" / ".env",
-        tmp_path / "vscode" / "settings.json",
-        tmp_path / ".claude.json",
-        tmp_path / ".codex" / "config.toml",
-    ]
-    before = {path: path.read_bytes() if path.exists() else None for path in paths}
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
-    requests = []
-
-    def record_request(request):
-        requests.append((request.method, request.url))
-
-    page.on("request", record_request)
-    dialog = page.get_by_role("dialog", name="Claude Code in JetBrains ACP", exact=True)
-    for dismiss in ("close", "escape", "outside"):
-        opener.click()
-        expect(dialog).to_be_visible()
-        close = dialog.get_by_role("button", name="Close", exact=True)
-        expect(close).to_be_focused()
-        expect(dialog).to_have_accessible_description(
-            "Route Claude Code in JetBrains through your FCC server."
-        )
-        assert dialog.evaluate("element => element.scrollWidth <= element.clientWidth")
-        page.locator("#jetBrainsIntegrationDescription").click()
-        dialog.click(position={"x": 10, "y": 80})
-        expect(dialog).to_be_visible()
-        action = dialog.get_by_role("button", name="Connect", exact=True)
-        for _ in range(2):
-            expect(action).to_be_enabled()
-            action.click()
-            expect(dialog).to_be_visible()
-            expect(action).to_have_text("Connect")
-        if dismiss == "close":
-            page.screenshot(path=str(tmp_path / f"jetbrains-modal-{width}.png"))
-            close.click()
-        elif dismiss == "escape":
-            page.keyboard.press("Escape")
-        else:
-            page.mouse.click(1, 1)
-        expect(dialog).not_to_be_visible()
-        expect(opener).to_be_focused()
-        expect(opener).to_have_text("Connect")
-    assert requests == []
-    assert {
-        path: path.read_bytes() if path.exists() else None for path in paths
-    } == before
-    page.remove_listener("request", record_request)
-    page.reload()
-    expect(opener).to_be_enabled()
-    expect(opener).to_have_text("Connect")
-    expect(dialog).not_to_be_visible()
-    opener.click()
-    expect(dialog).to_be_visible()
-
-
-@pytest.mark.parametrize("width", [1280, 390])
 def test_modal_shows_files_for_the_selected_action(
-    page, admin_base_url, tmp_path, width
-):
+    page: Page, admin_base_url: str, tmp_path: Path, width: int
+) -> None:
     page.set_viewport_size({"width": width, "height": 900})
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     page.locator("#openClaudeIntegration").click()
     dialog = page.locator("#claudeIntegrationDialog")
     paths = dialog.locator("#claudeIntegrationFiles li")
@@ -246,9 +190,11 @@ def test_modal_shows_files_for_the_selected_action(
     expect(dialog).not_to_be_visible()
 
 
-def test_connect_disconnect_and_modal_dismissal(page, admin_base_url, tmp_path):
+def test_connect_disconnect_and_modal_dismissal(
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
     path = tmp_path / "vscode" / "settings.json"
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     card_button = page.locator("#openClaudeIntegration")
     dialog = page.locator("#claudeIntegrationDialog")
     action = page.locator("#confirmClaudeIntegration")
@@ -275,7 +221,8 @@ def test_connect_disconnect_and_modal_dismissal(page, admin_base_url, tmp_path):
     assert json.loads(path.read_text())["claudeCode.disableLoginPrompt"] is True
     state_path = tmp_path / ".claude.json"
     assert json.loads(state_path.read_text())["hasCompletedOnboarding"] is True
-    page.reload()
+    expect(page.locator("#openClaudeOnboarding")).to_have_text("Completed")
+    assert_page_loaded(page.reload())
     expect(card_button).to_have_text("Disconnect")
     card_button.click()
     expect(action).to_have_text("Disconnect")
@@ -292,38 +239,39 @@ def test_connect_disconnect_and_modal_dismissal(page, admin_base_url, tmp_path):
     assert json.loads(state_path.read_text())["hasCompletedOnboarding"] is True
 
 
-def test_manual_setup_and_revisit_read_the_file(page, admin_base_url, tmp_path):
+def test_manual_setup_and_revisit_read_the_file(
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
     path = tmp_path / "vscode" / "settings.json"
-    status = page.request.get(f"{admin_base_url}/admin/api/status").json()
-    claude_integration.configure(
+    status = response_object(page.request.get(f"{admin_base_url}/admin/api/status"))
+    _ = claude_integration.configure(
         path,
-        tmp_path / ".claude.json",
         f"http://localhost:{status['port']}/",
         "e2e-proxy-token",
         True,
     )
-    page.goto(f"{admin_base_url}/admin/integrations")
+    _ = claude_onboarding.complete(tmp_path / ".claude.json")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
     (tmp_path / ".claude.json").unlink()
-    page.reload()
-    expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
-    page.locator("#openClaudeIntegration").click()
-    expect(page.locator("#claudeIntegrationDescription")).to_contain_text("onboarding")
-    page.locator("#confirmClaudeIntegration").click()
+    assert_page_loaded(page.reload())
+    expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
+    page.locator("#openClaudeOnboarding").click()
+    page.locator("#confirmClaudeOnboarding").click()
     expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
     page.get_by_role("button", name="Providers", exact=True).click()
-    path.write_text("{}")
+    _ = path.write_text("{}")
     page.get_by_role("button", name="Integrations", exact=True).click()
     expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
 
 
 def test_invalid_settings_error_can_be_retried_and_does_not_break_admin(
-    page, admin_base_url, tmp_path
-):
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
     path = tmp_path / "vscode" / "settings.json"
     path.parent.mkdir()
-    path.write_text("{invalid}")
-    page.goto(f"{admin_base_url}/admin/integrations")
+    _ = path.write_text("{invalid}")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#claudeIntegrationMessage")).to_contain_text("Check the JSON")
     expect(page.locator("#openClaudeIntegration")).to_have_text("Retry")
     expect(page.locator("#openClaudeIntegration")).to_have_attribute(
@@ -333,23 +281,31 @@ def test_invalid_settings_error_can_be_retried_and_does_not_break_admin(
     page.get_by_role("button", name="Providers", exact=True).click()
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     page.get_by_role("button", name="Integrations", exact=True).click()
-    path.write_text("{}")
+    _ = path.write_text("{}")
     page.locator("#openClaudeIntegration").click()
     expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
 
 
-def test_save_pending_and_failure_stay_in_modal(page, admin_base_url):
-    page.goto(f"{admin_base_url}/admin/integrations")
+def test_save_pending_and_failure_stay_in_modal(
+    page: Page, admin_base_url: str
+) -> None:
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     page.locator("#openClaudeIntegration").click()
     requests = []
-    page.route(
+
+    def hold_save(route: Route) -> None:
+        requests.append(route)
+        page.evaluate("window.integrationSaveIntercepted = true")
+
+    _ = page.route(
         "**/admin/api/integrations/claude-vscode/connect",
-        lambda route: requests.append(route),
+        hold_save,
     )
     action = page.locator("#confirmClaudeIntegration")
     action.click()
     expect(action).to_be_disabled()
     expect(action).to_have_text("Saving…")
+    page.wait_for_function("window.integrationSaveIntercepted === true").dispose()
     requests[0].fulfill(status=503, json={"detail": "Could not save settings."})
     expect(action).to_be_enabled()
     expect(page.locator("#claudeIntegrationDialog")).to_be_visible()
@@ -359,41 +315,390 @@ def test_save_pending_and_failure_stay_in_modal(page, admin_base_url):
 
 
 def test_codex_existing_setup_revisit_and_invalid_config_retry(
-    page, admin_base_url, tmp_path
-):
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
     path = tmp_path / ".codex" / "config.toml"
     assert page.request.post(
         f"{admin_base_url}/admin/api/integrations/codex/connect"
     ).ok
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     opener = page.locator("#openCodexIntegration")
     expect(opener).to_have_text("Disconnect")
     page.get_by_role("button", name="Providers", exact=True).click()
-    path.write_text("[invalid")
+    _ = path.write_text("[invalid")
     page.get_by_role("button", name="Integrations", exact=True).click()
     expect(page.locator("#codexIntegrationMessage")).to_contain_text("Check the TOML")
     expect(opener).to_have_text("Retry")
-    path.write_text("")
+    _ = path.write_text("")
     opener.click()
     expect(opener).to_have_text("Connect")
 
 
-def test_codex_save_pending_and_failure_stay_in_modal(page, admin_base_url, tmp_path):
-    page.goto(f"{admin_base_url}/admin/integrations")
+def test_codex_save_pending_and_failure_stay_in_modal(
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     page.locator("#openCodexIntegration").click()
-    requests = []
-    page.route(
-        "**/admin/api/integrations/codex/connect", lambda route: requests.append(route)
-    )
     action = page.locator("#confirmCodexIntegration")
+
+    def reject_save(route: Route) -> None:
+        expect(action).to_be_disabled()
+        expect(action).to_have_text("Saving…")
+        expect(page.locator("#openCodexIntegration")).to_be_disabled()
+        route.fulfill(status=503, json={"detail": "Could not save settings."})
+
+    _ = page.route("**/admin/api/integrations/codex/connect", reject_save)
     action.click()
-    expect(action).to_be_disabled()
-    expect(action).to_have_text("Saving…")
-    expect(page.locator("#openCodexIntegration")).to_be_disabled()
-    requests[0].fulfill(status=503, json={"detail": "Could not save settings."})
-    expect(action).to_be_enabled()
-    expect(page.locator("#codexIntegrationDialog")).to_be_visible()
     expect(page.locator("#codexIntegrationDialogMessage")).to_have_text(
         "Could not save settings."
     )
+    expect(action).to_be_enabled()
+    expect(page.locator("#codexIntegrationDialog")).to_be_visible()
     assert not (tmp_path / ".codex" / "config.toml").exists()
+
+
+@pytest.mark.parametrize(
+    "integration,prefix", [("claude-vscode", "Claude"), ("codex", "Codex")]
+)
+def test_background_update_spinner_failure_retry_and_completion(
+    page: Page, admin_base_url: str, integration: str, prefix: str
+) -> None:
+    progress = {"state": "starting", "changed": False, "message": None}
+    retries = []
+
+    def startup(route: Route) -> None:
+        response = route.fetch()
+        payload = response_object(response)
+        object_payload(object_payload(payload["startup"])["integrations"])[
+            integration
+        ] = dict(progress)
+        route.fulfill(response=response, json=payload)
+
+    def status(route: Route) -> None:
+        route.fulfill(
+            json={
+                "connected": True if progress["state"] == "ready" else None,
+                "paths": None,
+                "update": dict(progress),
+            }
+        )
+
+    def retry(route: Route) -> None:
+        retries.append(route.request.method)
+        progress.update(state="starting", changed=False, message=None)
+        route.fulfill(json={"update": dict(progress)})
+
+    _ = page.route("**/admin/api/status", startup)
+    _ = page.route(f"**/admin/api/integrations/{integration}", status)
+    _ = page.route(f"**/admin/api/integrations/{integration}/refresh", retry)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    button = page.locator(f"#open{prefix}Integration")
+    confirm = page.locator(f"#confirm{prefix}Integration")
+    message = page.locator(f"#{prefix.lower()}IntegrationMessage")
+    expect(button).to_be_disabled()
+    expect(confirm).to_be_disabled()
+    expect(button).to_have_attribute("aria-busy", "true")
+    progress.update(
+        state="failed", message="Could not update settings. Check permissions."
+    )
+    expect(button).to_have_text("Retry")
+    expect(button).to_be_enabled()
+    failure = progress["message"]
+    assert isinstance(failure, str)
+    expect(message).to_have_text(failure)
+    with page.expect_response(
+        f"{admin_base_url}/admin/api/integrations/{integration}/refresh"
+    ):
+        button.click()
+        expect(button).to_be_disabled()
+    assert retries == ["POST"]
+    page.wait_for_function(
+        "id => state.startup?.startup?.integrations[id]?.state === 'starting'",
+        arg=integration,
+    ).dispose()
+    progress.update(state="ready", changed=True)
+    expect(button).to_have_text("Disconnect")
+    expect(button).to_be_enabled()
+    expect(button).to_have_css("color", "rgb(239, 68, 68)")
+    expect(message).to_have_text(
+        "Settings updated. Reload VS Code."
+        if prefix == "Claude"
+        else "Settings updated. Restart Codex."
+    )
+
+
+@pytest.fixture
+def admin_client_files(request: pytest.FixtureRequest, tmp_path: Path) -> Path | None:
+    if not getattr(request, "param", False):
+        return None
+    path = tmp_path / "vscode/settings.json"
+    path.parent.mkdir()
+    _ = path.write_text(
+        json.dumps(
+            {
+                "editor.fontSize": 15,
+                "claudeCode.disableLoginPrompt": True,
+                "claudeCode.environmentVariables": [
+                    {"name": "ANTHROPIC_BASE_URL", "value": "http://localhost:8082"},
+                    {"name": "ANTHROPIC_AUTH_TOKEN", "value": "e2e-proxy-token"},
+                    {
+                        "name": "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+                        "value": "1",
+                    },
+                ],
+            }
+        )
+    )
+    return path
+
+
+@pytest.mark.parametrize("admin_client_files", [True], indirect=True)
+def test_startup_updates_before_opening_integrations(
+    admin_client_files: Path, admin_base_url: str, page: Page, tmp_path: Path
+) -> None:
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
+    page.wait_for_function(
+        "state.startup?.startup?.integrations['claude-vscode']?.state === 'ready'"
+    ).dispose()
+    page.get_by_role("button", name="Integrations", exact=True).click()
+    button = page.locator("#openClaudeIntegration")
+    expect(button).to_have_text("Disconnect")
+    expect(page.locator("#claudeIntegrationMessage")).to_be_hidden()
+    saved = decode_object(admin_client_files.read_text())
+    assert saved["editor.fontSize"] == 15
+    assert any(
+        entry == {"name": "CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "value": "1"}
+        for entry in array_payload(saved["claudeCode.environmentVariables"])
+    )
+    assert not (tmp_path / ".claude.json").exists()
+    expect(page.locator("#openClaudeOnboarding")).to_have_text("Complete onboarding")
+    _ = page.screenshot(path=str(tmp_path / "integration-updated.png"), full_page=True)
+    button.click()
+    page.locator("#confirmClaudeIntegration").click()
+    expect(button).to_have_text("Connect")
+    assert_page_loaded(page.reload())
+    expect(button).to_have_text("Connect")
+    expect(page.locator("#claudeIntegrationMessage")).to_be_hidden()
+
+
+def test_independent_onboarding_modal_and_completion(
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
+    state = tmp_path / ".claude.json"
+    settings = tmp_path / "vscode" / "settings.json"
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    button = page.locator("#openClaudeOnboarding")
+    dialog = page.locator("#claudeOnboardingDialog")
+    expect(button).to_have_text("Complete onboarding")
+    for dismiss in ("close", "escape", "outside"):
+        button.click()
+        expect(dialog).to_be_visible()
+        expect(page.locator("#claudeOnboardingFiles li")).to_have_text(
+            [str(state.resolve())]
+        )
+        if dismiss == "close":
+            dialog.get_by_role("button", name="Close", exact=True).click()
+        elif dismiss == "escape":
+            page.keyboard.press("Escape")
+        else:
+            page.mouse.click(1, 1)
+        expect(dialog).not_to_be_visible()
+        assert not state.exists() and not settings.exists()
+    button.click()
+    page.locator("#confirmClaudeOnboarding").click()
+    expect(dialog).not_to_be_visible()
+    expect(button).to_have_text("Completed")
+    expect(button).to_be_disabled()
+    expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
+    assert json.loads(state.read_text())["hasCompletedOnboarding"] is True
+    assert not settings.exists()
+    _ = state.write_text('{"hasCompletedOnboarding":false}')
+    page.get_by_role("button", name="Providers", exact=True).click()
+    page.get_by_role("button", name="Integrations", exact=True).click()
+    expect(button).to_have_text("Complete onboarding")
+    assert state.read_text() == '{"hasCompletedOnboarding":false}'
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_onboarding_status_uses_loading_and_completed_button(
+    page: Page, admin_base_url: str, tmp_path: Path, completed: bool
+) -> None:
+    pending = []
+
+    def hold(route: Route) -> None:
+        pending.append(route)
+        page.evaluate("window.onboardingStatusIntercepted = true")
+
+    _ = page.route("**/admin/api/integrations/claude-onboarding", hold)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    button = page.locator("#openClaudeOnboarding")
+    expect(button).to_have_text("Loading…")
+    expect(button).to_be_disabled()
+    expect(button).to_have_attribute("aria-busy", "true")
+    expect(button).to_have_css("background-color", "rgb(23, 27, 38)")
+    assert (
+        button.evaluate(
+            "element => getComputedStyle(element, '::before').animationName"
+        )
+        == "integration-spinner"
+    )
+    page.wait_for_function("window.onboardingStatusIntercepted === true").dispose()
+    pending.pop().fulfill(
+        json={
+            "completed": completed,
+            "paths": {"claude_state": str(tmp_path / ".claude.json")},
+        }
+    )
+    expect(button).to_have_text("Completed" if completed else "Complete onboarding")
+    expect(button).to_have_attribute("aria-busy", "false")
+    if completed:
+        expect(button).to_be_disabled()
+        expect(button).to_have_css("background-color", "rgb(23, 27, 38)")
+    else:
+        expect(button).to_be_enabled()
+
+
+def test_onboarding_errors_retry_independently(
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
+    assert page.request.post(
+        f"{admin_base_url}/admin/api/integrations/claude-vscode/connect"
+    ).ok
+    state = tmp_path / ".claude.json"
+    _ = state.write_text('{"secret-state":invalid}')
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    button = page.locator("#openClaudeOnboarding")
+    expect(button).to_have_text("Retry")
+    expect(page.locator("#claudeOnboardingMessage")).to_contain_text(".claude.json")
+    expect(page.locator("#claudeOnboardingMessage")).not_to_contain_text("secret-state")
+    expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
+    _ = state.write_text('{"hasCompletedOnboarding":false}')
+    button.click()
+    expect(button).to_have_text("Complete onboarding")
+    assert state.read_text() == '{"hasCompletedOnboarding":false}'
+
+    def reject(route: Route) -> None:
+        route.fulfill(status=503, json={"detail": "Could not access .claude.json."})
+
+    endpoint = "**/admin/api/integrations/claude-onboarding/complete"
+    with page.route(endpoint, reject):
+        button.click()
+        action = page.locator("#confirmClaudeOnboarding")
+        action.click()
+        expect(page.locator("#claudeOnboardingDialogMessage")).to_contain_text(
+            "Could not access"
+        )
+        expect(action).to_be_enabled()
+        expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
+    action.click()
+    expect(button).to_have_text("Completed")
+
+
+def test_failed_connect_updates_independent_onboarding_card(
+    page: Page, admin_base_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = tmp_path / "vscode" / "settings.json"
+    write = claude_integration.atomic_write_text
+
+    def fail_settings(path: Path, content: str) -> None:
+        if path == settings:
+            raise PermissionError("denied")
+        write(path, content)
+
+    monkeypatch.setattr(claude_integration, "atomic_write_text", fail_settings)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    expect(page.locator("#openClaudeOnboarding")).to_have_text("Complete onboarding")
+    page.locator("#openClaudeIntegration").click()
+    page.locator("#confirmClaudeIntegration").click()
+    expect(page.locator("#claudeIntegrationDialogMessage")).to_contain_text(
+        "Could not access"
+    )
+    expect(page.locator("#openClaudeOnboarding")).to_have_text("Completed")
+    expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
+    assert not settings.exists()
+    assert (
+        json.loads((tmp_path / ".claude.json").read_text())["hasCompletedOnboarding"]
+        is True
+    )
+
+
+def test_late_onboarding_status_cannot_undo_connect_result(
+    page: Page, admin_base_url: str, tmp_path: Path
+) -> None:
+    pending = []
+    checks = 0
+
+    def hold_first(route: Route) -> None:
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            pending.append(route)
+        else:
+            route.continue_()
+
+    endpoint = "**/admin/api/integrations/claude-onboarding"
+    _ = page.route(endpoint, hold_first)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    button = page.locator("#openClaudeOnboarding")
+    expect(button).to_have_text("Loading…")
+    page.locator("#openClaudeIntegration").click()
+    page.locator("#confirmClaudeIntegration").click()
+    expect(button).to_have_text("Completed")
+    assert checks == 2
+    with page.expect_response(
+        lambda response: response.url.endswith("/claude-onboarding")
+    ):
+        pending.pop().fulfill(
+            json={
+                "completed": False,
+                "paths": {"claude_state": str(tmp_path / ".claude.json")},
+            }
+        )
+    page.evaluate(
+        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
+    expect(button).to_have_text("Completed")
+    expect(button).to_be_disabled()
+
+
+@pytest.mark.parametrize("save_failed", [False, True])
+def test_connect_reconciles_after_pending_onboarding_save(
+    page: Page, admin_base_url: str, tmp_path: Path, save_failed: bool
+) -> None:
+    pending = []
+
+    def hold(route: Route) -> None:
+        pending.append(route)
+
+    endpoint = "**/admin/api/integrations/claude-onboarding/complete"
+    _ = page.route(endpoint, hold)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    button = page.locator("#openClaudeOnboarding")
+    expect(button).to_have_text("Complete onboarding")
+    button.click()
+    page.locator("#confirmClaudeOnboarding").click()
+    expect(button).to_have_text("Saving…")
+    page.keyboard.press("Escape")
+    expect(page.locator("#claudeOnboardingDialog")).not_to_be_visible()
+    page.locator("#openClaudeIntegration").click()
+    page.locator("#confirmClaudeIntegration").click()
+    expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
+    assert (
+        json.loads((tmp_path / ".claude.json").read_text())["hasCompletedOnboarding"]
+        is True
+    )
+    assert len(pending) == 1
+    with page.expect_response(
+        lambda response: response.url.endswith("/claude-onboarding")
+    ):
+        pending.pop().fulfill(
+            status=503 if save_failed else 200,
+            json=(
+                {"detail": "Temporary completion error"}
+                if save_failed
+                else {"completed": True, "changed": False}
+            ),
+        )
+    expect(button).to_have_text("Completed")
+    expect(button).to_be_disabled()
+    expect(page.locator("#claudeOnboardingMessage")).to_be_hidden()

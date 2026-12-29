@@ -6,26 +6,40 @@ import tomllib
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Unpack
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from typing_extensions import TypedDict
 
 from free_claude_code.application.code_sessions import CodeService
 from free_claude_code.application.code_sessions.models import (
     CodeConflictError,
+    CodeMode,
+    CodeSession,
     CodeUnavailableError,
+    HarnessEvent,
 )
+from free_claude_code.application.code_sessions.ports import EventSink
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ModelCatalogSnapshot, RequestRuntimePort
 from free_claude_code.config.paths import launcher_temp_dir_path
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.gateway_model_ids import no_thinking_gateway_model_id
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from free_claude_code.runtime.codex_app_server import (
     CodexAppServer,
     CodexHarnessFactory,
 )
-from tests.code_sessions_support import FakeHarness
+from tests.assertions import (
+    cancel_and_assert_cancelled,
+    cancel_pending,
+    require_present,
+)
+from tests.code_sessions_support import FakeHarness, FakeSelection
+from tests.fixture_types import DatabaseFactory, ProgressChanges
+from tests.wire_payload import array_payload, decode_object, object_payload
 
 
 @dataclass
@@ -37,25 +51,39 @@ class FactoryPeer:
     process: asyncio.subprocess.Process | None = None
 
 
+class ProcessOptions(TypedDict, total=False, closed=True):
+    cwd: str
+    env: dict[str, str]
+    stdin: int
+    stdout: int
+    stderr: int
+    creationflags: int
+    start_new_session: bool
+
+
 @pytest.fixture
-def factory_peer(tmp_path, monkeypatch):
+def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FactoryPeer:
     peer = FactoryPeer()
     spawn = asyncio.create_subprocess_exec
 
-    async def start(*command, **kwargs):
+    async def start(
+        *command: str,
+        **kwargs: Unpack[ProcessOptions],
+    ) -> asyncio.subprocess.Process:
         if command[0] != "test-codex":
             return await spawn(*command, **kwargs)
-        peer.command, peer.env = command, dict(kwargs["env"])
+        peer.command, peer.env = command, dict(kwargs.get("env", {}))
         config = tomllib.loads(
             "\n".join(command[i + 1] for i, arg in enumerate(command) if arg == "-c")
         )
-        path = config.get("model_catalog_json")
-        peer.catalog = Path(path) if path else None
+        path: object = config.get("model_catalog_json")
+        assert path is None or isinstance(path, str)
+        peer.catalog = Path(path) if path not in (None, "") else None
         peer.process = await spawn(
             sys.executable,
             str(Path(__file__).with_name("codex_fake_process.py")),
             peer.mode,
-            path or "",
+            path if path is not None else "",
             str(tmp_path / "catalog-at-exit.json"),
             **kwargs,
         )
@@ -66,28 +94,33 @@ def factory_peer(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def factory_runtime():
-    runtime = MagicMock(spec=RequestRuntimePort)
-    runtime.current_settings.return_value = Settings(
+def factory_runtime() -> MagicMock:
+    settings = Settings(
         model="nvidia_nim/default", port=8182, proxy_auth_token="factory-token"
     )
-    runtime.cached_model_info.return_value = None
-    runtime.cached_prefixed_model_infos.return_value = (
+    models = (
         ProviderModelInfo(
             "open_router/selected", supports_thinking=False, context_window_tokens=32000
         ),
     )
-    runtime.wait_for_catalog.return_value = ModelCatalogSnapshot(
-        runtime.current_settings(), runtime.cached_prefixed_model_infos()
+    return MagicMock(
+        spec_set=RequestRuntimePort,
+        current_settings=MagicMock(return_value=settings),
+        cached_model_info=MagicMock(return_value=None),
+        cached_prefixed_model_infos=MagicMock(return_value=models),
+        wait_for_model_catalog=AsyncMock(
+            return_value=ModelCatalogSnapshot(settings, models)
+        ),
+        acquire=AsyncMock(
+            side_effect=AssertionError("Setup must not acquire a provider")
+        ),
     )
-    runtime.acquire.side_effect = AssertionError("Setup must not acquire a provider")
-    return runtime
 
 
 @pytest.mark.asyncio
 async def test_factory_open_preserves_setup_and_catalog_until_process_exit(
-    tmp_path, factory_peer, factory_runtime
-):
+    tmp_path: Path, factory_peer: FactoryPeer, factory_runtime: MagicMock
+) -> None:
     env = dict(os.environ) | {
         "CODEX_HOME": str(tmp_path / "codex-home"),
         "CODEX_THREAD_ID": "parent-thread",
@@ -113,6 +146,7 @@ async def test_factory_open_preserves_setup_and_catalog_until_process_exit(
             "base_url": "http://127.0.0.1:8182/v1",
             "auth": {"command": "fcc-codex", "args": ["--print-proxy-auth-token"]},
             "wire_api": "responses",
+            "stream_idle_timeout_ms": 2147483647,
         }
         assert factory_peer.command[-5:] == (
             "-c",
@@ -128,27 +162,34 @@ async def test_factory_open_preserves_setup_and_catalog_until_process_exit(
         assert "127.0.0.1" in factory_peer.env["NO_PROXY"].split(",")
         assert env == before
         assert factory_peer.catalog is not None
-        catalog = json.loads(factory_peer.catalog.read_text())
-        assert any(model["slug"] == config["model"] for model in catalog["models"])
+        catalog = decode_object(factory_peer.catalog.read_text())
+        assert any(
+            object_payload(model)["slug"] == config["model"]
+            for model in array_payload(catalog["models"])
+        )
         assert "factory-token" not in factory_peer.catalog.read_text()
         assert native.process.returncode is None
     finally:
         await native.close()
     assert native.process.returncode == 0
-    assert json.loads((tmp_path / "catalog-at-exit.json").read_text()) == catalog
+    assert load_json_value((tmp_path / "catalog-at-exit.json").read_text()) == catalog
     assert not factory_peer.catalog.parent.exists()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["reject", "cancel"])
 async def test_factory_initialization_failure_reaps_before_catalog_cleanup(
-    tmp_path, monkeypatch, factory_peer, factory_runtime, failure
-):
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    factory_peer: FactoryPeer,
+    factory_runtime: MagicMock,
+    failure: str,
+) -> None:
     factory_peer.mode = "factory-fail" if failure == "reject" else "factory-wait"
     initialized = asyncio.Event()
     write = CodexAppServer._write
 
-    async def observe_write(native, message):
+    async def observe_write(native: CodexAppServer, message: JsonObject) -> None:
         await write(native, message)
         if message.get("method") == "initialize":
             initialized.set()
@@ -160,21 +201,23 @@ async def test_factory_initialization_failure_reaps_before_catalog_cleanup(
     try:
         await asyncio.wait_for(initialized.wait(), 3)
         if failure == "cancel":
-            opening.cancel()
+            cancel_pending(opening)
         error = asyncio.CancelledError if failure == "cancel" else CodeConflictError
         with pytest.raises(error):
             await asyncio.wait_for(opening, 8)
     finally:
         if not opening.done():
-            opening.cancel()
+            _ = opening.cancel()
         await asyncio.gather(opening, return_exceptions=True)
-    assert factory_peer.process.returncode == 0
+    assert require_present(factory_peer.process).returncode == 0
     assert json.loads((tmp_path / "catalog-at-exit.json").read_text())["models"]
-    assert not factory_peer.catalog.parent.exists()
+    assert not require_present(factory_peer.catalog).parent.exists()
 
 
 @pytest.mark.asyncio
-async def test_history_open_needs_no_fcc_setup_or_inventory(tmp_path, factory_peer):
+async def test_history_open_needs_no_fcc_setup_or_inventory(
+    tmp_path: Path, factory_peer: FactoryPeer
+) -> None:
     runtime = MagicMock(spec=RequestRuntimePort)
     for name in (
         "current_settings",
@@ -200,22 +243,24 @@ async def test_history_open_needs_no_fcc_setup_or_inventory(tmp_path, factory_pe
 
 @pytest.mark.asyncio
 async def test_child_warning_during_shutdown_allows_connection_replacement(
-    tmp_path, monkeypatch
-):
+    database_factory: DatabaseFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     harness = FakeHarness()
     prepare = harness.prepare
-    connections = []
+    connections: list[CodexAppServer] = []
     releases = []
     warning = asyncio.Event()
 
-    async def selection_for(model, effort, mode):
+    async def selection_for(
+        model: str, effort: str | None, mode: CodeMode
+    ) -> FakeSelection:
         selection = await prepare(model, effort, mode)
 
-        async def open_native(cwd, sink):
+        async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:
             release = tmp_path / f"release-{len(connections)}"
             releases.append(release)
 
-            async def receive(event):
+            async def receive(event: HarnessEvent) -> None:
                 await sink(event)
                 if event.kind == "notice" and event.thread_id == "child":
                     warning.set()
@@ -241,9 +286,10 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
         return selection
 
     monkeypatch.setattr(harness, "prepare", selection_for)
-    service = CodeService(
-        SQLiteCodeStore(tmp_path / "code.db", tmp_path / "code.lock"), harness
+    store = SQLiteCodeStore(
+        database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
+    service = CodeService(store, harness)
     await service.start()
     observing = asyncio.create_task(warning.wait())
     try:
@@ -272,7 +318,7 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
         processed, _ = await asyncio.wait(
             (observing, dispatcher), timeout=3, return_when=asyncio.FIRST_COMPLETED
         )
-        assert processed, "The close-time warning was never processed"
+        assert len(processed) > 0, "The close-time warning was never processed"
         releases[0].touch()
         await asyncio.wait_for(service.wait_idle(session.id), 3)
         detail = await service.get_detail(session.id)
@@ -283,16 +329,17 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
     finally:
         for release in releases:
             release.touch()
-        observing.cancel()
+        _ = observing.cancel()
         await asyncio.gather(observing, return_exceptions=True)
         await service.close()
+        await store.database.close()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("profile", [None, {"id": "custom"}])
 async def test_complete_mode_overrides_restore_native_defaults(
-    tmp_path, monkeypatch, profile
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: JsonObject | None
+) -> None:
     defaults = {
         "approvalPolicy": {"granular": {"sandbox_approval": True, "rules": False}},
         "approvalsReviewer": "user",
@@ -340,7 +387,7 @@ async def test_complete_mode_overrides_restore_native_defaults(
             "approvalsReviewer": "user",
             **(
                 {"permissions": "custom"}
-                if profile
+                if (profile is not None and len(profile) > 0)
                 else {"sandboxPolicy": defaults["sandbox"]}
             ),
         },
@@ -348,7 +395,7 @@ async def test_complete_mode_overrides_restore_native_defaults(
     for mode in ("ask", "auto_review", "full_access", "config"):
         selection = await harness.prepare(harness.model, "high", mode)
         await native.start_turn("hello", selection, "input", thread.permission_defaults)
-        params = rpc.call_args.args[1]
+        params: dict[str, object] = rpc.call_args.args[1]
         assert {
             key: value
             for key, value in params.items()
@@ -360,8 +407,8 @@ async def test_complete_mode_overrides_restore_native_defaults(
 
 @pytest.mark.asyncio
 async def test_missing_native_permission_settings_rejects_thread_preparation(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     native = CodexAppServer([], {}, str(tmp_path), AsyncMock())
     monkeypatch.setattr(
         native, "rpc", AsyncMock(return_value={"thread": {"id": "native", "turns": []}})
@@ -370,12 +417,14 @@ async def test_missing_native_permission_settings_rejects_thread_preparation(
         await native.create_thread()
 
 
-async def connect(tmp_path, mode):
+async def connect(
+    tmp_path: Path, mode: str
+) -> tuple[CodexAppServer, list[HarnessEvent], asyncio.Event, asyncio.Event]:
     events = []
     completed = asyncio.Event()
     prompted = asyncio.Event()
 
-    async def receive(event):
+    async def receive(event: HarnessEvent) -> None:
         events.append(event)
         if event.kind == "turn_completed":
             completed.set()
@@ -395,13 +444,15 @@ async def connect(tmp_path, mode):
 
 
 @pytest.mark.asyncio
-async def test_jsonl_sink_preserves_usage_before_turn_completion(tmp_path):
+async def test_jsonl_sink_preserves_usage_before_turn_completion(
+    tmp_path: Path,
+) -> None:
     events = []
     usage_received = asyncio.Event()
     release_usage = asyncio.Event()
     completed = asyncio.Event()
 
-    async def receive(event):
+    async def receive(event: HarnessEvent) -> None:
         events.append(event.kind)
         if event.kind == "context_usage":
             usage_received.set()
@@ -444,7 +495,7 @@ async def test_jsonl_sink_preserves_usage_before_turn_completion(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_jsonl_large_unicode_events_can_precede_rpc_ack(tmp_path):
+async def test_jsonl_large_unicode_events_can_precede_rpc_ack(tmp_path: Path) -> None:
     native, events, completed, _ = await connect(tmp_path, "large")
     try:
         assert (await native.create_thread()).id == "native-1"
@@ -459,7 +510,9 @@ async def test_jsonl_large_unicode_events_can_precede_rpc_ack(tmp_path):
         )
         await asyncio.wait_for(completed.wait(), 3)
         texts = [
-            event.item.text for event in events if event.item and event.item.complete
+            event.item.text
+            for event in events
+            if event.item is not None and event.item.complete
         ]
         assert texts == ["snow ☃ " * 16000]
     finally:
@@ -468,16 +521,16 @@ async def test_jsonl_large_unicode_events_can_precede_rpc_ack(tmp_path):
 
 @pytest.mark.asyncio
 async def test_terminal_storage_failure_drains_the_native_dispatcher(
-    tmp_path, monkeypatch
-):
+    database_factory: DatabaseFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     harness = FakeHarness()
     prepare = harness.prepare
     connections = []
 
-    async def select(model, effort, mode):
+    async def select(model: str, effort: str | None, mode: CodeMode) -> FakeSelection:
         selection = await prepare(model, effort, mode)
 
-        async def open_native(cwd, sink):
+        async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:
             native = CodexAppServer(
                 [
                     sys.executable,
@@ -498,11 +551,15 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
         return selection
 
     monkeypatch.setattr(harness, "prepare", select)
-    store = SQLiteCodeStore(tmp_path / "code.db", tmp_path / "code.lock")
+    store = SQLiteCodeStore(
+        database_factory(tmp_path / "code.db", tmp_path / "code.lock")
+    )
     save = store.save_progress
     rejected = []
 
-    async def reject_terminal(session, revision, **values):
+    async def reject_terminal(
+        session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
+    ) -> None:
         run = values.get("run")
         if run is not None and run.status == "completed":
             rejected.append(run)
@@ -525,6 +582,7 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
         assert len(rejected) == 1 and len(connections) == 1
         native = connections[0]
         assert native.process.returncode is not None
+        assert native._reader is not None and native._dispatcher is not None
         assert native._reader.done() and native._dispatcher.done()
         saved = await store.latest_run(session.id)
         assert saved is not None and saved.status == "running"
@@ -532,10 +590,13 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
             await service.get_detail(session.id)
     finally:
         await asyncio.wait_for(service.close(), 5)
+        await store.database.close()
 
 
 @pytest.mark.asyncio
-async def test_server_rpc_during_start_preserves_numeric_zero_id(tmp_path):
+async def test_server_rpc_during_start_preserves_numeric_zero_id(
+    tmp_path: Path,
+) -> None:
     native, events, completed, prompted = await connect(tmp_path, "prompt")
     try:
         await native.create_thread()
@@ -549,7 +610,9 @@ async def test_server_rpc_during_start_preserves_numeric_zero_id(tmp_path):
         response = native.prepare_answer(0, {"choice": "0"})
         await native.respond(0, response)
         await asyncio.wait_for(completed.wait(), 3)
-        assert any(event.item and event.item.text == "accept" for event in events)
+        assert any(
+            event.item is not None and event.item.text == "accept" for event in events
+        )
         assert any(
             event.kind == "resolved" and event.request_id == 0 for event in events
         )
@@ -558,14 +621,14 @@ async def test_server_rpc_during_start_preserves_numeric_zero_id(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_cancelled_creation_waiter_retains_late_native_identity(tmp_path):
+async def test_cancelled_creation_waiter_retains_late_native_identity(
+    tmp_path: Path,
+) -> None:
     native, _, _, _ = await connect(tmp_path, "delayed-create")
     try:
         creation = asyncio.create_task(native.create_thread())
         await native.rpc("test/barrier", {})
-        creation.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await creation
+        await cancel_and_assert_cancelled(creation)
         await native.rpc("test/release-create", {})
         assert native.thread_id == "native-1"
     finally:
@@ -573,7 +636,7 @@ async def test_cancelled_creation_waiter_retains_late_native_identity(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_eof_completes_pending_calls_and_cleanup(tmp_path):
+async def test_eof_completes_pending_calls_and_cleanup(tmp_path: Path) -> None:
     native, _, _, _ = await connect(tmp_path, "large")
     try:
         with pytest.raises(CodeUnavailableError):
@@ -586,12 +649,12 @@ async def test_eof_completes_pending_calls_and_cleanup(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["test/malformed", "test/malformed-flood"])
 async def test_malformed_frame_reports_closed_only_after_process_termination(
-    tmp_path, method
-):
+    tmp_path: Path, method: str
+) -> None:
     closed = asyncio.Event()
     returncodes = []
 
-    async def receive(event):
+    async def receive(event: HarnessEvent) -> None:
         if event.kind == "closed":
             returncodes.append(native.process.returncode)
             closed.set()
@@ -611,7 +674,7 @@ async def test_malformed_frame_reports_closed_only_after_process_termination(
         with pytest.raises(CodeUnavailableError):
             await native.rpc(method, {})
         await asyncio.wait_for(closed.wait(), 8)
-        assert returncodes and returncodes[0] is not None
+        assert len(returncodes) > 0 and returncodes[0] is not None
         assert native.process.stdout is not None and native.process.stdout.at_eof()
     finally:
         if native.process.stdout is not None and not native.process.stdout.at_eof():
@@ -620,7 +683,9 @@ async def test_malformed_frame_reports_closed_only_after_process_termination(
 
 
 @pytest.mark.asyncio
-async def test_spawned_agent_prompt_is_visible_in_its_registered_root_session(tmp_path):
+async def test_spawned_agent_prompt_is_visible_in_its_registered_root_session(
+    tmp_path: Path,
+) -> None:
     native, events, completed, prompted = await connect(tmp_path, "child-prompt")
     try:
         await native.create_thread()
@@ -633,8 +698,8 @@ async def test_spawned_agent_prompt_is_visible_in_its_registered_root_session(tm
         await asyncio.wait_for(prompted.wait(), 3)
         event = next(event for event in events if event.kind == "prompt")
         assert event.thread_id == "native-1"
-        assert event.prompt.turn_id is None
-        assert event.prompt.raw["threadId"] == "child-1"
+        assert require_present(event.prompt).turn_id is None
+        assert require_present(event.prompt).raw["threadId"] == "child-1"
         await native.respond(0, native.prepare_answer(0, {"choice": "0"}))
         await asyncio.wait_for(completed.wait(), 3)
     finally:
@@ -644,9 +709,9 @@ async def test_spawned_agent_prompt_is_visible_in_its_registered_root_session(tm
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reasoning", [True, False])
 async def test_turn_start_resets_sticky_effort_and_preserves_client_identity(
-    tmp_path, monkeypatch, reasoning
-):
-    async def receive(event):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reasoning: bool
+) -> None:
+    async def receive(event: object) -> None:
         pass
 
     native = CodexAppServer(
@@ -660,7 +725,7 @@ async def test_turn_start_resets_sticky_effort_and_preserves_client_identity(
     native.thread_id = "thread"
     requests = []
 
-    async def rpc(method, params):
+    async def rpc(method: str, params: JsonObject) -> JsonObject:
         assert method == "turn/start"
         requests.append(params)
         return {"turn": {"id": "turn"}}

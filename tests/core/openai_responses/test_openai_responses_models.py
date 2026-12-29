@@ -85,7 +85,7 @@ def test_responses_request_preserves_existing_pydantic_coercion() -> None:
 
 def test_responses_request_still_requires_model() -> None:
     with pytest.raises(ValidationError):
-        OpenAIResponsesRequest.model_validate({"input": "hello"})
+        _ = OpenAIResponsesRequest.model_validate({"input": "hello"})
 
 
 def test_responses_request_keeps_openapi_component_name() -> None:

@@ -1,26 +1,32 @@
 """ChatGPT Codex provider backed by shared SDK Responses execution."""
 
-import asyncio
 import sys
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any
+from typing import override
 
 import httpx2
 from openai import AsyncOpenAI
+from packaging.version import Version
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.json_types import is_wire_list, is_wire_mapping
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
+    ProviderCorrectionAction,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.endpoint import RequestEndpoint
-from free_claude_code.providers.failure_policy import provider_authentication_status
+from free_claude_code.providers.failure_classification import classify
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.model_listing import (
     optional_input_modalities,
@@ -29,10 +35,13 @@ from free_claude_code.providers.model_listing import (
 )
 from free_claude_code.providers.openai_client import OpenAIRequestClient
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
-from free_claude_code.providers.request_recovery import RequestRecovery
+from free_claude_code.providers.stream_failure_resolution import (
+    Repair,
+    Stage,
+    repairs,
+)
 
-from .auth import OpenAIAuthManager
-from .endpoint import CodexEndpointContext
+from .endpoint import CodexCredentials, CodexEndpointContext
 from .login import OPENAI_CODEX_ORIGINATOR
 
 try:
@@ -48,11 +57,12 @@ class OpenAICodexProvider(BaseProvider):
         self,
         config: ProviderConfig,
         *,
-        auth: OpenAIAuthManager,
-        admission: ProviderAdmissionController,
+        auth: CodexCredentials,
+        admission: ProviderAdmission,
+        history_cache: HistoryModeCache | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        super().__init__(config)
+        super().__init__(config, history_cache=history_cache)
         self._auth = auth
         self._admission = admission
         self._client_headers = {
@@ -80,6 +90,7 @@ class OpenAICodexProvider(BaseProvider):
         self._responses = OpenAIResponsesTransport(
             client=self._client,
             admission=admission,
+            history_cache=self._history_cache,
             provider_name="OpenAI",
             read_timeout_s=config.http_read_timeout,
             log_raw_sse_events=config.log_raw_sse_events,
@@ -102,12 +113,12 @@ class OpenAICodexProvider(BaseProvider):
         """Discover models visible to the currently connected ChatGPT account."""
         return _model_infos(await self._list_models_payload())
 
-    async def _list_models_payload(self) -> Any:
+    async def _list_models_payload(self) -> object:
         """Admit each catalog GET while borrowing request-scoped SDK credentials."""
-        execution = self._admission.start_execution()
+        execution = self._admission.start_execution(model=None)
         endpoint = RequestEndpoint(self._endpoint())
         request_client = OpenAIRequestClient(self._pool)
-        recovery = RequestRecovery(execution, endpoint=endpoint)
+        refreshed = False
         try:
             while execution.can_attempt:
                 scope: ProviderAttemptScope | None = None
@@ -126,23 +137,39 @@ class OpenAICodexProvider(BaseProvider):
                     payload = await client.get(
                         "models",
                         cast_to=object,
-                        options={"params": {"client_version": FCC_VERSION}},
+                        options={
+                            "params": {"client_version": _model_list_client_version()}
+                        },
                     )
                     await attempt.accept()
                     execution.succeed()
                     return payload
-                except asyncio.CancelledError:
-                    raise
                 except Exception as error:
                     if scope is not None:
-                        if await recovery.retry_authentication(
-                            error, provider_authentication_status(error), scope.attempt
+                        found = repairs(
+                            stage=Stage.OPEN,
+                            auth_status=classify(error).auth_status,
+                            can_refresh=endpoint.can_refresh,
+                            refreshed=refreshed,
+                            content_released=None,
+                            attempt_content_released=False,
+                            normal_stop_seen=False,
+                            continuing=False,
+                        )
+                        if (
+                            Repair.REFRESH in found
+                            and await scope.attempt.correct(error)
+                            is ProviderCorrectionAction.RETRY
                         ):
+                            refreshed = True
+                            endpoint.request_refresh()
                             continue
                         if not scope.attempt.accepted:
                             decision = await scope.attempt.fail(error)
                             if decision.retry_allowed:
                                 continue
+                            if decision.error is not error:
+                                raise decision.error from error
                     execution.fail(error)
                     raise
                 finally:
@@ -158,44 +185,47 @@ class OpenAICodexProvider(BaseProvider):
                 execution.abandon()
 
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: MessagesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         return self._responses.stream_messages(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            endpoint_context=self._endpoint(session_id=str(uuid.uuid4())),
-            model_info=model_info,
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+        )
+
+    @override
+    def stream_chat(
+        self, request: ChatRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        return self._responses.stream_chat(
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+        )
+
+    @override
+    def stream_gemini(
+        self, request: GeminiRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        return self._responses.stream_gemini(
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
         )
 
     def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: OpenAIResponsesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         return self._responses.stream_responses(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            endpoint_context=self._endpoint(session_id=str(uuid.uuid4())),
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
         )
+
+
+def _model_list_client_version() -> str:
+    """Format FCC's release and VCS development versions for the catalog API."""
+    if FCC_VERSION == "dev":
+        return "0.0.0-dev"
+    parsed = Version(FCC_VERSION)
+    formatted = f"{parsed.major}.{parsed.minor}.{parsed.micro}"
+    if parsed.dev is not None:
+        formatted += f"-dev.{parsed.dev}"
+    if parsed.local is not None:
+        formatted += f"+{parsed.local}"
+    return formatted
 
 
 async def _endpoint_required() -> str:
@@ -204,35 +234,33 @@ async def _endpoint_required() -> str:
     )
 
 
-def _model_infos(payload: Any) -> frozenset[ProviderModelInfo]:
-    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+def _model_infos(payload: object) -> frozenset[ProviderModelInfo]:
+    models = payload.get("models") if is_wire_mapping(payload) else None
+    if not is_wire_list(models):
         raise ValueError("OpenAI model-list response is missing the models array.")
     infos: set[ProviderModelInfo] = set()
-    for model in payload["models"]:
-        if not isinstance(model, dict):
+    for model in models:
+        if not is_wire_mapping(model):
             continue
         model_id = model.get("slug")
         visibility = model.get("visibility")
         if (
             not isinstance(model_id, str)
-            or not model_id.strip()
+            or model_id.strip() == ""
             or visibility != "list"
         ):
             continue
-        efforts = model.get(
-            "supported_reasoning_levels",
-            model.get("supported_reasoning_efforts"),
+        efforts = _reasoning_efforts(
+            model.get(
+                "supported_reasoning_levels", model.get("supported_reasoning_efforts")
+            )
         )
         infos.add(
             ProviderModelInfo(
                 model_id=model_id,
-                supports_thinking=_supports_reasoning(efforts),
+                supports_thinking=bool(efforts) if efforts is not None else None,
                 reasoning_capability=reasoning_capability_from_options(
-                    {
-                        "supported_efforts": [level["effort"] for level in efforts]
-                        if _supports_reasoning(efforts) is not None
-                        else None,
-                    }
+                    {"supported_efforts": efforts}
                 ),
                 input_modalities=optional_input_modalities(
                     model.get("input_modalities")
@@ -242,18 +270,20 @@ def _model_infos(payload: Any) -> frozenset[ProviderModelInfo]:
                 ),
             )
         )
-    if not infos:
+    if len(infos) == 0:
         raise ValueError("OpenAI did not advertise any visible models.")
     return frozenset(infos)
 
 
-def _supports_reasoning(levels: object) -> bool | None:
-    if not isinstance(levels, list):
+def _reasoning_efforts(levels: object) -> list[str] | None:
+    if not is_wire_list(levels):
         return None
+    efforts: list[str] = []
     for level in levels:
-        if not isinstance(level, dict):
+        if not is_wire_mapping(level):
             return None
         effort = level.get("effort")
-        if not isinstance(effort, str) or not effort.strip():
+        if not isinstance(effort, str) or effort.strip() == "":
             return None
-    return bool(levels)
+        efforts.append(effort)
+    return efforts

@@ -1,19 +1,34 @@
 """FastAPI route handlers."""
 
+import json
 from collections.abc import Mapping
+from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from loguru import logger
+from pydantic import ValidationError
 
-from free_claude_code.application.errors import ApplicationError
+from free_claude_code.application.errors import ApplicationError, InvalidRequestError
 from free_claude_code.application.ports import ProviderResolver, RequestRuntimeLease
+from free_claude_code.application.routing import ModelRouter, supports_native_messages
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
     MessagesRequest,
+    NativeTokenCountRequest,
     TokenCountRequest,
     get_token_count,
 )
+from free_claude_code.core.anthropic.models import TokenCountResponse
+from free_claude_code.core.anthropic.native import (
+    NativeMessagesError,
+    validate_messages_json,
+)
+from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.trace import trace_event
 
@@ -21,10 +36,14 @@ from .dependencies import (
     get_services,
     get_settings,
     require_anthropic_proxy_auth,
+    require_gemini_proxy_auth,
     require_proxy_auth,
     resolve_provider,
 )
 from .handlers import MessagesHandler, ResponsesHandler, TokenCountHandler
+from .handlers.chat import ChatHandler
+from .handlers.gemini import GeminiHandler
+from .inline_system_turns import reject_inline_system_turns
 from .model_catalog import (
     ModelCatalogView,
     ModelsListResponse,
@@ -39,21 +58,163 @@ from .response_streams import bind_response_lifetime
 router = APIRouter()
 
 
+def _unique_json_fields(pairs: list[tuple[str, JsonValue]]) -> JsonObject:
+    result: JsonObject = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+@router.post("/v1beta/models/{resource:path}")
+@router.post("/v1/models/{resource:path}")
+async def create_gemini_response(
+    resource: str,
+    request: Request,
+    request_data: Annotated[dict[str, object], Body()],
+    services: ApiServices = Depends(get_services),
+    _auth: None = Depends(require_gemini_proxy_auth),
+) -> Response:
+    try:
+        json.loads(await request.body(), object_pairs_hook=_unique_json_fields)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    model, separator, action = resource.rpartition(":")
+    if separator == "" or action not in {"generateContent", "streamGenerateContent"}:
+        raise HTTPException(status_code=404, detail="Unknown Gemini generation method")
+    if model.strip() == "" or any(
+        segment == ""
+        or segment in {".", ".."}
+        or any(char.isspace() for char in segment)
+        for segment in model.split("/")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid model resource")
+    streaming = action == "streamGenerateContent"
+    alt = request.query_params.getlist("alt")
+    if (
+        len(alt) > 1
+        or (streaming and alt != ["sse"])
+        or (not streaming and alt not in ([], ["json"]))
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Streaming requires alt=sse; JSON generation accepts alt=json",
+        )
+    if "model" in request_data:
+        raise HTTPException(status_code=400, detail="Specify the model in the URL only")
+    try:
+        data = GeminiRequest.model_validate({**request_data, "model": model})
+    except ValidationError as error:
+        raise RequestValidationError(
+            [{**item, "loc": ("body", *item["loc"])} for item in error.errors()],
+            body=request_data,
+        ) from error
+    lease = await services.requests.acquire()
+    try:
+        await lease.wait_for_token_estimation()
+        handler = GeminiHandler(
+            lease.settings,
+            _provider_resolver(lease),
+            generation_id=lease.generation_id,
+            request_headers={
+                key: value
+                for key, value in request.headers.items()
+                if key.lower() not in {"authorization", "x-api-key", "x-goog-api-key"}
+            },
+            model_info_lookup=lease.model_info,
+        )
+        response = await handler.create(
+            data, streaming=streaming, request_id=get_request_id(request)
+        )
+    except BaseException:
+        await lease.release()
+        raise
+    return await bind_response_lifetime(response, lease.release)
+
+
 def _provider_resolver(lease: RequestRuntimeLease) -> ProviderResolver:
-    return lambda provider_type: resolve_provider(provider_type, lease=lease)
+    return lambda provider_type, api_key_number: resolve_provider(
+        provider_type, api_key_number, lease=lease
+    )
+
+
+@router.post("/v1/chat/completions")
+async def create_chat_completion(
+    request: Request,
+    request_data: ChatRequest,
+    services: ApiServices = Depends(get_services),
+    _auth: None = Depends(require_proxy_auth),
+) -> Response:
+    lease = await services.requests.acquire()
+    try:
+        await lease.wait_for_token_estimation()
+        handler = ChatHandler(
+            lease.settings,
+            _provider_resolver(lease),
+            generation_id=lease.generation_id,
+            request_headers=request.headers,
+            model_info_lookup=lease.model_info,
+        )
+        response = await handler.create(
+            request_data, request_id=get_request_id(request)
+        )
+    except BaseException:
+        await lease.release()
+        raise
+    return await bind_response_lifetime(response, lease.release)
+
+
+@router.api_route("/v1/chat/completions", methods=["HEAD", "OPTIONS"])
+async def probe_chat(_auth: None = Depends(require_proxy_auth)) -> Response:
+    return _probe_response("POST, HEAD, OPTIONS")
 
 
 async def _create_messages_response(
     services: ApiServices,
-    request_data: MessagesRequest,
+    request_data: MessagesRequest | JsonObject,
     *,
     request_id: str,
     request_headers: Mapping[str, str] | None = None,
-) -> object:
+) -> Response:
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
-        await lease.wait_for_token_estimation()
+        router = ModelRouter(lease.settings)
+        raw: JsonObject = (
+            request_data.model_dump(mode="json", exclude_unset=True)
+            if isinstance(request_data, MessagesRequest)
+            else request_data
+        )
+        model = raw.get("model")
+        resolved = (
+            router.resolve(model)
+            if isinstance(model, str) and model.strip() != ""
+            else None
+        )
+        native = resolved is not None and supports_native_messages(
+            resolved.primary.provider_id
+        )
+        native_request = None
+        if native:
+            try:
+                native_request = NativeMessagesRequest(raw)
+            except NativeMessagesError as error:
+                raise InvalidRequestError(str(error)) from error
+        else:
+            if not isinstance(request_data, MessagesRequest):
+                reject_inline_system_turns(raw, request_headers)
+                try:
+                    request_data = MessagesRequest.model_validate(raw)
+                except ValidationError as error:
+                    raise RequestValidationError(
+                        [
+                            {**item, "loc": ("body", *item["loc"])}
+                            for item in error.errors()
+                        ],
+                        body=raw,
+                    ) from error
+            await lease.wait_for_token_estimation()
         handler = MessagesHandler(
             lease.settings,
             web_tools=services.web_tools,
@@ -63,7 +224,15 @@ async def _create_messages_response(
             request_headers=request_headers,
             model_info_lookup=lease.model_info,
         )
-        response = await handler.create(request_data, request_id=request_id)
+        if native_request is not None:
+            assert resolved is not None
+            response = await handler.create_native(
+                router.route_native_messages(native_request, resolved),
+                request_id=request_id,
+            )
+        else:
+            assert isinstance(request_data, MessagesRequest)
+            response = await handler.create(request_data, request_id=request_id)
     except ApplicationError as exc:
         if lease is not None:
             await lease.release()
@@ -86,7 +255,7 @@ async def _create_responses_response(
     *,
     request_id: str,
     request_headers: Mapping[str, str] | None = None,
-) -> object:
+) -> Response:
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
@@ -96,6 +265,7 @@ async def _create_responses_response(
             provider_resolver=_provider_resolver(lease),
             generation_id=lease.generation_id,
             request_headers=request_headers,
+            model_info_lookup=lease.model_info,
         )
         response = await handler.create(request_data, request_id=request_id)
     except ApplicationError as exc:
@@ -121,21 +291,23 @@ def _probe_response(allow: str) -> Response:
 @router.post("/v1/messages")
 async def create_message(
     request: Request,
-    request_data: MessagesRequest,
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_anthropic_proxy_auth),
-):
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> Response:
     """Create a message (JSON by default; stream=true returns Anthropic SSE)."""
     return await _create_messages_response(
         services,
-        request_data,
+        cast(JsonObject, request_data),
         request_id=get_request_id(request),
         request_headers=request.headers,
     )
 
 
 @router.api_route("/v1/messages", methods=["HEAD", "OPTIONS"])
-async def probe_messages(_auth=Depends(require_anthropic_proxy_auth)):
+async def probe_messages(
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> Response:
     return _probe_response("POST, HEAD, OPTIONS")
 
 
@@ -144,8 +316,8 @@ async def create_response(
     request: Request,
     request_data: OpenAIResponsesRequest,
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> Response:
     """Create an OpenAI Responses-compatible response through this proxy."""
     return await _create_responses_response(
         services,
@@ -156,37 +328,68 @@ async def create_response(
 
 
 @router.api_route("/v1/responses", methods=["HEAD", "OPTIONS"])
-async def probe_responses(_auth=Depends(require_proxy_auth)):
+async def probe_responses(_auth: None = Depends(require_proxy_auth)) -> Response:
     return _probe_response("POST, HEAD, OPTIONS")
 
 
-@router.post("/v1/messages/count_tokens")
+@router.post("/v1/messages/count_tokens", response_model=None)
 async def count_tokens(
     request: Request,
-    request_data: TokenCountRequest,
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_anthropic_proxy_auth),
-):
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> TokenCountResponse:
     """Count tokens for a request."""
     lease = await services.requests.acquire()
     try:
+        model_router = ModelRouter(lease.settings)
+        model = request_data.get("model")
+        if isinstance(model, str) and model.strip() == "":
+            raise InvalidRequestError("Messages model must not be empty.")
+        resolved = (
+            model_router.resolve(model)
+            if isinstance(model, str) and model.strip() != ""
+            else None
+        )
+        try:
+            if resolved is not None and supports_native_messages(
+                resolved.primary.provider_id
+            ):
+                validate_messages_json(request_data)
+                counted = NativeTokenCountRequest.model_validate(request_data)
+            else:
+                reject_inline_system_turns(request_data, request.headers)
+                counted = TokenCountRequest.model_validate(request_data)
+        except NativeMessagesError as error:
+            raise InvalidRequestError(str(error)) from error
+        except ValidationError as error:
+            raise RequestValidationError(
+                [{**item, "loc": ("body", *item["loc"])} for item in error.errors()],
+                body=request_data,
+            ) from error
         await lease.wait_for_token_estimation()
-        handler = TokenCountHandler(lease.settings, token_counter=get_token_count)
-        return handler.count(request_data, request_id=get_request_id(request))
+        handler = TokenCountHandler(
+            lease.settings, model_router=model_router, token_counter=get_token_count
+        )
+        return handler.count(
+            counted, request_id=get_request_id(request), resolved=resolved
+        )
     finally:
         await lease.release()
 
 
 @router.api_route("/v1/messages/count_tokens", methods=["HEAD", "OPTIONS"])
-async def probe_count_tokens(_auth=Depends(require_anthropic_proxy_auth)):
+async def probe_count_tokens(
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> Response:
     return _probe_response("POST, HEAD, OPTIONS")
 
 
-@router.get("/")
+@router.get("/", response_model=None)
 async def root(
     settings: Settings = Depends(get_settings),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> dict[str, str]:
     return {
         "status": "ok",
         "provider": parse_provider_type(settings.model),
@@ -195,17 +398,17 @@ async def root(
 
 
 @router.api_route("/", methods=["HEAD", "OPTIONS"])
-async def probe_root():
+async def probe_root() -> Response:
     return _probe_response("GET, HEAD, OPTIONS")
 
 
-@router.get("/health")
-async def health():
+@router.get("/health", response_model=None)
+async def health() -> dict[str, str]:
     return {"status": "healthy"}
 
 
 @router.api_route("/health", methods=["HEAD", "OPTIONS"])
-async def probe_health():
+async def probe_health() -> Response:
     return _probe_response("GET, HEAD, OPTIONS")
 
 
@@ -215,14 +418,21 @@ async def probe_health():
     response_model_exclude_none=True,
 )
 async def list_models(
-    view: ModelCatalogView = ModelCatalogView.CLAUDE,
+    view: ModelCatalogView | None = None,
+    x_fcc_model_view: ModelCatalogView | None = Header(default=None),
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> ModelsListResponse:
     """List the model ids this proxy advertises to compatible clients."""
     trace_event(stage="ingress", event="free_claude_code.api.models.list", source="api")
-    snapshot = await services.requests.wait_for_catalog()
-    return build_models_list_response(snapshot.settings, snapshot, view=view)
+    snapshot = services.requests.catalog_snapshot()
+    if view is None:
+        view = x_fcc_model_view
+    return build_models_list_response(
+        snapshot.settings,
+        snapshot,
+        view=view if view is not None else ModelCatalogView.CLAUDE,
+    )
 
 
 @router.get(
@@ -232,19 +442,19 @@ async def list_models(
 )
 async def list_muse_models(
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> ModelsListResponse:
     """List the direct Responses models expected by Muse Code."""
     trace_event(stage="ingress", event="free_claude_code.api.models.list", source="api")
-    snapshot = await services.requests.wait_for_catalog()
+    snapshot = services.requests.catalog_snapshot()
     return build_muse_models_list_response(snapshot.settings, snapshot)
 
 
-@router.post("/stop")
+@router.post("/stop", response_model=None)
 async def stop_cli(
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> JsonObject:
     """Stop all CLI sessions and pending tasks."""
     result = await services.tasks.stop_all()
     if result is None:
@@ -253,7 +463,7 @@ async def stop_cli(
         logger.info("STOP_CLI: source={} cancelled_count=N/A", result.source)
         return {"status": "stopped", "source": result.source}
 
-    count = result.cancelled_count or 0
+    count = result.cancelled_count if result.cancelled_count is not None else 0
     trace_event(
         stage="ingress",
         event="free_claude_code.api.cli.stop_via_messaging_workflow",

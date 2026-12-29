@@ -1,31 +1,61 @@
 """Token estimation for Anthropic-compatible requests."""
 
 import json
+from collections.abc import Callable, Sequence
 
 from loguru import logger
 
-from free_claude_code.core.token_estimation import estimate_text_tokens
+from free_claude_code.core.json_types import is_wire_dict, is_wire_list
+from free_claude_code.core.text import text_or
+from free_claude_code.core.token_estimation import (
+    estimate_image_tokens,
+    estimate_text_tokens,
+)
 
-from .content import get_block_attr
-from .models import Message, SystemContent, Tool
+from .content import get_block_attr, get_block_type
+from .models import Message, NativeTokenCountMessage, SystemContent, Tool
+
+type CountMessages = Sequence[Message | NativeTokenCountMessage]
+type CountSystem = str | Sequence[SystemContent | dict[str, object]] | None
+type CountTools = Sequence[Tool | dict[str, object]] | None
+type TokenCounter = Callable[[CountMessages, CountSystem, CountTools], int]
+
+
+def _image_tokens(block: object) -> int:
+    """Estimate one image block from its base64 size, or a flat cost without data.
+
+    Tool-result content is not validated, so ``data`` can be any JSON value there;
+    only a string has a meaningful size, anything else gets the flat cost.
+    """
+    source = get_block_attr(block, "source")
+    if is_wire_dict(source):
+        data = source.get("data")
+        if not bool(data):
+            data = source.get("base64")
+        if isinstance(data, str) and data != "":
+            return estimate_image_tokens(len(data))
+    return estimate_image_tokens()
 
 
 def get_token_count(
-    messages: list[Message],
-    system: str | list[SystemContent] | None = None,
-    tools: list[Tool] | None = None,
+    messages: CountMessages,
+    system: CountSystem = None,
+    tools: CountTools = None,
 ) -> int:
     """Estimate token count for a request."""
     total_tokens = 0
 
-    if system:
+    if system is not None and len(system) > 0:
         if isinstance(system, str):
             total_tokens += estimate_text_tokens(system)
-        elif isinstance(system, list):
+        else:
             for block in system:
-                text = get_block_attr(block, "text", "")
-                if text:
-                    total_tokens += estimate_text_tokens(str(text))
+                if isinstance(block, dict) and block.get("type") != "text":
+                    total_tokens += estimate_text_tokens(json.dumps(block))
+                else:
+                    text = get_block_attr(block, "text", "")
+                    if bool(text):
+                        total_tokens += estimate_text_tokens(str(text))
         total_tokens += 4
 
     for msg in messages:
@@ -33,7 +63,7 @@ def get_token_count(
             total_tokens += estimate_text_tokens(msg.content)
         elif isinstance(msg.content, list):
             for block in msg.content:
-                b_type = get_block_attr(block, "type") or None
+                b_type = get_block_attr(block, "type")
 
                 if b_type == "text":
                     text = get_block_attr(block, "text", "")
@@ -50,20 +80,21 @@ def get_token_count(
                     total_tokens += estimate_text_tokens(str(block_id))
                     total_tokens += 15
                 elif b_type == "image":
-                    source = get_block_attr(block, "source")
-                    if isinstance(source, dict):
-                        data = source.get("data") or source.get("base64") or ""
-                        if data:
-                            total_tokens += max(85, len(data) // 3000)
-                        else:
-                            total_tokens += 765
-                    else:
-                        total_tokens += 765
+                    total_tokens += _image_tokens(block)
                 elif b_type == "tool_result":
                     content = get_block_attr(block, "content", "")
                     tool_use_id = get_block_attr(block, "tool_use_id", "")
                     if isinstance(content, str):
                         total_tokens += estimate_text_tokens(content)
+                    elif is_wire_list(content):
+                        # Images returned by a tool (Read on an image, MCP screenshots)
+                        # are priced like top-level images; serializing them would
+                        # count their base64 payload as text.
+                        images = [p for p in content if get_block_type(p) == "image"]
+                        others = [p for p in content if get_block_type(p) != "image"]
+                        total_tokens += sum(_image_tokens(image) for image in images)
+                        if len(others) > 0 or len(images) == 0:
+                            total_tokens += estimate_text_tokens(json.dumps(others))
                     else:
                         total_tokens += estimate_text_tokens(json.dumps(content))
                     total_tokens += estimate_text_tokens(str(tool_use_id))
@@ -73,10 +104,8 @@ def get_token_count(
                     "web_search_tool_result",
                     "web_fetch_tool_result",
                 ):
-                    if hasattr(block, "model_dump"):
-                        blob: object = block.model_dump()
-                    else:
-                        blob = block
+                    dump = getattr(block, "model_dump", None)
+                    blob: object = dump() if callable(dump) else block
                     try:
                         total_tokens += estimate_text_tokens(
                             json.dumps(blob, default=str, ensure_ascii=False)
@@ -97,15 +126,19 @@ def get_token_count(
                     except TypeError, ValueError:
                         total_tokens += estimate_text_tokens(str(block))
 
-    if tools:
+    if tools is not None and len(tools) > 0:
         for tool in tools:
             tool_str = (
-                tool.name + (tool.description or "") + json.dumps(tool.input_schema)
+                json.dumps(tool)
+                if isinstance(tool, dict)
+                else tool.name
+                + text_or(tool.description, "")
+                + json.dumps(tool.input_schema)
             )
             total_tokens += estimate_text_tokens(tool_str)
 
     total_tokens += len(messages) * 4
-    if tools:
+    if tools is not None and len(tools) > 0:
         total_tokens += len(tools) * 5
 
     return max(1, total_tokens)

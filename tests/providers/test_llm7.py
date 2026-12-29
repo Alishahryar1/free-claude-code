@@ -1,10 +1,7 @@
 """Tests for the LLM7.io OpenAI-chat provider profile."""
 
-from unittest.mock import AsyncMock
-
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -19,11 +16,15 @@ from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
+from tests.wire_payload import array_payload, object_payload
 
 _MODEL = "openai/gpt-oss-120b"
 _SELECTOR_IDS = frozenset({"default", "fast", "pro"})
@@ -36,8 +37,6 @@ def llm7_provider() -> OpenAIChatProvider:
         make_provider_config(
             api_key="test-llm7-key",
             base_url=LLM7_DEFAULT_BASE,
-            rate_limit=10,
-            rate_window=60,
         ),
         admission=immediate_admission(provider_name="llm7", max_attempts=1),
     )
@@ -66,14 +65,14 @@ def _request(**overrides: JsonValue) -> MessagesRequest:
 def _catalog_model(
     model_id: str = _MODEL,
     *,
-    model_type: object = "chat",
-    stream: object = True,
-    tools_calling: object = True,
+    model_type: JsonValue = "chat",
+    stream: JsonValue = True,
+    tools_calling: JsonValue = True,
     reasoning: bool | None = None,
-    input_modalities: object = ("text",),
+    input_modalities: JsonValue = ("text",),
     context_window_tokens: int | None = None,
-) -> dict[str, object]:
-    model: dict[str, object] = {
+) -> JsonObject:
+    model: JsonObject = {
         "id": model_id,
         "model_type": model_type,
         "stream": stream,
@@ -94,9 +93,10 @@ def test_constructs_standard_openai_chat_provider(
     llm7_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(llm7_provider, OpenAIChatProvider)
-    assert llm7_provider._provider_name == "LLM7"
-    assert llm7_provider._api_key == "test-llm7-key"
-    assert llm7_provider._base_url == LLM7_DEFAULT_BASE
+    assert llm7_provider.profile.provider_name == "LLM7"
+    assert_chat_client(
+        llm7_provider, api_key="test-llm7-key", base_url=LLM7_DEFAULT_BASE
+    )
 
 
 @pytest.mark.parametrize(
@@ -107,11 +107,16 @@ def test_preserves_provider_reasoning_default_and_standard_request_fields(
     llm7_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
 ) -> None:
-    body = llm7_provider._chat._build_request_body(_request(), reasoning=reasoning)
+    body = messages_chat_body(llm7_provider, _request(), reasoning=reasoning)
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
     assert body["model"] == _MODEL
-    assert body["tools"][0]["function"]["name"] == "read_file"
+    assert (
+        object_payload(object_payload(array_payload(body["tools"])[0])["function"])[
+            "name"
+        ]
+        == "read_file"
+    )
     assert "reasoning" not in body
     assert "reasoning_effort" not in body
     assert "thinking" not in body
@@ -150,12 +155,9 @@ def test_replays_reasoning_content_with_tool_history(
         ]
     )
 
-    body = llm7_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(llm7_provider, request)
 
-    assert body["messages"][1] == {
+    assert array_payload(body["messages"])[1] == {
         "role": "assistant",
         "content": "I will inspect it.",
         "reasoning_content": "Read it first.",
@@ -170,7 +172,7 @@ def test_replays_reasoning_content_with_tool_history(
             }
         ],
     }
-    assert body["messages"][2] == {
+    assert array_payload(body["messages"])[2] == {
         "role": "tool",
         "tool_call_id": "toolu_1",
         "content": "print('hello')",
@@ -181,8 +183,9 @@ def test_replays_reasoning_content_with_tool_history(
 async def test_filters_catalog_and_adds_live_authoritative_selectors(
     llm7_provider: OpenAIChatProvider,
 ) -> None:
-    llm7_provider._client.get = AsyncMock(
-        return_value={
+    model_infos = await list_standard_models(
+        llm7_provider,
+        {
             "data": [
                 _catalog_model(
                     "reasoning-model",
@@ -201,10 +204,8 @@ async def test_filters_catalog_and_adds_live_authoritative_selectors(
                 _catalog_model("nonstreaming-chat", stream=False),
                 _catalog_model("chat-without-tools", tools_calling=False),
             ]
-        }
+        },
     )
-
-    model_infos = await llm7_provider.list_model_infos()
 
     assert model_infos == frozenset(
         {
@@ -253,17 +254,15 @@ async def test_filters_catalog_and_adds_live_authoritative_selectors(
 async def test_rejects_missing_or_wrongly_typed_required_catalog_metadata(
     llm7_provider: OpenAIChatProvider,
     field: str,
-    value: object,
+    value: JsonValue,
 ) -> None:
     item = _catalog_model()
     if value is None:
-        item.pop(field)
+        del item[field]
     else:
         item[field] = value
-    llm7_provider._client.get = AsyncMock(return_value={"data": [item]})
-
     with pytest.raises(ModelListResponseError, match=f"include {field} as"):
-        await llm7_provider.list_model_infos()
+        await list_standard_models(llm7_provider, {"data": [item]})
 
 
 @pytest.mark.asyncio
@@ -272,9 +271,7 @@ async def test_wrongly_typed_optional_reasoning_metadata_is_unknown(
 ) -> None:
     item = _catalog_model()
     item["reasoning"] = "true"
-    llm7_provider._client.get = AsyncMock(return_value={"data": [item]})
-
-    assert await llm7_provider.list_model_infos() == frozenset(
+    assert await list_standard_models(llm7_provider, {"data": [item]}) == frozenset(
         {
             ProviderModelInfo(
                 _MODEL,
@@ -291,35 +288,21 @@ async def test_wrongly_typed_optional_reasoning_metadata_is_unknown(
 async def test_selectors_do_not_mask_wholly_ineligible_catalog(
     llm7_provider: OpenAIChatProvider,
 ) -> None:
-    llm7_provider._client.get = AsyncMock(
-        return_value={"data": [_catalog_model(model_type="image")]}
-    )
-
     with pytest.raises(ModelListResponseError, match="did not include any model ids"):
-        await llm7_provider.list_model_infos()
+        await list_standard_models(
+            llm7_provider, {"data": [_catalog_model(model_type="image")]}
+        )
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_documented_url_and_bearer_auth(
-    llm7_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(200, json={"data": [_catalog_model()]})
-
-    await llm7_provider._client.close()
-    llm7_provider._client = AsyncOpenAI(
-        api_key="wire-llm7-key",
-        base_url=LLM7_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
+    provider = profiled_provider(
+        "llm7",
+        make_provider_config(api_key="wire-llm7-key", base_url=LLM7_DEFAULT_BASE),
     )
-    try:
-        model_infos = await llm7_provider.list_model_infos()
-    finally:
-        await llm7_provider.cleanup()
+    response = httpx2.Response(200, json={"data": [_catalog_model()]})
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -330,6 +313,5 @@ async def test_model_catalog_uses_documented_url_and_bearer_auth(
         }
         | {ProviderModelInfo(selector) for selector in _SELECTOR_IDS}
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://api.llm7.io/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-llm7-key"
+    assert str(response.request.url) == "https://api.llm7.io/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-llm7-key"

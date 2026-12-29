@@ -1,6 +1,7 @@
 """Contract tests for the installed `fcc-cline` launcher."""
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,6 +13,8 @@ from free_claude_code.cli.launchers.cline_config import (
     build_cline_config,
 )
 from free_claude_code.core.model_capabilities import ModelInputModality
+from tests.cli.conftest import LaunchCapture
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 
 def test_cline_config_uses_responses_and_only_known_metadata() -> None:
@@ -111,6 +114,7 @@ def test_cline_config_uses_responses_and_only_known_metadata() -> None:
                     },
                     "future_provider/unknown-model": {
                         "name": "Unknown model",
+                        "contextWindow": 200000,
                         "capabilities": ["streaming", "tools", "reasoning"],
                         "supportsReasoning": True,
                         "apiFormat": "openai-responses",
@@ -126,7 +130,7 @@ def test_cline_config_uses_responses_and_only_known_metadata() -> None:
 
 def test_cline_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_cline_config(
+        _ = build_cline_config(
             (),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",
@@ -135,23 +139,44 @@ def test_cline_config_rejects_empty_model_catalog() -> None:
         )
 
 
-def test_cline_native_configuration_is_available_to_child(launch_capture) -> None:
-    from tests.cli.test_launcher_workflow import launch
+def test_cline_native_configuration_is_available_to_child(
+    launch_capture: LaunchCapture,
+) -> None:
+    from tests.cli.launchers import launch
 
     launch_ids = []
+    hub_paths = []
 
-    def inspect(command, env):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         providers_path = Path(env["CLINE_PROVIDER_SETTINGS_PATH"])
-        providers = json.loads(providers_path.read_text())
-        models = json.loads(providers_path.with_name("models.json").read_text())
-        settings = providers["providers"][CLINE_PROVIDER_ID]["settings"]
-        assert settings["baseUrl"] == "http://127.0.0.1:8182/v1"
-        assert settings["apiKey"] == "launcher-test-token"
-        launch_ids.append(settings["headers"]["x-fcc-launch-id"])
-        assert launch_ids[-1]
-        assert settings["model"] in models["providers"][CLINE_PROVIDER_ID]["models"]
+        providers = decode_object(providers_path.read_text())
+        models = decode_object(providers_path.with_name("models.json").read_text())
+        settings = object_payload(
+            object_payload(providers["providers"])[CLINE_PROVIDER_ID]
+        )["settings"]
+        assert object_payload(settings)["baseUrl"] == "http://127.0.0.1:8182/v1"
+        assert object_payload(settings)["apiKey"] == "launcher-test-token"
+        launch_ids.append(
+            object_payload(object_payload(settings)["headers"])["x-fcc-launch-id"]
+        )
+        assert string_payload(launch_ids[-1]) != ""
+        assert object_payload(settings)["model"] in object_payload(
+            object_payload(object_payload(models["providers"])[CLINE_PROVIDER_ID])[
+                "models"
+            ]
+        )
         assert env["CLINE_SESSION_BACKEND_MODE"] == "local"
         assert command[:3] == ["cline", "--provider", "openai-native"]
+        hub_path = Path(env["CLINE_HUB_DISCOVERY_PATH"])
+        assert hub_path.parent.name == "hub"
+        assert hub_path.name == "production.json"
+        # Hub discovery must resolve inside the same ephemeral tree as the
+        # private provider files. The hub/ directory is pre-created so the
+        # child can record discovery state; the file itself must not exist.
+        assert hub_path.parent.parent == providers_path.parent.parent
+        assert hub_path.parent.is_dir()
+        assert not hub_path.exists()
+        hub_paths.append(hub_path)
 
     launch_capture.on_start = inspect
     args = ["--model", "native-selection", "--data-dir", "native-data-dir"]
@@ -159,3 +184,32 @@ def test_cline_native_configuration_is_available_to_child(launch_capture) -> Non
     assert launch_capture.commands[0][-len(args) :] == args
     launch("cline", [])
     assert launch_ids[0] != launch_ids[1]
+    assert hub_paths[0] != hub_paths[1]
+    assert all(not hub_path.exists() for hub_path in hub_paths)
+
+
+def test_cline_hub_discovery_path_overrides_stale_inherited_value(
+    launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.cli.launchers import launch
+
+    monkeypatch.setenv("CLINE_HUB_DISCOVERY_PATH", "stale-user-hub-discovery.json")
+    dir_existed_at_start = []
+
+    def inspect(command: object, env: Mapping[str, str]) -> None:
+        hub_dir = Path(env["CLINE_HUB_DISCOVERY_PATH"]).parent
+        dir_existed_at_start.append(hub_dir.is_dir())
+
+    launch_capture.on_start = inspect
+    launch("cline", [])
+    hub_path = Path(launch_capture.environments[0]["CLINE_HUB_DISCOVERY_PATH"])
+    # The stale user-level discovery file must be replaced by the isolated
+    # ephemeral path, never inherited by the fcc-cline child. The hub/
+    # directory is pre-created at launch (checked via on_start, since the
+    # ephemeral tree is cleaned up when the launcher exits); only the file
+    # itself must not be pre-created.
+    assert hub_path.name == "production.json"
+    assert hub_path.parent.name == "hub"
+    assert str(hub_path) != "stale-user-hub-discovery.json"
+    assert dir_existed_at_start == [True]
+    assert not hub_path.exists()

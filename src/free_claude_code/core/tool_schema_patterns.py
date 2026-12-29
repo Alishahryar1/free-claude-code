@@ -3,7 +3,8 @@
 import re
 import unicodedata
 from functools import cache
-from typing import Any
+
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 _CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 _SCHEMA_MAP_KEYS = frozenset(
@@ -38,7 +39,7 @@ _SCHEMA_KEYS = frozenset(
 )
 
 
-def translate_tool_schema_patterns(schema: Any) -> Any:
+def translate_tool_schema_patterns(schema: JsonValue) -> JsonValue:
     """Copy changed schema paths only; instance data and unsupported regexes pass through."""
     if isinstance(schema, list):
         items = [translate_tool_schema_patterns(item) for item in schema]
@@ -49,7 +50,7 @@ def translate_tool_schema_patterns(schema: Any) -> Any:
         )
     if not isinstance(schema, dict):
         return schema
-    result = {}
+    result: JsonObject = {}
     changed = False
     for key, value in schema.items():
         replacement = value
@@ -121,7 +122,7 @@ def _translate_pattern(pattern: str) -> str:
             return pattern
         previous = char
         index += 1
-    if in_class or not replacements:
+    if in_class or len(replacements) == 0:
         return pattern
     ranges = _category_ranges()
     parts = []
@@ -132,7 +133,7 @@ def _translate_pattern(pattern: str) -> str:
     parts.append(pattern[offset:])
     translated = "".join(parts)
     try:
-        re.compile(translated)
+        _ = re.compile(translated)
     except re.error, OverflowError, RecursionError:
         return pattern
     return translated
@@ -147,7 +148,7 @@ def _category_ranges() -> dict[str, str]:
         if category not in ranges:
             continue
         spans = ranges[category]
-        if spans and spans[-1][1] == point - 1:
+        if len(spans) > 0 and spans[-1][1] == point - 1:
             spans[-1] = (spans[-1][0], point)
         else:
             spans.append((point, point))

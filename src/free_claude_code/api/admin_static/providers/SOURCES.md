@@ -8,9 +8,11 @@ The LLaMA.cpp icon comes from the upstream llama.cpp repository; its MIT license
 | Asset | Source |
 | --- | --- |
 | `agnesai.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/agnesai.svg |
+| `anthropic.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/anthropic.svg |
 | `azure-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/azure-color.svg |
 | `bedrock-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/bedrock-color.svg |
 | `cerebras-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/cerebras-color.svg |
+| `cheaperinference.svg` | https://www.cheaperinference.com/icon.svg |
 | `chutes.png` | https://chutes.ai/favicon.png |
 | `cline.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/cline.svg |
 | `codebuddy.svg` | Placeholder mark created for this project (brand mark belongs to Tencent) |
@@ -41,6 +43,10 @@ The LLaMA.cpp icon comes from the upstream llama.cpp repository; its MIT license
 | `openai.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/openai.svg |
 | `opencode.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/opencode.svg |
 | `openrouter.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/openrouter.svg |
+| `orcarouter.png` | https://www.orcarouter.ai/apple-touch-icon.png |
+| `atlascloud.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/atlascloud.svg |
+| `xkiro.png` | https://xkiro.com/images/logo/logo-xt-green.png |
+| `opper.svg` | https://opper.ai/ (provided by Opper, single-colour `currentColor` mark) |
 | `poolside-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/poolside-color.svg |
 | `qwen-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/qwen-color.svg |
 | `sambanova-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/sambanova-color.svg |

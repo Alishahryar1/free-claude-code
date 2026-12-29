@@ -1,9 +1,13 @@
 """NVIDIA NIM / Riva offline ASR for voice notes (provider-owned transport)."""
 
 import asyncio
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Protocol
 
 from loguru import logger
+
+from free_claude_code.core.text import text_or
 
 # NVIDIA NIM Whisper model mapping: (function_id, language_code)
 _NIM_ASR_MODEL_MAP: dict[str, tuple[str, str]] = {
@@ -54,7 +58,7 @@ class NvidiaNimTranscriber:
             self._key = ""
 
     def _transcribe_sync(self, file_path: Path) -> str:
-        if not self._key:
+        if self._key == "":
             raise ValueError(
                 "NVIDIA NIM transcription requires a non-empty "
                 "nvidia_nim_api_key (configure NVIDIA_NIM_API_KEY)."
@@ -66,13 +70,7 @@ class NvidiaNimTranscriber:
                 f"Supported models: {', '.join(_NIM_ASR_MODEL_MAP)}"
             )
         function_id, language_code = model_config
-        try:
-            import riva.client
-        except ImportError as exc:
-            raise ImportError(
-                "NVIDIA NIM transcription requires the voice extra. "
-                "Install with: uv sync --extra voice"
-            ) from exc
+        import riva.client
 
         auth = riva.client.Auth(
             use_ssl=True,
@@ -93,13 +91,25 @@ class NvidiaNimTranscriber:
             response = asr_service.offline_recognize(data, config)
 
             transcript = ""
-            results = getattr(response, "results", None)
-            if results and results[0].alternatives:
+            results: Sequence[_ASRResult] | None = getattr(response, "results", None)
+            if (results is not None and len(results) > 0) and len(
+                results[0].alternatives
+            ) > 0:
                 transcript = results[0].alternatives[0].transcript
             logger.debug("NIM transcription: {} chars", len(transcript))
-            return transcript or "(no speech detected)"
+            return text_or(transcript, "(no speech detected)")
         finally:
             auth.channel.close()
+
+
+class _ASRAlternative(Protocol):
+    @property
+    def transcript(self) -> str: ...
+
+
+class _ASRResult(Protocol):
+    @property
+    def alternatives(self) -> Sequence[_ASRAlternative]: ...
 
 
 async def _wait_for_thread_exit(worker: asyncio.Task[str]) -> None:
@@ -110,4 +120,4 @@ async def _wait_for_thread_exit(worker: asyncio.Task[str]) -> None:
         except asyncio.CancelledError:
             continue
     if not worker.cancelled():
-        worker.exception()
+        _ = worker.exception()

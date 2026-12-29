@@ -1,10 +1,11 @@
-"""Strict request-local correction for Groq TPM-size rejections."""
+"""Recognize Groq token-limit rejections and correct combined TPM output budgets."""
 
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.providers.failure_classification import error_mappings
 
 _MAX_DECIMAL_DIGITS = 19
 _TPM_PREFIX = r"(?<![a-z])tokens\s+per\s+minute\s*\(\s*tpm\s*\)\s*:\s*"
@@ -31,11 +32,8 @@ class GroqTpmCorrection:
     corrected_max_completion_tokens: int
 
 
-def correct_tpm_completion_budget(
-    error: Exception,
-    body: Mapping[str, JsonValue],
-) -> GroqTpmCorrection | None:
-    """Subtract Groq's reported TPM overage from this request's output cap."""
+def token_limit_message(error: Exception) -> str | None:
+    """Recognize Groq's structured token-rate rejection, regardless of quota wording."""
     if _status_code(error) != 413:
         return None
 
@@ -48,7 +46,16 @@ def correct_tpm_completion_budget(
         return None
 
     message = detail.get("message")
-    if not isinstance(message, str):
+    return message if isinstance(message, str) else None
+
+
+def correct_tpm_completion_budget(
+    error: Exception,
+    body: Mapping[str, JsonValue],
+) -> GroqTpmCorrection | None:
+    """Subtract Groq's reported TPM overage from this request's output cap."""
+    message = token_limit_message(error)
+    if message is None:
         return None
     if sum(1 for _ in _TPM_MARKER.finditer(message)) != 1:
         return None
@@ -97,12 +104,7 @@ def _status_code(error: Exception) -> int | None:
 
 
 def _error_detail(value: object) -> Mapping[object, object] | None:
-    if not isinstance(value, Mapping):
-        return None
-    candidates: list[Mapping[object, object]] = []
-    if _DETAIL_FIELDS.issubset(value):
-        candidates.append(value)
-    nested = value.get("error")
-    if isinstance(nested, Mapping) and _DETAIL_FIELDS.issubset(nested):
-        candidates.append(nested)
+    candidates = [
+        item for item in error_mappings(value) if _DETAIL_FIELDS.issubset(item)
+    ]
     return candidates[0] if len(candidates) == 1 else None

@@ -2,6 +2,9 @@
 
 from dataclasses import FrozenInstanceError, dataclass
 from enum import StrEnum
+from typing import TypeIs
+
+from .stream_recovery import StreamFailureContext
 
 
 class FailureKind(StrEnum):
@@ -26,6 +29,7 @@ class ExecutionFailure(Exception):
     status_code: int
     message: str
     retryable: bool
+    stream_context: StreamFailureContext | None = None
 
     def __post_init__(self) -> None:
         Exception.__init__(self, self.message)
@@ -38,13 +42,20 @@ class ExecutionFailure(Exception):
         super().__setattr__(name, value)
 
 
+def _is_exception_group(
+    exc: BaseException,
+) -> TypeIs[BaseExceptionGroup[BaseException]]:
+    """Narrow to a group whose members keep their known base type."""
+    return isinstance(exc, BaseExceptionGroup)
+
+
 def find_execution_failure(exc: BaseException) -> ExecutionFailure | None:
     """Return the first canonical failure in an exception or nested group."""
     pending = [exc]
-    while pending:
+    while len(pending) > 0:
         current = pending.pop()
         if isinstance(current, ExecutionFailure):
             return current
-        if isinstance(current, BaseExceptionGroup):
+        if _is_exception_group(current):
             pending.extend(reversed(current.exceptions))
     return None

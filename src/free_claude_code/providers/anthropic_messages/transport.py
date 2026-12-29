@@ -1,33 +1,41 @@
 """Native Messages HTTP execution with one admitted recovery budget."""
 
-import asyncio
 import json
-import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from functools import partial
-from typing import cast
+from typing import Protocol, override
 
 import httpx
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.core.anthropic.errors import anthropic_status_for_error_type
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.native import (
     NativeMessagesError,
     PreparedMessagesRequest,
     build_native_messages_request,
+    validate_messages_json,
 )
 from free_claude_code.core.anthropic.native_stream import NativeMessagesRelay
-from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
-from free_claude_code.core.diagnostics import (
-    ERROR_DETAIL_DISPLAY_CAP_BYTES,
-    attach_upstream_error_body,
-    redact_sensitive_error_text,
+from free_claude_code.core.anthropic.passthrough import NativeMessagesPassthrough
+from free_claude_code.core.anthropic.tool_calls import (
+    MessagesToolCallBuffer,
+    validate_tool_identity,
 )
-from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.history_replay import ReplayOrigin, prepare_history
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.chat_completions.messages_stream import ChatMessagesStream
+from free_claude_code.core.chat_completions.request import (
+    ChatRequest,
+    chat_messages_body,
+)
+from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.gemini.messages_stream import GeminiMessagesStream
+from free_claude_code.core.gemini.request import build_gemini_messages_request
+from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     AnthropicToResponsesStream,
     OpenAIResponsesRequest,
@@ -36,27 +44,26 @@ from free_claude_code.core.openai_responses import (
     build_responses_messages_request,
 )
 from free_claude_code.core.reasoning import (
-    DEFAULT_REASONING_POLICY,
     ReasoningControl,
     ReasoningPolicy,
 )
-from free_claude_code.core.trace import trace_event
-from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
-    ProviderExecution,
-    ProviderOperationKind,
+from free_claude_code.core.stream_output import StreamOutput, completed_output
+from free_claude_code.providers.admission import ProviderAdmission
+from free_claude_code.providers.attempt_loop import (
+    AttemptContext,
+    AttemptPlan,
+    FailureReporting,
+    TransportAttempt,
+    run_attempts,
 )
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
-from free_claude_code.providers.failure_policy import (
-    RetryableProviderProtocolError,
-    classify_provider_failure,
-    context_window_exceeded_provider_failure,
-    is_context_window_error_code,
-    is_context_window_finish_reason,
-    is_retryable_stream_error,
+from free_claude_code.providers.history_negotiation import (
+    HistoryModeCache,
+    resolve_history_overrides,
 )
 from free_claude_code.providers.history_replay import (
+    normalize_messages_history,
     replay_origin,
     validate_history,
 )
@@ -65,13 +72,9 @@ from free_claude_code.providers.reasoning_compatibility import (
     ReasoningCorrection,
     prepare_messages_reasoning,
 )
-from free_claude_code.providers.request_recovery import (
-    RequestCorrections,
-    RequestRecovery,
-)
-from free_claude_code.providers.stream_recovery import (
-    RecoveryController,
-    RecoveryFailureAction,
+from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
+from free_claude_code.providers.request_correction import (
+    RequestCorrector,
 )
 
 from .request_policy import (
@@ -79,8 +82,73 @@ from .request_policy import (
     MessagesModelCapabilities,
     resolve_messages_options,
 )
+from .wire import (
+    check_messages_failure,
+    is_messages_stop,
+    messages_events,
+    messages_status_error,
+)
 
-type _Presenter = NativeMessagesRelay | AnthropicToResponsesStream
+
+class _Presenter(Protocol):
+    @property
+    def completed(self) -> bool: ...
+
+    def feed(
+        self, event_type: str, payload: Mapping[str, JsonValue]
+    ) -> str | Iterable[str] | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _Forwarding:
+    """A client that speaks Messages itself and receives the upstream's protocol."""
+
+    headers: Mapping[str, str]
+    public_model: str
+    streaming: bool
+
+
+_NORMAL_STOPS = frozenset({"tool_use", "end_turn", "stop_sequence"})
+
+
+async def _read_message(response: httpx.Response) -> JsonObject:
+    await response.aread()
+    try:
+        message: JsonValue = response.json()
+        if not isinstance(message, dict):
+            raise ValueError("Expected a Messages response object")
+        validate_messages_json(message)
+    except ValueError as error:
+        raise RetryableProviderProtocolError(
+            "Messages upstream returned invalid JSON."
+        ) from error
+    if (
+        not isinstance(message, dict)
+        or message.get("type") != "message"
+        or message.get("stop_reason") is None
+    ):
+        raise RetryableProviderProtocolError(
+            "Messages upstream did not return a Message object."
+        )
+    return message
+
+
+def _present_message(message: JsonObject, public_model: str) -> str:
+    """Keep tool calls only when the model stopped to run them."""
+    content = message.get("content", [])
+    if isinstance(content, list):
+        if message["stop_reason"] not in _NORMAL_STOPS:
+            content = [
+                block
+                for block in content
+                if not (isinstance(block, dict) and block.get("type") == "tool_use")
+            ]
+            message = {**message, "content": content}
+        call_ids: set[str] = set()
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                call_ids.add(validate_tool_identity(block, call_ids))
+    return json.dumps({**message, "model": public_model}, ensure_ascii=False)
 
 
 class AnthropicMessagesTransport:
@@ -90,7 +158,8 @@ class AnthropicMessagesTransport:
         self,
         *,
         client: httpx.AsyncClient,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
+        history_cache: HistoryModeCache | None = None,
         provider_name: str,
         replay_scope: str,
         read_timeout_s: float,
@@ -98,34 +167,44 @@ class AnthropicMessagesTransport:
     ) -> None:
         self._client = client
         self._admission = admission
+        self._history_cache = (
+            history_cache if history_cache is not None else HistoryModeCache()
+        )
         self._provider_name = provider_name
         self._replay_scope = replay_scope
         self._read_timeout_s = read_timeout_s
         self._capabilities = capabilities
 
+    def _effective_capabilities(
+        self, model_info: ProviderModelInfo | None
+    ) -> MessagesModelCapabilities:
+        if model_info is None or model_info.max_output_tokens is None:
+            return self._capabilities
+        cap = model_info.max_output_tokens
+        if self._capabilities.max_output_tokens is not None:
+            cap = min(cap, self._capabilities.max_output_tokens)
+        return replace(self._capabilities, max_output_tokens=cap)
+
     def _messages_body(
         self,
         request: MessagesRequest,
         reasoning: ReasoningPolicy,
-        model_info: ProviderModelInfo | None = None,
+        capabilities: MessagesModelCapabilities,
+        preserve_native_controls: bool,
     ) -> PreparedMessagesRequest:
-        validate_history(request.model_dump(mode="json"))
-        request, reasoning = prepare_messages_reasoning(
-            request,
-            reasoning,
-            model_info=model_info,
-            can_disable=True,
-            normal_max_tokens=DEFAULT_MESSAGES_OUTPUT_TOKENS,
-        )
+        request = normalize_messages_history(request)
         try:
             options = resolve_messages_options(
                 model=request.model,
                 max_tokens=request.max_tokens,
                 reasoning=reasoning,
-                capabilities=self._capabilities,
+                capabilities=capabilities,
+                preserve_native_controls=preserve_native_controls,
                 thinking=request.thinking,
                 output_effort=request.output_config.get("effort")
-                if request.output_config
+                if (
+                    request.output_config is not None and len(request.output_config) > 0
+                )
                 else None,
             )
             return build_native_messages_request(request, options=options)
@@ -133,7 +212,10 @@ class AnthropicMessagesTransport:
             raise InvalidRequestError(str(error)) from error
 
     def _responses_body(
-        self, request: OpenAIResponsesRequest, reasoning: ReasoningPolicy
+        self,
+        request: OpenAIResponsesRequest,
+        reasoning: ReasoningPolicy,
+        capabilities: MessagesModelCapabilities,
     ) -> ResponsesMessagesRequest:
         validate_history(request.model_dump(mode="json"))
         try:
@@ -141,9 +223,9 @@ class AnthropicMessagesTransport:
                 model=request.model,
                 max_tokens=request.max_output_tokens,
                 reasoning=reasoning,
-                capabilities=self._capabilities,
+                capabilities=capabilities,
                 output_effort=request.reasoning.get("effort")
-                if request.reasoning
+                if (request.reasoning is not None and len(request.reasoning) > 0)
                 else None,
             )
             return build_responses_messages_request(request, options=options)
@@ -153,27 +235,31 @@ class AnthropicMessagesTransport:
     def stream_messages(
         self,
         request: MessagesRequest,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
-    ) -> AsyncIterator[str]:
+        preserve_native_controls: bool = False,
+    ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
+        capabilities = self._effective_capabilities(call.model_info)
+        if preserve_native_controls:
+            reasoning = ReasoningPolicy.provider_default()
         prepared_request, wire_reasoning = prepare_messages_reasoning(
             request,
             reasoning,
-            model_info=model_info,
+            model_info=call.model_info,
             can_disable=True,
             normal_max_tokens=DEFAULT_MESSAGES_OUTPUT_TOKENS,
         )
-        prepared = self._messages_body(prepared_request, wire_reasoning)
+        prepared = self._messages_body(
+            prepared_request, wire_reasoning, capabilities, preserve_native_controls
+        )
         correction = (
             ReasoningCorrection(
                 (("thinking",),),
                 "max_tokens",
                 DEFAULT_MESSAGES_OUTPUT_TOKENS,
-                self._capabilities.max_output_tokens,
+                capabilities.max_output_tokens,
             )
             if reasoning.control is ReasoningControl.PREFER_OFF
             and wire_reasoning.control is ReasoningControl.OFF
@@ -181,319 +267,328 @@ class AnthropicMessagesTransport:
         )
         return self._stream(
             prepared.body,
+            call,
             reasoning_correction=correction,
             betas=prepared.betas,
             endpoint_context=endpoint_context,
-            request_id=request_id,
             presenter_factory=lambda origin: NativeMessagesRelay(
-                public_model=response_model or request.model, replay_origin=origin
+                public_model=call.response_model
+            ),
+        )
+
+    def forward_messages(
+        self,
+        body: JsonObject,
+        call: ProviderCall,
+        *,
+        endpoint_context: EndpointContext,
+        headers: Mapping[str, str],
+    ) -> AsyncIterator[StreamOutput]:
+        """Send a client's own Messages request and relay the upstream's answer."""
+        return self._stream(
+            body,
+            call,
+            betas=(),
+            endpoint_context=endpoint_context,
+            presenter_factory=lambda origin: NativeMessagesPassthrough(
+                call.response_model
+            ),
+            forwarding=_Forwarding(
+                headers, call.response_model, body.get("stream", False) is True
+            ),
+        )
+
+    def stream_gemini(
+        self,
+        request: GeminiRequest,
+        call: ProviderCall,
+        *,
+        endpoint_context: EndpointContext,
+    ) -> AsyncIterator[StreamOutput]:
+        try:
+            options = resolve_messages_options(
+                model=request.model,
+                max_tokens=request.generation_config.max_output_tokens,
+                reasoning=call.reasoning,
+                capabilities=self._effective_capabilities(call.model_info),
+            )
+            prepared = build_gemini_messages_request(request, options)
+        except ValueError as error:
+            raise InvalidRequestError(str(error)) from error
+        response_id = f"fcc_{uuid.uuid4().hex}"
+        return self._stream(
+            prepared.body,
+            call,
+            betas=(),
+            endpoint_context=endpoint_context,
+            presenter_factory=lambda origin: GeminiMessagesStream(
+                response_id=response_id,
+                model=call.response_model,
+                include_thoughts=request.include_thoughts,
+                origin=origin,
+                tool_names=prepared.tool_names,
+                declared_names=prepared.declared_names,
+                reserved_tool_ids=prepared.reserved_tool_ids,
+            ),
+        )
+
+    def stream_chat(
+        self,
+        request: ChatRequest,
+        call: ProviderCall,
+        *,
+        endpoint_context: EndpointContext,
+    ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
+        try:
+            translated = MessagesRequest.model_validate(chat_messages_body(request))
+            prepared = self._messages_body(
+                translated,
+                reasoning,
+                self._effective_capabilities(call.model_info),
+                False,
+            )
+            reserved = request.reserved_tool_ids()
+        except ValueError as error:
+            raise InvalidRequestError(str(error)) from error
+        return self._stream(
+            prepared.body,
+            call,
+            betas=prepared.betas,
+            endpoint_context=endpoint_context,
+            presenter_factory=lambda origin: ChatMessagesStream(
+                model=call.response_model,
+                origin=origin,
+                reserved_tool_ids=reserved,
+                include_usage=request.include_usage,
+                include_thoughts=reasoning.output_enabled,
             ),
         )
 
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    ) -> AsyncIterator[str]:
-        prepared = self._responses_body(request, reasoning)
+    ) -> AsyncIterator[StreamOutput]:
+        prepared = self._responses_body(
+            request, call.reasoning, self._effective_capabilities(call.model_info)
+        )
         return self._stream(
             prepared.body,
+            call,
             betas=(),
             endpoint_context=endpoint_context,
-            request_id=request_id,
             presenter_factory=lambda origin: AnthropicToResponsesStream(
                 request,
-                public_model=response_model or request.model,
+                public_model=call.response_model,
                 tool_identities=prepared.tool_identities,
-                replay_origin=origin,
             ),
         )
 
-    async def _stream(
+    def _stream(
         self,
         body: JsonObject,
+        call: ProviderCall,
         *,
         betas: tuple[str, ...],
         endpoint_context: EndpointContext,
-        request_id: str | None,
         presenter_factory: Callable[[ReplayOrigin], _Presenter],
         reasoning_correction: ReasoningCorrection | None = None,
-    ) -> AsyncIterator[str]:
-        execution = self._admission.start_execution(request_id=request_id)
-        run = self._run(
-            body,
-            reasoning_correction=reasoning_correction,
-            betas=betas,
-            endpoint_context=endpoint_context,
-            execution=execution,
-            presenter_factory=presenter_factory,
-        )
-        try:
-            async for event in run:
-                yield event
-        except asyncio.CancelledError, GeneratorExit:
-            raise
-        except Exception as error:
-            execution.fail(error)
-            raise
-        else:
-            execution.succeed()
-        finally:
-            await maybe_await_aclose(run)
-            execution.abandon()
-
-    async def _run(
-        self,
-        body: JsonObject,
-        *,
-        betas: tuple[str, ...],
-        endpoint_context: EndpointContext,
-        execution: ProviderExecution,
-        presenter_factory: Callable[[ReplayOrigin], _Presenter],
-        reasoning_correction: ReasoningCorrection | None = None,
-    ) -> AsyncIterator[str]:
-        recovery = RecoveryController()
-        request_endpoint = RequestEndpoint(endpoint_context)
-        request_recovery = RequestRecovery(
-            execution, endpoint=request_endpoint, stream=recovery
-        )
-        corrections = RequestCorrections("messages", reasoning_correction)
-        while execution.can_attempt:
-            scope: ProviderAttemptScope | None = None
-            stream_opened = False
-            sent_body = body
-            try:
-                attempt = await execution.open_attempt(ProviderOperationKind.GENERATION)
-                scope = ProviderAttemptScope(
-                    attempt,
-                    provider_name=self._provider_name,
-                    request_id=execution.request_id,
-                )
-                endpoint = await request_endpoint.resolve()
-                origin = replay_origin(
-                    self._replay_scope,
-                    "messages",
-                    str(body["model"]),
+        forwarding: _Forwarding | None = None,
+    ) -> AsyncIterator[StreamOutput]:
+        native = forwarding is not None
+        endpoint = RequestEndpoint(endpoint_context)
+        return run_attempts(
+            AttemptPlan(
+                body=body,
+                admission=self._admission,
+                request_id=call.request_id,
+                continuation=call.continuation,
+                corrector=partial(
+                    RequestCorrector, "messages", reasoning=reasoning_correction
+                ),
+                start=partial(
+                    _MessagesAttempt,
+                    client=self._client,
+                    replay_scope=self._replay_scope,
                     endpoint=endpoint,
-                )
-                sent_body = prepare_history(body, origin)
-                presenter = presenter_factory(origin)
-                headers = httpx.Headers(
-                    {
-                        "anthropic-version": "2023-06-01",
-                        "Accept": "text/event-stream",
-                    }
-                )
-                headers.update(endpoint.headers)
-                if endpoint.api_key and not any(
-                    key.lower() in {"authorization", "x-api-key"} for key in headers
-                ):
-                    headers["x-api-key"] = endpoint.api_key
-                if betas:
-                    existing = headers.pop("anthropic-beta", "")
-                    headers["anthropic-beta"] = ",".join(
-                        dict.fromkeys([*filter(None, existing.split(",")), *betas])
-                    )
-                base_url = endpoint.base_url.rstrip("/")
-                path = "/messages" if base_url.endswith("/v1") else "/v1/messages"
-                response = scope.retain(
-                    await self._client.send(
-                        self._client.build_request(
-                            "POST",
-                            f"{base_url}{path}",
-                            json=sent_body,
-                            headers=headers,
-                        ),
-                        stream=True,
-                    )
-                )
-                if not response.is_success:
-                    raise await _status_error(response)
-                content_type = response.headers.get("content-type", "")
-                if "text/event-stream" not in content_type.lower():
-                    raise RetryableProviderProtocolError(
-                        "Messages upstream did not return an SSE stream."
-                    )
-                stream_opened = True
-                async for event_type, payload in _events(response):
-                    _check_failure(event_type, payload)
-                    output = presenter.feed(event_type, payload)
-                    if event_type != "ping" and not attempt.accepted:
-                        await attempt.accept()
-                    for event in (output,) if isinstance(output, str) else output:
-                        for held in recovery.push(event):
-                            yield held
-                    if presenter.completed:
-                        break
-                if not presenter.completed:
-                    raise RetryableProviderProtocolError(
-                        "Messages stream ended without message_stop."
-                    )
-                for event in recovery.flush():
-                    yield event
-                return
-            except asyncio.CancelledError, GeneratorExit:
-                raise
-            except Exception as raw_error:
-                error = (
-                    RetryableProviderProtocolError(str(raw_error))
-                    if isinstance(raw_error, NativeMessagesError)
-                    else raw_error
-                )
-                status = (
-                    error.response.status_code
-                    if isinstance(error, httpx.HTTPStatusError)
-                    else error.status_code
-                    if isinstance(error, ExecutionFailure)
-                    else None
-                )
-                attempt_failure = None
-                if scope is not None:
-                    corrected_body = await request_recovery.retry_request(
-                        error,
-                        status,
-                        scope.attempt,
-                        body,
-                        operation_kind=ProviderOperationKind.GENERATION,
-                        propose_correction=partial(
-                            corrections.next_body,
-                            raw_error,
-                            body,
-                            sent_body=sent_body,
-                            reasoning_error=error,
-                        ),
-                    )
-                    if corrected_body is not None:
-                        body = corrected_body
-                        recovery.discard()
-                        continue
-                if scope is not None and not scope.attempt.accepted:
-                    attempt_failure = await scope.attempt.fail(error)
-                if attempt_failure is not None and attempt_failure.retry_allowed:
-                    recovery.discard()
-                    continue
-                decision = recovery.advance_failure(
-                    retryable=attempt_failure.retryable
-                    if attempt_failure is not None
-                    else is_retryable_stream_error(error),
-                    stream_opened=stream_opened,
-                    generated_output=recovery.committed,
-                    complete_tool_salvageable=False,
-                    attempts_remaining=execution.attempts_remaining,
-                )
-                if decision.action is RecoveryFailureAction.EARLY_RETRY:
-                    recovery.discard()
-                    continue
-                failure = classify_provider_failure(
-                    error,
-                    provider_name=self._provider_name,
-                    read_timeout_s=self._read_timeout_s,
-                    request_id=execution.request_id,
-                )
-                trace_event(
-                    stage="provider",
-                    event="provider.response.error",
-                    source="provider",
-                    provider=self._provider_name,
-                    request_id=execution.request_id,
-                    transport="messages",
-                    failure_kind=failure.kind.value,
-                )
-                if decision.committed and isinstance(
-                    presenter, AnthropicToResponsesStream
-                ):
-                    execution.fail(failure)
-                    for event in presenter.terminal_failure(failure):
-                        yield event
-                    return
-                recovery.discard()
-                raise failure from raw_error
-            finally:
-                if scope is not None:
-                    await scope.aclose(active_error=sys.exception())
-        if execution.last_failure is not None:
-            raise execution.last_failure
-        raise RuntimeError("Messages execution ended without a terminal result.")
-
-
-async def _events(response: httpx.Response) -> AsyncIterator[tuple[str, JsonObject]]:
-    decoder = AnthropicSSEDecoder()
-    async for chunk in response.aiter_text():
-        for event in decoder.feed(chunk):
-            payload = cast(JsonObject, event.data)
-            kind = event.event or payload.get("type")
-            if not isinstance(kind, str) or not kind:
-                raise RetryableProviderProtocolError(
-                    "Messages stream has an invalid event type."
-                )
-            yield kind, payload
-    for event in decoder.finish():
-        payload = cast(JsonObject, event.data)
-        kind = event.event or payload.get("type")
-        if not isinstance(kind, str) or not kind:
-            raise RetryableProviderProtocolError(
-                "Messages stream has an invalid final event."
+                    presenter_factory=presenter_factory,
+                    betas=betas,
+                    forwarding=forwarding,
+                ),
+                history_cache=self._history_cache,
+                read_timeout_s=self._read_timeout_s,
+                reporting=FailureReporting(upstream_evidence=native),
+                provider_name=self._provider_name,
+                transport="messages",
+                gateway_model=call.response_model,
+                # Forwarding reports an authentication rejection instead of resending.
+                refreshable=None if native else endpoint,
             )
-        yield kind, payload
-
-
-def _check_failure(event_type: str, payload: JsonObject) -> None:
-    delta = payload.get("delta")
-    if (
-        event_type == "message_delta"
-        and isinstance(delta, Mapping)
-        and is_context_window_finish_reason(delta.get("stop_reason"))
-    ):
-        raise context_window_exceeded_provider_failure()
-    if event_type != "error":
-        return
-    error = payload.get("error")
-    kind = error.get("type") if isinstance(error, Mapping) else None
-    if isinstance(error, Mapping) and any(
-        is_context_window_error_code(error.get(key)) for key in ("type", "code")
-    ):
-        raise context_window_exceeded_provider_failure()
-    status = anthropic_status_for_error_type(kind if isinstance(kind, str) else "")
-    failure_kind = {
-        400: FailureKind.INVALID_REQUEST,
-        401: FailureKind.AUTHENTICATION,
-        402: FailureKind.PERMISSION,
-        403: FailureKind.PERMISSION,
-        404: FailureKind.INVALID_REQUEST,
-        413: FailureKind.INVALID_REQUEST,
-        429: FailureKind.RATE_LIMIT,
-        504: FailureKind.TIMEOUT,
-        529: FailureKind.OVERLOADED,
-    }.get(status, FailureKind.UPSTREAM)
-    message = error.get("message") if isinstance(error, Mapping) else None
-    failure = ExecutionFailure(
-        failure_kind,
-        status,
-        redact_sensitive_error_text(message[:ERROR_DETAIL_DISPLAY_CAP_BYTES])
-        if isinstance(message, str) and message
-        else "Messages upstream returned an error.",
-        status == 429 or status >= 500,
-    )
-    attach_upstream_error_body(failure, json.dumps(payload))
-    raise failure
-
-
-async def _status_error(response: httpx.Response) -> httpx.HTTPStatusError:
-    limit = ERROR_DETAIL_DISPLAY_CAP_BYTES
-    body = bytearray()
-    async for chunk in response.aiter_bytes():
-        body.extend(chunk[: limit + 1 - len(body)])
-        if len(body) > limit:
-            break
-    try:
-        response.raise_for_status()
-    except httpx.HTTPStatusError as error:
-        attach_upstream_error_body(
-            error, bytes(body[:limit]), truncated=len(body) > limit
         )
+
+
+class _MessagesAttempt(TransportAttempt):
+    """One Messages attempt, streamed or forwarded."""
+
+    def __init__(
+        self,
+        context: AttemptContext,
+        *,
+        client: httpx.AsyncClient,
+        replay_scope: str,
+        endpoint: RequestEndpoint,
+        presenter_factory: Callable[[ReplayOrigin], _Presenter],
+        betas: tuple[str, ...],
+        forwarding: _Forwarding | None,
+    ) -> None:
+        super().__init__(context)
+        self._client = client
+        self._replay_scope = replay_scope
+        self._endpoint = endpoint
+        self._presenter_factory = presenter_factory
+        self._betas = betas
+        self._forwarding = forwarding
+        self._presenter: _Presenter | None = None
+        self._request: httpx.Request | None = None
+        self._tool_buffer = MessagesToolCallBuffer()
+        self._stopped = False
+
+    @property
+    @override
+    def normal_stop_seen(self) -> bool:
+        return self._stopped
+
+    @override
+    async def prepare(self) -> None:
+        forwarding = self._forwarding
+        endpoint = await self._endpoint.resolve()
+        self.body = resolve_history_overrides(self.body)
+        origin = replay_origin(
+            self._replay_scope,
+            "messages",
+            str(self.body["model"]),
+            endpoint=endpoint,
+        )
+        self.sent_body = self.context.history.prepare(
+            self.body,
+            origin,
+            continuation=self.context.continuing,
+        )
+        self._presenter = self._presenter_factory(origin)
+        headers = httpx.Headers({"anthropic-version": "2023-06-01"})
+        if forwarding is None:
+            headers["Accept"] = "text/event-stream"
+        headers.update(endpoint.headers)
+        if forwarding is not None:
+            headers.update(forwarding.headers)
+        if endpoint.api_key not in (None, "") and not any(
+            key.lower() in {"authorization", "x-api-key"} for key in headers
+        ):
+            headers["x-api-key"] = endpoint.api_key
+        if len(self._betas) > 0:
+            existing = headers.pop("anthropic-beta", "")
+            headers["anthropic-beta"] = ",".join(
+                dict.fromkeys([*filter(None, existing.split(",")), *self._betas])
+            )
+        self._request = self._client.build_request(
+            "POST",
+            f"{endpoint.base_url.rstrip('/')}/messages",
+            json=self.sent_body,
+            headers=headers,
+        )
+
+    @override
+    async def stream(self, scope: ProviderAttemptScope) -> AsyncIterator[StreamOutput]:
+        assert self._request is not None and self._presenter is not None
+        presenter = self._presenter
+        forwarding = self._forwarding
+        history = self.context.history
+        attempt = scope.attempt
+        response = scope.retain(await self._client.send(self._request, stream=True))
+        if not response.is_success:
+            raise await messages_status_error(response)
+        if forwarding is not None and not forwarding.streaming:
+            message = await _read_message(response)
+            self._stopped = True
+            output = _present_message(message, forwarding.public_model)
+            history.accepted()
+            await attempt.accept()
+            yield StreamOutput((output,))
+            return
+        content_type: str = response.headers.get("content-type", "")
+        if "text/event-stream" not in content_type.lower():
+            raise RetryableProviderProtocolError(
+                "Messages upstream did not return an SSE stream."
+            )
+        upstream = messages_events(response, read_timeout_s=self.context.read_timeout_s)
+        try:
+            async for event_type, payload in upstream:
+                self._stopped |= is_messages_stop(event_type, payload)
+                check_messages_failure(
+                    event_type, payload, native=forwarding is not None
+                )
+                self.context.source.observe(
+                    "messages", payload, continuing=self.context.continuing
+                )
+                history.accepted()
+                if not attempt.accepted:
+                    await attempt.accept()
+                for group in self._tool_buffer.feed(event_type, payload):
+                    if (packet := _present(presenter, group)) is not None:
+                        yield packet
+                if presenter.completed:
+                    break
+        finally:
+            await maybe_await_aclose(upstream)
+        if not presenter.completed:
+            raise RetryableProviderProtocolError(
+                "Messages stream ended without message_stop."
+            )
+
+    @override
+    def resolution_error(self, error: Exception) -> Exception:
+        if isinstance(error, NativeMessagesError):
+            return RetryableProviderProtocolError(str(error))
         return error
-    raise AssertionError("Expected an unsuccessful Messages response.")
+
+    @override
+    def abandon(self, error: Exception) -> Iterator[StreamOutput]:
+        if self._presenter is None:
+            return
+        for group in self._tool_buffer.abandon():
+            if (packet := _present(self._presenter, group)) is not None:
+                yield packet
+
+    @override
+    def failure_payload(
+        self, error: Exception, failure: ExecutionFailure
+    ) -> JsonObject | None:
+        if isinstance(self._presenter, AnthropicToResponsesStream):
+            return self._presenter.failure_payload(failure)
+        return None
+
+    @override
+    def handoff(self) -> Iterator[StreamOutput]:
+        if isinstance(self._presenter, GeminiMessagesStream):
+            for event in self._presenter.handoff():
+                yield StreamOutput((event,))
+
+
+def _present(
+    presenter: _Presenter, group: Iterable[tuple[str, Mapping[str, JsonValue]]]
+) -> StreamOutput | None:
+    frames: list[str] = []
+    for kind, value in group:
+        output = presenter.feed(kind, value)
+        if isinstance(output, str):
+            frames.append(output)
+        elif output is not None:
+            frames.extend(output)
+    if len(frames) == 0:
+        return None
+    return completed_output(
+        frames, translated_chat=isinstance(presenter, ChatMessagesStream)
+    )

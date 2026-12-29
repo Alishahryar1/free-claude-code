@@ -3,18 +3,18 @@ import time
 import httpx
 import pytest
 
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    text_content,
-    thinking_content,
-)
-from smoke.lib.config import ProviderModel, SmokeConfig, auth_headers
+from smoke.lib.config import ProviderModel, SmokeConfig
 from smoke.lib.e2e import ProviderMatrixDriver
-from smoke.lib.http import collect_message_stream, message_payload
+from smoke.lib.http import collect_message_stream, conversation_headers, message_payload
 from smoke.lib.server import start_server
 from smoke.lib.skips import (
     skip_if_upstream_unavailable_events,
     skip_if_upstream_unavailable_exception,
+)
+from tests.stream_contracts import (
+    assert_anthropic_stream_contract,
+    text_content,
+    thinking_content,
 )
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("providers")]
@@ -22,11 +22,11 @@ pytestmark = [pytest.mark.live, pytest.mark.smoke_target("providers")]
 
 def test_model_mapping_configuration_is_consistent(smoke_config: SmokeConfig) -> None:
     models = smoke_config.provider_models()
-    if not models:
+    if len(models) == 0:
         pytest.skip("no configured provider models with usable credentials/base URLs")
     for provider_model in models:
         assert "/" in provider_model.full_model
-        assert provider_model.model_name
+        assert provider_model.model_name != ""
 
 
 def test_mixed_provider_model_mapping_when_configured(
@@ -97,7 +97,7 @@ def test_client_disconnect_mid_stream_does_not_crash_server(
         with httpx.stream(
             "POST",
             f"{server.base_url}/v1/messages",
-            headers=auth_headers(),
+            headers=conversation_headers(),
             json=message_payload(smoke_config.prompt, model="fcc-smoke-default"),
             timeout=smoke_config.timeout_s,
         ) as response:

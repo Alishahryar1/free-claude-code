@@ -3,7 +3,10 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from free_claude_code.application.model_catalog import CatalogModel
+from free_claude_code.application.model_catalog import (
+    CatalogModel,
+    context_window_for_client,
+)
 from free_claude_code.config.server_urls import proxy_v1_url
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
@@ -33,11 +36,14 @@ def build_cline_config(
 ) -> ClineConfig:
     """Translate a non-empty FCC model snapshot into Cline's file contracts."""
 
-    if not models:
+    if len(models) == 0:
         raise ValueError("Cline requires at least one routable FCC model")
 
     timestamp = (
-        (now or datetime.now(UTC)).astimezone(UTC).isoformat().replace("+00:00", "Z")
+        (now if now is not None else datetime.now(UTC))
+        .astimezone(UTC)
+        .isoformat()
+        .replace("+00:00", "Z")
     )
     provider_settings: JsonObject = {
         "provider": CLINE_PROVIDER_ID,
@@ -114,8 +120,7 @@ def _model_entry(model: CatalogModel) -> JsonObject:
                 "outputModalities": ["text"],
             }
         )
-    if model.context_window_tokens is not None:
-        entry["contextWindow"] = model.context_window_tokens
+    entry["contextWindow"] = context_window_for_client(model)
     if model.max_output_tokens is not None:
         entry["maxTokens"] = model.max_output_tokens
     return entry

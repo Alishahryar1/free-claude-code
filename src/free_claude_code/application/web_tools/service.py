@@ -1,8 +1,8 @@
 """Application workflow for supported local Anthropic web-tool requests."""
 
-import sys
+import asyncio
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import urlparse, urlsplit
@@ -10,7 +10,8 @@ from urllib.parse import urlparse, urlsplit
 from loguru import logger
 
 from free_claude_code.application.errors import InvalidRequestError
-from free_claude_code.application.execution import ProviderExecutor, TokenCounter
+from free_claude_code.application.execution import ProviderExecutor
+from free_claude_code.application.response_collection import collect_response_packets
 from free_claude_code.application.routing import RoutedMessagesRequest
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
@@ -20,13 +21,34 @@ from free_claude_code.core.anthropic import (
 from free_claude_code.core.anthropic.server_tool_sse import (
     ServerToolResponseContext,
     server_tool_completion_frames,
+    server_tool_finish_frames,
+    server_tool_message_start_frames,
+    server_tool_result_frames,
     server_tool_start_frames,
+    server_tool_use_frames,
     web_fetch_result_block,
     web_search_result_block,
     web_tool_error_block,
 )
+from free_claude_code.core.anthropic.sse import SSEEvent
+from free_claude_code.core.anthropic.streaming import format_sse_event
+from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
+from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.trace import close_stream_input, trace_event
+from free_claude_code.core.gemini.web_search_replay import signed_gemini_turn
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    json_array,
+    json_object,
+)
+from free_claude_code.core.stream_output import (
+    CompletedCall,
+    StreamOutput,
+    call_references,
+)
+from free_claude_code.core.text import text_or
+from free_claude_code.core.trace import trace_event
 from free_claude_code.core.web_tools import WebSearchResult
 
 from .ports import (
@@ -36,7 +58,6 @@ from .ports import (
     web_fetch_allowed_scheme_set,
 )
 from .request import (
-    HIDDEN_WEB_SEARCH_NAME,
     AutomaticWebSearchPlan,
     WebSearchDomainFilter,
     extract_query,
@@ -73,7 +94,7 @@ class WebToolService:
 
     def try_stream_messages(
         self, routed: RoutedMessagesRequest, *, request_id: str
-    ) -> AsyncIterator[str] | None:
+    ) -> AsyncGenerator[StreamOutput] | None:
         """Validate synchronously; return a lazy body only for handled requests."""
         request = routed.request
         plan = plan_automatic_web_search(request, web_tools_enabled=self._enabled)
@@ -120,7 +141,7 @@ class WebToolService:
         *,
         request_id: str,
         fallback_input_tokens: int,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[StreamOutput]:
         """Keep one provider decision private, then replay it or execute search."""
         translated = replace(routed, request=plan.request)
         trace_event(
@@ -132,27 +153,86 @@ class WebToolService:
         )
         provider_stream = self._executor.stream_messages(
             translated,
-            raw_log_payload=plan.request.model_dump(),
+            raw_log_payload=plan.request.model_dump,
             request_id=request_id,
         )
-        chunks: list[str] = []
-        try:
-            chunks.extend([chunk async for chunk in provider_stream])
-        finally:
-            await close_stream_input(
-                provider_stream,
-                owner="automatic_web_search",
-                source="api",
-                preserved_error=sys.exception(),
+        packets = await collect_response_packets(provider_stream, protocol="messages")
+        chunks = tuple(frame for packet in packets for frame in packet.frames)
+        stop_reason = _provider_stop_reason(chunks)
+        references = {ref.call_id: ref for ref in call_references(chunks)}
+        if stop_reason in ("refusal", "max_tokens", "stop_sequence", "pause_turn"):
+            # Tool arguments from a discarded candidate can be incomplete.
+            output = (
+                _without_tool_candidates(chunks)
+                if len(references) > 0
+                else iter(packets)
             )
+            for packet in output:
+                yield packet
+            return
 
         message, stream_error, _complete = await aggregate_anthropic_sse_to_message(
             _iterate_chunks(chunks)
         )
         if stream_error is not None:
             raise _execution_failure_from_stream_error(stream_error)
-        tool_calls = _tool_calls(message)
-        if not tool_calls:
+        message_content = json_array(message["content"])
+        tool_calls = [
+            block
+            for block in message_content
+            if isinstance(block, dict) and block.get("type") == "tool_use"
+        ]
+        if len(tool_calls) > 0 and stop_reason != "tool_use":
+            raise _protocol_failure(
+                "Upstream model returned tool candidates without a tool-use stop.",
+                request_id=request_id,
+            )
+        completed = {call for packet in packets for call in packet.completed_calls}
+        names = {tool.name for tool in plan.request.listed_tools}
+        searches: dict[int, str] = {}
+        client_calls: dict[int, CompletedCall] = {}
+        seen_ids: set[str] = set()
+        for call in tool_calls:
+            name = call.get("name")
+            call_id = call.get("id")
+            if not isinstance(name, str) or name not in names:
+                raise _protocol_failure(
+                    "Upstream model returned an unexpected tool for automatic WebSearch.",
+                    request_id=request_id,
+                )
+            reference = references.get(call_id) if isinstance(call_id, str) else None
+            if not bool(call_id) or reference not in completed or call_id in seen_ids:
+                raise _protocol_failure(
+                    "Upstream model returned an incomplete or ambiguous tool call for automatic WebSearch.",
+                    request_id=request_id,
+                )
+            assert reference is not None and isinstance(call_id, str)
+            seen_ids.add(call_id)
+            index = reference.position[0]
+            if name == plan.private_name:
+                searches[index] = _search_query(
+                    call.get("input"), request_id=request_id
+                )
+            else:
+                client_calls[index] = reference
+
+        if len(tool_calls) == 0 and (
+            stop_reason == "tool_use"
+            or (
+                (
+                    plan.request.tool_choice
+                    if plan.request.tool_choice is not None
+                    else {}
+                ).get("type")
+                == "any"
+                and stop_reason == "end_turn"
+            )
+        ):
+            raise _protocol_failure(
+                "Upstream model ended the response without a required tool call.",
+                request_id=request_id,
+            )
+        if len(searches) == 0:
             trace_event(
                 stage="execution",
                 event="free_claude_code.api.web_search.automatic_declined",
@@ -160,34 +240,13 @@ class WebToolService:
                 request_id=request_id,
                 model=routed.resolved.original_model,
             )
-            for chunk in chunks:
-                yield chunk
+            for packet in packets:
+                yield packet
             return
-        if len(tool_calls) != 1:
-            raise _protocol_failure(
-                "Upstream model returned multiple tool calls for automatic WebSearch.",
-                request_id=request_id,
-            )
-        call = tool_calls[0]
-        if call.get("name") != HIDDEN_WEB_SEARCH_NAME:
-            raise _protocol_failure(
-                "Upstream model returned an unexpected tool for automatic WebSearch.",
-                request_id=request_id,
-            )
-        arguments = call.get("input")
-        if not isinstance(arguments, dict) or set(arguments) != {"query"}:
-            raise _protocol_failure(
-                "Upstream model returned malformed arguments for automatic WebSearch.",
-                request_id=request_id,
-            )
-        raw_query = arguments.get("query")
-        if not isinstance(raw_query, str) or not raw_query.strip():
-            raise _protocol_failure(
-                "Upstream model returned an empty query for automatic WebSearch.",
-                request_id=request_id,
-            )
-        query = raw_query.strip()
-        provider_usage = _provider_usage(message)
+        provider_usage = json_object(message["usage"])
+        preserve_signed_turn = (
+            bool(client_calls) and signed_gemini_turn(message_content) is not None
+        )
         input_tokens = _integer_field(provider_usage, "input_tokens")
         if input_tokens is None:
             input_tokens = fallback_input_tokens
@@ -199,24 +258,114 @@ class WebToolService:
             request_id=request_id,
             model=routed.resolved.original_model,
         )
-        local_stream = self._stream_local_tool(
-            tool_name="web_search",
-            tool_input={"query": query},
-            input_tokens=input_tokens,
-            response_model=routed.resolved.original_model,
-            provider_usage=provider_usage,
-            domains=plan.domains,
-        )
-        try:
-            async for frame in local_stream:
-                yield frame
-        finally:
-            await close_stream_input(
-                local_stream,
-                owner="automatic_web_search",
-                source="api",
-                preserved_error=sys.exception(),
+        message_id = f"msg_{uuid.uuid4()}"
+        contexts = [
+            ServerToolResponseContext(
+                message_id=message_id,
+                tool_id=f"srvtoolu_{uuid.uuid4().hex}",
+                model=routed.resolved.original_model,
+                tool_name="web_search",
+                tool_input={"query": query},
+                input_tokens=input_tokens,
+                provider_usage=provider_usage,
             )
+            for query in searches.values()
+        ]
+        executed = (
+            len(contexts)
+            if plan.remaining_uses is None
+            else min(len(contexts), plan.remaining_uses)
+        )
+        if len(client_calls) == 0:
+            for frame in server_tool_message_start_frames(contexts[0]):
+                yield StreamOutput((frame,))
+
+        limit = asyncio.Semaphore(4)
+
+        async def search_one(
+            context: ServerToolResponseContext,
+        ) -> tuple[JsonObject, str]:
+            async with limit:
+                return await self._search_result(context, plan.domains)
+
+        summaries: list[str] = []
+        async with asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(search_one(context))
+                for context in contexts[:executed]
+            ]
+
+            async def search_frames(
+                slot: int, index: int
+            ) -> AsyncIterator[StreamOutput]:
+                context = contexts[slot]
+                for frame in server_tool_use_frames(context, index=index):
+                    yield StreamOutput((frame,))
+                if slot < executed:
+                    result_block, summary = await tasks[slot]
+                else:
+                    result_block = web_tool_error_block(
+                        context, error_code="max_uses_exceeded"
+                    )
+                    summary = (
+                        f"Web search limit reached for: {context.tool_input['query']}"
+                    )
+                for frame in server_tool_result_frames(result_block, index=index + 1):
+                    yield StreamOutput((frame,))
+                summaries.append(summary)
+
+            if len(client_calls) > 0:
+                if preserve_signed_turn:
+                    schedule = {index: (slot,) for slot, index in enumerate(searches)}
+                else:
+                    # Finish local searches before placing the ordinary calls
+                    # the client still needs to execute. The search data then
+                    # stays in the assistant message that precedes tool results.
+                    first_call = min(searches.keys() | client_calls.keys())
+                    schedule = {first_call: tuple(range(len(contexts)))}
+                indices: dict[int, int] = {}
+                next_index = 0
+                for event in _messages_events(chunks):
+                    data = event.data
+                    kind = data.get("type")
+                    if kind in {"message_delta", "message_stop"}:
+                        continue
+                    index = data.get("index")
+                    proof = ()
+                    if isinstance(index, int):
+                        if kind == "content_block_start":
+                            for slot in schedule.get(index, ()):
+                                async for packet in search_frames(slot, next_index):
+                                    yield packet
+                                next_index += 2
+                            if index not in searches:
+                                indices[index] = next_index
+                                next_index += 1
+                            if index in client_calls:
+                                proof = (
+                                    replace(
+                                        client_calls[index],
+                                        position=(indices[index],),
+                                    ),
+                                )
+                        if index in searches:
+                            continue
+                        data["index"] = indices.get(index, index)
+                    yield StreamOutput((format_sse_event(event.event, data),), proof)
+            else:
+                for slot in range(len(contexts)):
+                    async for packet in search_frames(slot, slot * 2):
+                        yield packet
+                next_index = len(contexts) * 2
+
+        for frame in server_tool_finish_frames(
+            contexts[0],
+            summary=None if len(client_calls) > 0 else "\n\n".join(summaries),
+            index=next_index,
+            request_count=executed,
+            stop_reason="tool_use" if len(client_calls) > 0 else "end_turn",
+        ):
+            yield StreamOutput((frame,))
         trace_event(
             stage="execution",
             event="free_claude_code.api.web_search.automatic_completed",
@@ -234,7 +383,7 @@ class WebToolService:
         response_model: str,
         provider_usage: Mapping[str, object] | None = None,
         domains: WebSearchDomainFilter | None = None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[StreamOutput]:
         context = ServerToolResponseContext(
             message_id=f"msg_{uuid.uuid4()}",
             tool_id=f"srvtoolu_{uuid.uuid4().hex}",
@@ -245,17 +394,12 @@ class WebToolService:
             provider_usage=provider_usage,
         )
         for frame in server_tool_start_frames(context):
-            yield frame
+            yield StreamOutput((frame,))
 
-        try:
-            if tool_name == "web_search":
-                query = tool_input["query"]
-                results = await self._client.search(query)
-                if domains is not None:
-                    results = _filter_results(results, domains)
-                result_block = web_search_result_block(context, results)
-                summary = _search_summary(query, results)
-            else:
+        if tool_name == "web_search":
+            result_block, summary = await self._search_result(context, domains)
+        else:
+            try:
                 fetched = await self._client.fetch(
                     tool_input["url"], egress=self._egress
                 )
@@ -263,22 +407,40 @@ class WebToolService:
                     context, fetched, retrieved_at=datetime.now(UTC).isoformat()
                 )
                 summary = fetched.data
-        except Exception as error:
-            fetch_url = tool_input.get("url") if tool_name == "web_fetch" else None
-            _log_web_tool_failure(tool_name, error, fetch_url=fetch_url)
-            result_block = web_tool_error_block(context)
-            summary = _web_tool_client_error_summary(
-                tool_name, error, verbose=self._verbose_client_errors
-            )
+            except Exception as error:
+                _log_web_tool_failure(tool_name, error, fetch_url=tool_input["url"])
+                result_block = web_tool_error_block(context)
+                summary = _web_tool_client_error_summary(
+                    tool_name, error, verbose=self._verbose_client_errors
+                )
 
         for frame in server_tool_completion_frames(
             context, result_block, summary=summary
         ):
-            yield frame
+            yield StreamOutput((frame,))
+
+    async def _search_result(
+        self,
+        context: ServerToolResponseContext,
+        domains: WebSearchDomainFilter | None,
+    ) -> tuple[JsonObject, str]:
+        query = context.tool_input["query"]
+        try:
+            results = await self._client.search(query)
+            if domains is not None:
+                results = _filter_results(results, domains)
+            return web_search_result_block(context, results), _search_summary(
+                query, results
+            )
+        except Exception as error:
+            _log_web_tool_failure("web_search", error, fetch_url=None)
+            return web_tool_error_block(context), _web_tool_client_error_summary(
+                "web_search", error, verbose=self._verbose_client_errors
+            )
 
 
 def _search_summary(query: str, results: list[WebSearchResult]) -> str:
-    if not results:
+    if len(results) == 0:
         return f"No web search results found for: {query}"
     lines = [f"Search results for: {query}"]
     for index, result in enumerate(results, start=1):
@@ -286,28 +448,66 @@ def _search_summary(query: str, results: list[WebSearchResult]) -> str:
     return "\n\n".join(lines)
 
 
-async def _iterate_chunks(chunks: list[str]) -> AsyncIterator[str]:
+async def _iterate_chunks(chunks: tuple[str, ...]) -> AsyncIterator[str]:
     for chunk in chunks:
         yield chunk
 
 
-def _tool_calls(message: Mapping[str, object]) -> list[dict[str, object]]:
-    content = message.get("content")
-    if not isinstance(content, list):
-        return []
-    calls: list[dict[str, object]] = []
-    for block in content:
-        if not isinstance(block, dict) or block.get("type") != "tool_use":
-            continue
-        calls.append({str(key): value for key, value in block.items()})
-    return calls
+def _messages_events(
+    chunks: Iterable[str], *, event_names: frozenset[str] | None = None
+) -> Iterator[SSEEvent]:
+    decoder = AnthropicSSEDecoder(event_names=event_names)
+    for chunk in chunks:
+        yield from decoder.feed(chunk)
 
 
-def _provider_usage(message: Mapping[str, object]) -> dict[str, object]:
-    usage = message.get("usage")
-    if not isinstance(usage, dict):
-        return {}
-    return {str(key): value for key, value in usage.items()}
+def _provider_stop_reason(chunks: Iterable[str]) -> str | None:
+    reason = None
+    for event in _messages_events(chunks, event_names=frozenset({"message_delta"})):
+        delta = event.data.get("delta")
+        if isinstance(delta, dict) and isinstance(
+            stop := delta.get("stop_reason"), str
+        ):
+            reason = stop
+    return reason
+
+
+def _without_tool_candidates(chunks: Iterable[str]) -> Iterator[StreamOutput]:
+    """Keep the provider's terminal and discard calls it did not finish with tool_use."""
+    kept_indices: dict[int, int] = {}
+    for event in _messages_events(chunks):
+        data = event.data
+        index = data.get("index")
+        if isinstance(index, int):
+            if data.get("type") == "content_block_start":
+                block = data.get("content_block", {})
+                # This carrier describes a native Gemini turn that still has
+                # the discarded function calls in it.
+                if isinstance(block, dict) and (
+                    block.get("type") == "tool_use"
+                    or signed_gemini_turn((block,)) is not None
+                ):
+                    continue
+                kept_indices[index] = len(kept_indices)
+            if index not in kept_indices:
+                continue
+            data["index"] = kept_indices[index]
+        yield StreamOutput((format_sse_event(event.event, data),))
+
+
+def _search_query(arguments: JsonValue, *, request_id: str) -> str:
+    if not isinstance(arguments, dict) or set(arguments) != {"query"}:
+        raise _protocol_failure(
+            "Upstream model returned malformed arguments for automatic WebSearch.",
+            request_id=request_id,
+        )
+    query = arguments.get("query")
+    if not isinstance(query, str) or query.strip() == "":
+        raise _protocol_failure(
+            "Upstream model returned an empty query for automatic WebSearch.",
+            request_id=request_id,
+        )
+    return query.strip()
 
 
 def _integer_field(values: Mapping[str, object], key: str) -> int | None:
@@ -319,7 +519,7 @@ def _filter_results(
     results: list[WebSearchResult],
     domains: WebSearchDomainFilter,
 ) -> list[WebSearchResult]:
-    if not domains.allowed and not domains.blocked:
+    if len(domains.allowed) == 0 and len(domains.blocked) == 0:
         return results
     return [result for result in results if _hostname_is_allowed(result.url, domains)]
 
@@ -332,7 +532,7 @@ def _hostname_is_allowed(url: str, domains: WebSearchDomainFilter) -> bool:
         normalized = hostname.encode("idna").decode("ascii").lower()
     except UnicodeError:
         return False
-    if domains.allowed and not any(
+    if len(domains.allowed) > 0 and not any(
         _is_hostname_or_subdomain(normalized, domain) for domain in domains.allowed
     ):
         return False
@@ -353,7 +553,7 @@ def _execution_failure_from_stream_error(
     raw_message = error.get("message")
     message = (
         raw_message
-        if isinstance(raw_message, str) and raw_message.strip()
+        if isinstance(raw_message, str) and raw_message.strip() != ""
         else "Provider request failed unexpectedly."
     )
     status = anthropic_status_for_error_type(error_type)
@@ -386,7 +586,7 @@ def _protocol_failure(message: str, *, request_id: str) -> ExecutionFailure:
 
 
 def _safe_public_host_for_logs(url: str) -> str:
-    host = urlparse(url).hostname or ""
+    host = text_or(urlparse(url).hostname, "")
     return host[:253]
 
 
@@ -398,7 +598,9 @@ def _log_web_tool_failure(
 ) -> None:
     exc_type = type(error).__name__
     if isinstance(error, WebFetchEgressViolation):
-        host = _safe_public_host_for_logs(fetch_url) if fetch_url else ""
+        host = (
+            _safe_public_host_for_logs(fetch_url) if fetch_url not in (None, "") else ""
+        )
         logger.warning(
             "web_tool_egress_rejected tool={} exc_type={} host={!r}",
             tool_name,
@@ -406,7 +608,7 @@ def _log_web_tool_failure(
             host,
         )
         return
-    if tool_name == "web_fetch" and fetch_url:
+    if tool_name == "web_fetch" and fetch_url not in (None, ""):
         logger.warning(
             "web_tool_failure tool={} exc_type={} host={!r}",
             tool_name,

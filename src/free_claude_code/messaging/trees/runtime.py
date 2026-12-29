@@ -1,6 +1,7 @@
 """Atomic runtime aggregate for one messaging conversation tree."""
 
 import asyncio
+from copy import deepcopy
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -35,6 +36,13 @@ class _ActiveClaim:
     cancellation_requested: bool = False
 
 
+@dataclass
+class TreeCheckpoint:
+    graph: MessageTreeGraph
+    queue: MessageNodeQueue
+    active: _ActiveClaim | None
+
+
 class MessageTree:
     """Own graph, queue, claim identity, and every concurrency invariant."""
 
@@ -44,7 +52,7 @@ class MessageTree:
         *,
         graph: MessageTreeGraph | None = None,
     ) -> None:
-        self._graph = graph or MessageTreeGraph(root_node)
+        self._graph = graph if graph is not None else MessageTreeGraph(root_node)
         self._queue = MessageNodeQueue()
         self._lock = asyncio.Lock()
         self._active: _ActiveClaim | None = None
@@ -55,6 +63,36 @@ class MessageTree:
     @property
     def root_id(self) -> str:
         return self._graph.root_id
+
+    def checkpoint(self) -> TreeCheckpoint:
+        """Copy only runtime data while the manager owns the transition."""
+        return deepcopy(TreeCheckpoint(self._graph, self._queue, self._active))
+
+    def rollback(self, checkpoint: TreeCheckpoint) -> None:
+        self._graph, self._queue, self._active = (
+            checkpoint.graph,
+            checkpoint.queue,
+            checkpoint.active,
+        )
+
+    async def retire_claim(self, claim_id: str) -> None:
+        """Retire stopped execution without pretending to persist an outcome."""
+        async with self._lock:
+            if self._active is not None and self._active.claim.claim_id == claim_id:
+                self._active = None
+                _ = self._queue.drain()
+
+    async def runnable_targets(self) -> tuple[NodeUiTarget, ...]:
+        async with self._lock:
+            return tuple(
+                self._ui_target(node)
+                for node in self._graph.all_nodes()
+                if node.state in (MessageState.PENDING, MessageState.IN_PROGRESS)
+            )
+
+    async def owns_claim(self, claim_id: str) -> bool:
+        async with self._lock:
+            return self._active is not None and self._active.claim.claim_id == claim_id
 
     @property
     def identity(self) -> TreeIdentity:
@@ -152,7 +190,7 @@ class MessageTree:
     ) -> QueueDecision:
         """Atomically add a reply and admit it to this tree."""
         async with self._lock:
-            self._graph.add_node(
+            _ = self._graph.add_node(
                 node_id=node_id,
                 scope=scope,
                 prompt=prompt,
@@ -173,7 +211,7 @@ class MessageTree:
 
             self._active = None
             next_claim: NodeClaim | None = None
-            while node_id := self._queue.pop():
+            while (node_id := self._queue.pop()) not in (None, ""):
                 node = self._graph.get_node(node_id)
                 if node is not None and node.state is MessageState.PENDING:
                     next_claim = self._claim(node)
@@ -270,7 +308,7 @@ class MessageTree:
             return TreeCancellation(
                 nodes=tuple(cancelled_nodes),
                 active_claim=active_claim,
-                queue_update=() if queued_ids else None,
+                queue_update=() if len(queued_ids) > 0 else None,
             )
 
     async def remove_message_subtree(
@@ -281,7 +319,7 @@ class MessageTree:
         async with self._lock:
             resolved = self._graph.resolve_reference(reference_id)
             reference_ids = tuple(self._graph.get_reference_descendants(reference_id))
-            if resolved is None or not reference_ids:
+            if resolved is None or len(reference_ids) == 0:
                 empty = TreeCancellation(
                     nodes=(),
                     active_claim=None,
@@ -463,8 +501,8 @@ class MessageTree:
     async def message_ids_for_chat(self, platform: str, chat_id: str) -> set[str]:
         """Copy every prompt and FCC status belonging to one platform chat."""
         async with self._lock:
-            if self.identity.scope.platform != str(platform) or (
-                self.identity.scope.chat_id != str(chat_id)
+            if self.identity.scope.platform != platform or (
+                self.identity.scope.chat_id != chat_id
             ):
                 return set()
             return self._graph.all_reference_ids()

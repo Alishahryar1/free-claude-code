@@ -9,6 +9,7 @@ LEGACY_XDG_CONFIG_DIRNAME = ".config"
 MESSAGING_STATE_DIRNAME = "agent_workspace"
 FCC_LOGS_DIRNAME = "logs"
 SERVER_LOG_FILENAME = "server.log"
+SERVER_STARTUP_LOG_FILENAME = "startup.log"
 CODEX_MODEL_CATALOG_FILENAME = "codex-model-catalog.json"
 AUTH_DIRNAME = "auth"
 OPENAI_AUTH_FILENAME = "openai.json"
@@ -16,9 +17,12 @@ OPENAI_AUTH_LOCK_FILENAME = "openai.lock"
 CODEBUDDY_AUTH_FILENAME = "codebuddy.json"
 CODEBUDDY_AUTH_LOCK_FILENAME = "codebuddy.lock"
 CONFIG_LOCK_FILENAME = "config.lock"
+SERVER_STARTUP_LOCK_FILENAME = "server.startup.lock"
+SERVER_OWNER_LOCK_FILENAME = "server.owner.lock"
 FCC_TEMP_DIRNAME = "tmp"
 LAUNCHER_TEMP_DIRNAME = "launchers"
 CODE_STATE_DIRNAME = "code"
+FCC_DATABASE_FILENAME = "fcc.db"
 CODE_DATABASE_FILENAME = "code.db"
 CODE_LOCK_FILENAME = "code.lock"
 
@@ -41,14 +45,31 @@ def config_lock_path() -> Path:
     return config_dir_path() / CONFIG_LOCK_FILENAME
 
 
+def server_startup_lock_path() -> Path:
+    """Return the lock launchers hold while starting one shared fcc-server."""
+
+    return config_dir_path() / SERVER_STARTUP_LOCK_FILENAME
+
+
+def server_owner_lock_path() -> Path:
+    """Return the lock held by one server through all configuration restarts."""
+
+    return config_dir_path() / SERVER_OWNER_LOCK_FILENAME
+
+
 def launcher_temp_dir_path() -> Path:
     """Return the base directory for private native launcher configuration."""
 
     return config_dir_path() / FCC_TEMP_DIRNAME / LAUNCHER_TEMP_DIRNAME
 
 
-def code_database_path() -> Path:
-    """Return the managed Code sessions database path."""
+def fcc_database_path() -> Path:
+    """Return the shared FCC database path."""
+    return config_dir_path() / FCC_DATABASE_FILENAME
+
+
+def legacy_code_database_path() -> Path:
+    """Return the former Code database path for startup relocation."""
     return config_dir_path() / CODE_STATE_DIRNAME / CODE_DATABASE_FILENAME
 
 
@@ -79,10 +100,20 @@ def server_log_path() -> Path:
     return config_dir_path() / FCC_LOGS_DIRNAME / SERVER_LOG_FILENAME
 
 
+def server_startup_log_path() -> Path:
+    """Return the latest automatic owner's output before runtime logging starts."""
+
+    return config_dir_path() / FCC_LOGS_DIRNAME / SERVER_STARTUP_LOG_FILENAME
+
+
 def codex_model_catalog_path() -> Path:
     """Return the generated Codex model catalog path."""
 
     return config_dir_path() / CODEX_MODEL_CATALOG_FILENAME
+
+
+def claude_desktop_disconnect_path() -> Path:
+    return config_dir_path() / "claude-desktop-disconnect.json"
 
 
 def openai_auth_path() -> Path:

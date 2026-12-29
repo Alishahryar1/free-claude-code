@@ -1,282 +1,340 @@
 """History crosses the real SDK/HTTP and both public presentation boundaries."""
 
 import json
-from contextlib import asynccontextmanager
+from collections.abc import (
+    AsyncIterator,
+)
 from copy import deepcopy
-from typing import Any
+from typing import Literal, override
 from unittest.mock import AsyncMock, patch
 
-import httpx
 import httpx2
 import pytest
 
 from free_claude_code.application.execution import ProviderExecutor
+from free_claude_code.application.ports import ProviderCall
+from free_claude_code.application.response_collection import (
+    WireProtocol,
+    collected_frames,
+)
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.history_replay import decode_replay, encode_replay
+from free_claude_code.core.history_replay import (
+    ReplayRecord,
+    decode_replay,
+    encode_replay,
+    readable_reasoning,
+    resolve_messages_replay,
+)
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.open_router import OpenRouterProvider
-from tests.application.test_execution import (
+from tests.application.execution_support import (
     ControlledProvider,
-    _routed_request,
-    _target,
+    model_target,
+    routed_messages_request,
 )
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_anthropic_messages_transport import Endpoint, _events
-from tests.providers.test_anthropic_messages_transport import (
-    _transport as messages_transport,
+from tests.provider_calls import provider_call
+from tests.providers.history_support import (
+    chat_reasoning_events,
+    events_for,
+    history_harness,
+    legacy_openai_origin,
+    native_reasoning,
+    reasoning_carrier,
+    saved_reply,
 )
-from tests.providers.test_openai_responses_transport import _client, _completed_response
-from tests.providers.test_openai_responses_transport import (
-    _transport as responses_transport,
+from tests.providers.messages_support import (
+    Endpoint,
+    messages_events,
+)
+from tests.providers.responses_support import (
+    completed_response,
+    responses_client,
+)
+from tests.providers.support import (
+    immediate_admission,
+    make_provider_config,
+    without_empty_reasoning,
+)
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
+    string_payload,
 )
 
 
-def _native(protocol):
-    if protocol == "responses":
-        return {
-            "type": "reasoning",
-            "id": "rs_a:rs_b",
-            "status": "completed",
-            "summary": [{"type": "summary_text", "text": "Find 17."}],
-            "encrypted_content": "opaque-original",
-            "extension": {"keep": 17},
-        }
-    if protocol == "messages":
-        return {
-            "type": "thinking",
-            "thinking": "Find 17.",
-            "signature": "opaque-original",
-            "extension": {"keep": 17},
-        }
-    return {
-        "reasoning_details": [
-            {"type": "reasoning.text", "text": "Find 17.", "index": 0},
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "stop_reason"), [("stop", "refusal"), ("length", "max_tokens")]
+)
+@pytest.mark.parametrize("unfinished_tool", [False, True])
+async def test_chat_to_messages_preserves_explicit_refusal(
+    finish_reason: str, stop_reason: str, unfinished_tool: bool
+) -> None:
+    refusal = "I can't answer that."
+    payload = events_for("chat")[-1]
+    object_array(payload["choices"])[0]["delta"] = {"refusal": refusal}
+    object_array(payload["choices"])[0]["finish_reason"] = finish_reason
+    events = [payload]
+    if unfinished_tool:
+        events.insert(
+            0,
             {
-                "type": "reasoning.encrypted",
-                "data": "opaque-original",
-                "format": "native-test",
-                "index": 1,
-                "extension": {"keep": 17},
+                **payload,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_partial",
+                                    "type": "function",
+                                    "function": {"arguments": "{"},
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ],
             },
-        ]
-    }
+        )
+    async with history_harness("chat", lambda _: (200, events)) as (send, _, _):
+        reply, error, complete = await aggregate_anthropic_sse_to_message(
+            collected_frames(
+                send("messages", [{"role": "user", "content": "Request"}]),
+                protocol="messages",
+            )
+        )
+    assert complete and error is None
+    assert reply["stop_reason"] == stop_reason
+    assert reply["content"] == [{"type": "text", "text": refusal}]
 
 
-def _events_for(protocol):
-    native = _native(protocol)
-    if protocol == "messages":
-        events = _events()
-        return [
-            events[0],
-            {"type": "content_block_start", "index": 0, "content_block": native},
-            {"type": "content_block_stop", "index": 0},
-            *events[-2:],
+@pytest.mark.asyncio
+async def test_chat_refusal_is_not_sent_as_ordinary_responses_text() -> None:
+    payload = events_for("chat")[-1]
+    object_array(payload["choices"])[0]["delta"] = {"refusal": "I can't answer that."}
+    async with history_harness("chat", lambda _: (200, [payload])) as (send, _, _):
+        events = [
+            frame
+            async for frame in collected_frames(
+                send("responses", [{"role": "user", "content": "Request"}]),
+                protocol="responses",
+            )
         ]
-    if protocol == "responses":
-        completed = _completed_response(model="actual-returned")
-        completed["output"] = [native]
-        return [
-            {
-                "type": "response.created",
-                "sequence_number": 0,
-                "response": {**completed, "status": "in_progress", "output": []},
-            },
-            {
-                "type": "response.output_item.added",
-                "sequence_number": 1,
-                "output_index": 0,
-                "item": {
-                    **native,
-                    "status": "in_progress",
-                    "encrypted_content": None,
-                    "summary": [],
-                },
-            },
-            {
-                "type": "response.reasoning_summary_text.delta",
-                "sequence_number": 2,
-                "item_id": native["id"],
-                "output_index": 0,
-                "summary_index": 0,
-                "delta": "Find 17.",
-            },
-            {
-                "type": "response.output_item.done",
-                "sequence_number": 3,
-                "output_index": 0,
-                "item": native,
-            },
-            {"type": "response.completed", "sequence_number": 4, "response": completed},
-        ]
-    return [
+    parsed = parse_sse_text("".join(events))
+    assert parsed[-1].event == "response.completed"
+    assert all(
+        string_payload(event.data["delta"]).strip() == ""
+        for event in parsed
+        if event.event == "response.output_text.delta"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opaque_only", [False, True])
+async def test_responses_messages_roundtrip_preserves_bound_reasoning(
+    opaque_only: bool,
+) -> None:
+    native = [
         {
-            "id": "chat_test",
-            "object": "chat.completion.chunk",
-            "created": 0,
-            "model": "actual-returned",
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            "type": "reasoning",
+            "id": f"rs_original_{i}",
+            "summary": []
+            if opaque_only
+            else [{"type": "summary_text", "text": f"Plan {i}."}],
+            "content": [],
+            "encrypted_content": f"cipher-bound-to-original-{i}",
         }
-        for delta, finish in [
-            (
-                {"role": "assistant", "reasoning_details": native["reasoning_details"]},
-                None,
-            ),
-            ({"content": "17"}, "stop"),
-        ]
+        for i in range(2)
+    ]
+    completed = completed_response(model="requested")
+    completed["output"] = native
+    events: list[JsonObject] = [
+        {"type": "response.created", "response": {**completed, "output": []}},
+        *[
+            {"type": "response.output_item.done", "output_index": i, "item": item}
+            for i, item in enumerate(native)
+        ],
+        {"type": "response.completed", "response": completed},
     ]
 
+    def responder(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
+        if len(bodies) > 1:
+            replayed = [
+                x
+                for x in object_array(bodies[-1]["input"])
+                if x.get("type") == "reasoning"
+            ]
+            assert replayed == native
+        return 200, events
 
-@asynccontextmanager
-async def _harness(protocol, responder=None, *, key="a", chat_provider_factory=None):
-    bodies: list[dict[str, Any]] = []
-
-    def reply(request):
-        bodies.append(json.loads(request.content))
-        status, payload = (
-            responder(bodies) if responder else (200, _events_for(protocol))
+    async with history_harness("responses", responder) as (send, bodies, _):
+        saved = await saved_reply(
+            send("messages", [{"role": "user", "content": "hello"}]), "messages"
         )
-        module = httpx if protocol == "messages" else httpx2
-        if status != 200:
-            return module.Response(status, json={"error": payload})
-        raw = "".join(
-            (f"event: {event['type']}\n" if protocol == "messages" else "")
-            + f"data: {json.dumps(event)}\n\n"
-            for event in payload
+        history = load_json_value(
+            json.dumps([*saved, {"role": "user", "content": "continue"}])
         )
-        return module.Response(
-            200, headers={"content-type": "text/event-stream"}, content=raw
-        )
-
-    if protocol == "messages":
-        client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
-        provider = messages_transport(client, immediate_admission(max_attempts=5))
-        endpoint = Endpoint()
-        endpoint.token = key
-        extras = {"endpoint_context": endpoint}
-    else:
-        client = _client(reply, api_key=key)
-        if protocol == "responses":
-            provider = responses_transport(client)
-        else:
-            with patch(
-                "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-                return_value=client,
-            ):
-                provider = (
-                    chat_provider_factory()
-                    if chat_provider_factory is not None
-                    else OpenRouterProvider(
-                        make_provider_config(
-                            api_key=key, base_url="https://provider.invalid/v1"
-                        ),
-                        admission=immediate_admission(max_attempts=5),
-                    )
-                )
-        extras = {}
-
-    def stream(wire, history):
-        options: dict[str, Any] = dict(
-            input_tokens=0,
-            request_id="history-test",
-            response_model="public-alias",
-            reasoning=ReasoningPolicy.on(),
-            **extras,
-        )
-        if protocol == "messages":
-            options.pop("input_tokens")
-            options["reasoning"] = ReasoningPolicy.provider_default()
-        if wire == "responses":
-            return provider.stream_responses(
-                OpenAIResponsesRequest.model_validate(
-                    {"model": "requested", "input": history}
-                ),
-                **options,
-            )
-        return provider.stream_messages(
-            MessagesRequest.model_validate({"model": "requested", "messages": history}),
-            **options,
-        )
-
-    try:
-        yield stream, bodies, provider
-    finally:
-        if isinstance(client, httpx.AsyncClient):
-            await client.aclose()
-        else:
-            await client.close()
+        original = deepcopy(history)
+        await saved_reply(send("messages", history), "messages")
+        assert history == original
+        assert len(bodies) == 2
 
 
-async def _saved_reply(stream, wire):
-    if wire == "messages":
-        message, error, saw_stop = await aggregate_anthropic_sse_to_message(stream)
-        assert error is None and saw_stop
-        return [{"role": "assistant", "content": message["content"]}]
-    events = parse_sse_text("".join([event async for event in stream]))
-    return events[-1].data["response"]["output"]
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_attempts", [1, 5])
+async def test_old_raw_thinking_recovers_named_rejections_without_using_attempts(
+    max_attempts: int,
+) -> None:
+    history = [
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "thinking",
+                    "thinking": "Keep first context",
+                    "signature": "old-first",
+                },
+                {
+                    "type": "thinking",
+                    "thinking": "Keep second context",
+                    "signature": "old-second",
+                },
+                {"type": "text", "text": "Keep answer"},
+            ],
+        },
+        {"role": "user", "content": "continue"},
+    ]
+    original = deepcopy(history)
 
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
+        body = bodies[-1]
+        items = [
+            x
+            for x in object_array(without_empty_reasoning(body["input"]))
+            if x.get("type") == "reasoning"
+        ]
+        for item in items:
+            assert "content" not in item
+        for text in ("Keep first context", "Keep second context", "Keep answer"):
+            assert json.dumps(body).count(text) == 1
+        if len(items) > 0:
+            return 400, {
+                "code": "invalid_encrypted_content",
+                "param": None,
+                "message": f"The encrypted content for item {items[0]['id']} could not be verified. Reason: Encrypted content item_id did not match the target item id.",
+            }
+        return 200, events_for("responses")
 
-def _carrier(history, wire):
-    if wire == "responses":
-        return next(
-            item["encrypted_content"]
-            for item in history
-            if item.get("type") == "reasoning"
-        )
-    return next(
-        block.get("signature", block.get("data"))
-        for block in history[0]["content"]
-        if block["type"] in {"thinking", "redacted_thinking"}
-    )
+    async with history_harness("responses", responder, max_attempts=max_attempts) as (
+        send,
+        bodies,
+        _,
+    ):
+        await saved_reply(send("messages", history), "messages")
+        assert len(bodies) == 3
+        assert [
+            object_payload(x)["encrypted_content"]
+            for x in object_array(bodies[1]["input"])
+            if x.get("type") == "reasoning"
+        ] == ["old-second"]
+        assert history == original
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["responses", "messages", "chat"])
 @pytest.mark.parametrize("wire", ["responses", "messages"])
-async def test_provider_a_b_a_preserves_exact_native_history(protocol, wire):
-    async with _harness(protocol) as (send, bodies, _):
-        saved = await _saved_reply(
-            send(wire, [{"role": "user", "content": "hello"}]), wire
+async def test_legacy_provider_a_b_a_preserves_exact_native_history(
+    protocol: Literal["responses", "messages", "chat"],
+    wire: Literal["responses", "messages"],
+) -> None:
+    async with history_harness(protocol) as (send, bodies, _):
+        if protocol == "messages":
+            endpoint = Endpoint()
+            endpoint.token = "a"
+            origin = replay_origin(
+                "test/messages",
+                "messages",
+                "native",
+                endpoint=await endpoint.endpoint(),
+            )
+        else:
+            origin = legacy_openai_origin(protocol)
+        carrier = encode_replay(ReplayRecord(origin, native_reasoning(protocol)))
+        saved = (
+            [{**native_reasoning(protocol), "encrypted_content": carrier}]
+            if wire == "responses" and protocol == "responses"
+            else [{"type": "reasoning", "summary": [], "encrypted_content": carrier}]
+            if wire == "responses"
+            else [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "thinking",
+                            "thinking": "Find 17.",
+                            "signature": carrier,
+                        }
+                    ],
+                }
+            ]
         )
-        record = decode_replay(_carrier(saved, wire))
-        assert record.native == _native(protocol)
+        record = decode_replay(reasoning_carrier(saved, wire))
+        assert record.native == native_reasoning(protocol)
         assert record.origin.model == (
             "native" if protocol == "messages" else "actual-returned"
         )
         assert record.origin.model != "public-alias"
-        history = json.loads(
+        history = load_json_value(
             json.dumps([*saved, {"role": "user", "content": "continue"}])
         )
         original = deepcopy(history)
-        async with _harness(protocol, key="b") as (foreign, foreign_bodies, _):
-            await _saved_reply(foreign(wire, history), wire)
+        async with history_harness(protocol, key="b") as (foreign, foreign_bodies, _):
+            await saved_reply(foreign(wire, history), wire)
             foreign_wire = json.dumps(foreign_bodies[-1])
             assert (
                 "opaque-original" not in foreign_wire
                 and "fcc:history" not in foreign_wire
             )
             assert "Find 17." in foreign_wire
-        await _saved_reply(send(wire, history), wire)
+        await saved_reply(send(wire, history), wire)
         if protocol == "responses":
-            assert bodies[-1]["input"][0] == _native(protocol)
+            assert array_payload(bodies[-1]["input"])[0] == native_reasoning(protocol)
         elif protocol == "messages":
-            assert bodies[-1]["messages"][0]["content"][0] == _native(protocol)
+            assert array_payload(
+                object_payload(array_payload(bodies[-1]["messages"])[0])["content"]
+            )[0] == native_reasoning(protocol)
         else:
             assert (
-                bodies[-1]["messages"][0]["reasoning_details"]
-                == _native(protocol)["reasoning_details"]
+                object_payload(array_payload(bodies[-1]["messages"])[0])[
+                    "reasoning_details"
+                ]
+                == native_reasoning(protocol)["reasoning_details"]
             )
         assert history == original
 
 
 @pytest.mark.asyncio
-async def test_legacy_responses_id_then_cipher_rejection_recovers_without_changing_effort():
+async def test_legacy_responses_id_then_cipher_rejection_recovers_without_changing_effort() -> (
+    None
+):
     wire = "responses"
 
-    def responder(bodies):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 400, {
                 "code": "invalid_value",
@@ -289,22 +347,25 @@ async def test_legacy_responses_id_then_cipher_rejection_recovers_without_changi
                 "param": "input[0].encrypted_content",
                 "message": "The encrypted content could not be verified.",
             }
-        return 200, _events_for("responses")
+        return 200, events_for("responses")
 
     history = [
-        _native("responses"),
+        native_reasoning("responses"),
         {"role": "assistant", "content": "17"},
         {"role": "user", "content": "continue"},
     ]
     original = deepcopy(history)
-    async with _harness("responses", responder) as (send, bodies, _):
-        await _saved_reply(send(wire, history), wire)
+    async with history_harness("responses", responder) as (send, bodies, _):
+        await saved_reply(send(wire, history), wire)
         assert len(bodies) == 3
-        assert ":" not in bodies[1]["input"][0]["id"]
-        assert bodies[1]["input"][0]["encrypted_content"] == "opaque-original"
-        assert bodies[2]["input"][0] == {
+        assert ":" not in string_payload(object_array(bodies[1]["input"])[0]["id"])
+        assert (
+            object_array(bodies[1]["input"])[0]["encrypted_content"]
+            == "opaque-original"
+        )
+        assert object_array(without_empty_reasoning(bodies[2]["input"]))[0] == {
             "role": "assistant",
-            "content": "[Earlier reasoning summary]\nFind 17.",
+            "content": "Find 17.",
         }
         assert all(body["reasoning"] == bodies[0]["reasoning"] for body in bodies)
         assert history == original
@@ -312,8 +373,12 @@ async def test_legacy_responses_id_then_cipher_rejection_recovers_without_changi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["responses", "messages", "chat"])
-async def test_explicit_legacy_rejection_corrects_only_history_before_commit(protocol):
-    def responder(bodies):
+async def test_explicit_legacy_rejection_corrects_only_history_before_commit(
+    protocol: str,
+) -> None:
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 400, {
                 "code": "invalid_encrypted_content"
@@ -321,10 +386,10 @@ async def test_explicit_legacy_rejection_corrects_only_history_before_commit(pro
                 else "invalid_signature",
                 "message": "The encrypted content or signature could not be verified.",
             }
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
     block = (
-        _native("messages")
+        native_reasoning("messages")
         if protocol == "messages"
         else {"type": "redacted_thinking", "data": "opaque-original"}
     )
@@ -333,8 +398,8 @@ async def test_explicit_legacy_rejection_corrects_only_history_before_commit(pro
         {"role": "user", "content": "continue"},
     ]
     original = deepcopy(history)
-    async with _harness(protocol, responder) as (send, bodies, _):
-        await _saved_reply(send("messages", history), "messages")
+    async with history_harness(protocol, responder) as (send, bodies, _):
+        await saved_reply(send("messages", history), "messages")
         assert len(bodies) == 2
         assert "opaque-original" in json.dumps(bodies[0])
         assert "opaque-original" not in json.dumps(bodies[1])
@@ -346,9 +411,9 @@ async def test_explicit_legacy_rejection_corrects_only_history_before_commit(pro
 @pytest.mark.parametrize("protocol", ["responses", "messages", "chat"])
 @pytest.mark.parametrize("committed", [False, True])
 async def test_stream_history_rejection_respects_the_public_commit_boundary(
-    protocol, committed
-):
-    visible = "already visible " * 5000  # Exceeds the existing holdback budget.
+    protocol: str, committed: bool
+) -> None:
+    visible = "already visible"
     error = {
         "code": "invalid_signature"
         if protocol == "messages"
@@ -357,14 +422,18 @@ async def test_stream_history_rejection_respects_the_public_commit_boundary(
         "message": "The encrypted content or signature could not be verified.",
     }
 
-    def responder(bodies):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) > 1:
-            return 200, _events_for(protocol)
+            return 200, events_for(protocol)
         if protocol == "messages":
-            events = _events(visible)[:3] if committed else _events()[:1]
+            events = (
+                messages_events(visible)[:3] if committed else messages_events()[:1]
+            )
             return 200, [*events, {"type": "error", "error": error}]
         if protocol == "responses":
-            events = _events_for(protocol)[:1]
+            events = events_for(protocol)[:1]
             if committed:
                 events.append(
                     {
@@ -380,8 +449,8 @@ async def test_stream_history_rejection_respects_the_public_commit_boundary(
             return 200, [*events, {**error, "type": "error", "sequence_number": 2}]
         events = []
         if committed:
-            chunk = deepcopy(_events_for(protocol)[-1])
-            chunk["choices"][0] = {
+            chunk = deepcopy(events_for(protocol)[-1])
+            array_payload(chunk["choices"])[0] = {
                 "index": 0,
                 "delta": {"content": visible},
                 "finish_reason": None,
@@ -390,7 +459,7 @@ async def test_stream_history_rejection_respects_the_public_commit_boundary(
         return 200, [*events, {"error": error}]
 
     block = (
-        _native("messages")
+        native_reasoning("messages")
         if protocol == "messages"
         else {"type": "redacted_thinking", "data": "opaque-original"}
     )
@@ -398,26 +467,36 @@ async def test_stream_history_rejection_respects_the_public_commit_boundary(
         {"role": "assistant", "content": [block, {"type": "text", "text": "17"}]},
         {"role": "user", "content": "continue"},
     ]
-    async with _harness(protocol, responder) as (send, bodies, _):
+    async with history_harness(protocol, responder) as (send, bodies, _):
         if committed:
-            output = ""
-            with pytest.raises(ExecutionFailure):
-                async for event in send("messages", history):
-                    output += event
+            from tests.api.tool_streams import stream_response
+
+            response = await stream_response("messages", send("messages", history))
+            try:
+                output = "".join([str(chunk) async for chunk in response.body_iterator])
+            finally:
+                await response.aclose()
             assert visible in output
+            assert any(event.event == "error" for event in parse_sse_text(output))
             assert len(bodies) == 1
         else:
-            await _saved_reply(send("messages", history), "messages")
+            await saved_reply(send("messages", history), "messages")
             assert len(bodies) == 2
             assert "opaque-original" not in json.dumps(bodies[1])
 
 
 @pytest.mark.asyncio
-async def test_successful_fallback_stamps_its_own_origin_and_gets_unmodified_input():
+async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input() -> (
+    None
+):
     class MutatingPrimary(ControlledProvider):
-        async def stream_messages(self, request, input_tokens=0, **kwargs):
+        @override
+        async def stream_messages(
+            self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
+            assert isinstance(request, MessagesRequest)
             request.messages[0].content = "primary mutation"
-            async for event in super().stream_messages(request, input_tokens, **kwargs):
+            async for event in super().stream_messages(request, call):
                 yield event
 
     primary = MutatingPrimary(
@@ -425,19 +504,19 @@ async def test_successful_fallback_stamps_its_own_origin_and_gets_unmodified_inp
     )
     bodies = []
 
-    def reply(request):
-        bodies.append(json.loads(request.content))
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(object_payload(decode_object(request.content)))
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             content="".join(
-                f"data: {json.dumps(event)}\n\n" for event in _events_for("chat")
+                f"data: {json.dumps(event)}\n\n" for event in events_for("chat")
             ),
         )
 
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        return_value=_client(reply),
+        return_value=responses_client(reply),
     ):
         provider = OpenRouterProvider(
             make_provider_config(
@@ -445,63 +524,60 @@ async def test_successful_fallback_stamps_its_own_origin_and_gets_unmodified_inp
             ),
             admission=immediate_admission(),
         )
-    routed = _routed_request(_target("open_router", "fallback-model"))
+    routed = routed_messages_request(model_target("open_router", "fallback-model"))
     original = routed.request.model_dump()
+
+    def resolve_provider(
+        name: str, _api_key_number: int
+    ) -> MutatingPrimary | OpenRouterProvider:
+        return primary if name == "provider" else provider
+
     executor = ProviderExecutor(
-        AsyncMock(side_effect=lambda name: primary if name == "provider" else provider),
-        progress_timeout_seconds=10,
+        AsyncMock(side_effect=resolve_provider),
     )
     try:
-        saved = await _saved_reply(
+        saved = await saved_reply(
             executor.stream_messages(
-                routed, raw_log_payload={}, request_id="actual-fallback"
+                routed, raw_log_payload=dict, request_id="actual-fallback"
             ),
             "messages",
         )
-        record = decode_replay(_carrier(saved, "messages"))
-        assert record.origin.provider == "OPENROUTER"
-        assert record.origin.model == "actual-returned"
-        assert bodies[0]["messages"][0]["content"] == "hello"
+        assert reasoning_carrier(saved, "messages") == "opaque-original"
+        assert object_array(bodies[0]["messages"])[0]["content"] == "hello"
         assert routed.request.model_dump() == original
     finally:
-        await provider._client.close()
+        await provider.cleanup()
 
 
 @pytest.mark.asyncio
-async def test_history_corrections_exhaust_the_shared_attempt_budget():
-    history = [
+async def test_history_corrections_are_bounded() -> None:
+    history: list[JsonObject] = [
         {
             "type": "reasoning",
             "id": f"rs_{index}",
             "summary": [],
             "encrypted_content": f"opaque{index}",
         }
-        for index in range(7)
+        for index in range(11)
     ]
     history += [{"role": "user", "content": "continue"}]
     original = deepcopy(history)
 
-    def responder(bodies):
+    def responder(bodies: object) -> tuple[int, JsonObject]:
         return 400, {
             "code": "invalid_encrypted_content",
             "param": "input[0].encrypted_content",
             "message": "The encrypted content could not be verified.",
         }
 
-    async with _harness("responses", responder) as (send, bodies, _):
+    async with history_harness("responses", responder) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
-            await _saved_reply(send("responses", history), "responses")
-        assert len(bodies) == 5
-        assert [len(body["input"]) for body in bodies] == [8, 7, 6, 5, 4]
+            await saved_reply(send("responses", history), "responses")
+        # Five free corrections, then the five tries.
+        assert [len(object_array(body["input"])) for body in bodies] == [
+            *range(12, 2, -1)
+        ]
         assert history == original
-
-
-def _chat_reasoning_events(deltas):
-    template = _events_for("chat")[0]
-    return [
-        {**template, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
-        for delta in deltas
-    ] + [_events_for("chat")[-1]]
 
 
 @pytest.mark.asyncio
@@ -516,13 +592,13 @@ def _chat_reasoning_events(deltas):
             "<tool_call>",
             "<function=lookup><parameter=query>x</parameter></function></tool_call>",
             "stop",
-            True,
+            False,
         ),
         (
             "● <function=lookup>",
             "<parameter=query>x</parameter></function>",
             "stop",
-            True,
+            False,
         ),
         ("<", None, "tool_calls", True),
         ("<", "", "length", False),
@@ -539,8 +615,13 @@ def _chat_reasoning_events(deltas):
     ],
 )
 async def test_chat_buffered_content_preserves_reasoning_through_next_request(
-    wire, fragmented, prefix, suffix, finish, has_tool
-):
+    wire: WireProtocol,
+    fragmented: bool,
+    prefix: str,
+    suffix: str | None,
+    finish: str,
+    has_tool: bool,
+) -> None:
     first = {"type": "reasoning.encrypted", "data": "first", "index": 0}
     second = {
         "type": "reasoning.encrypted",
@@ -565,15 +646,15 @@ async def test_chat_buffered_content_preserves_reasoning_through_next_request(
             ]
         },
     ]
-    events = _chat_reasoning_events(deltas)
-    events[-1]["choices"][0].update(delta={}, finish_reason=finish)
+    events = chat_reasoning_events(deltas)
+    object_array(events[-1]["choices"])[0].update(delta={}, finish_reason=finish)
     schema = {
         "type": "object",
         "properties": {"query": {"type": "string"}},
         "required": ["query"],
     }
 
-    def send(history):
+    def send(history: list[JsonObject]) -> AsyncIterator[StreamOutput]:
         if wire == "messages":
             return provider.stream_messages(
                 MessagesRequest.model_validate(
@@ -583,7 +664,7 @@ async def test_chat_buffered_content_preserves_reasoning_through_next_request(
                         "tools": [{"name": "lookup", "input_schema": schema}],
                     }
                 ),
-                reasoning=ReasoningPolicy.on(),
+                provider_call("requested", reasoning=ReasoningPolicy.on()),
             )
         return provider.stream_responses(
             OpenAIResponsesRequest.model_validate(
@@ -595,71 +676,80 @@ async def test_chat_buffered_content_preserves_reasoning_through_next_request(
                     ],
                 }
             ),
-            reasoning=ReasoningPolicy.on(),
+            provider_call("requested", reasoning=ReasoningPolicy.on()),
         )
 
-    async with _harness("chat", lambda bodies: (200, events)) as (_, bodies, provider):
-        saved = await _saved_reply(send([{"role": "user", "content": "hello"}]), wire)
-        assert decode_replay(_carrier(saved, wire)).native == {
-            "reasoning_content": "Plan.",
-            "reasoning_details": expected,
-        }
+    async with history_harness("chat", lambda bodies: (200, events)) as (
+        _,
+        bodies,
+        provider,
+    ):
+        saved = await saved_reply(send([{"role": "user", "content": "hello"}]), wire)
+        assert "Plan." in json.dumps(saved)
+        assert "fcc:history" not in json.dumps(saved)
         history = deepcopy(saved)
-        blocks = saved[0]["content"] if wire == "messages" else saved
+        blocks = object_array(saved[0]["content"]) if wire == "messages" else saved
         calls = [
-            block for block in blocks if block["type"] in {"tool_use", "function_call"}
+            block
+            for block in blocks
+            if object_payload(block)["type"] in {"tool_use", "function_call"}
         ]
         assert len(calls) == int(has_tool)
         for call in calls:
-            assert call["name"] == "lookup"
+            assert object_payload(call)["name"] == "lookup"
             if wire == "messages":
-                assert call["input"] == {"query": "x"}
+                assert object_payload(call)["input"] == {"query": "x"}
                 history.append(
                     {
                         "role": "user",
                         "content": [
                             {
                                 "type": "tool_result",
-                                "tool_use_id": call["id"],
+                                "tool_use_id": object_payload(call)["id"],
                                 "content": "result",
                             }
                         ],
                     }
                 )
             else:
-                assert json.loads(call["arguments"]) == {"query": "x"}
+                assert json.loads(
+                    string_payload(object_payload(call)["arguments"])
+                ) == {"query": "x"}
                 history.append(
                     {
                         "type": "function_call_output",
-                        "call_id": call["call_id"],
+                        "call_id": object_payload(call)["call_id"],
                         "output": "result",
                     }
                 )
         history.append({"role": "user", "content": "next"})
         original = deepcopy(history)
-        await _saved_reply(send(history), wire)
+        await saved_reply(send(history), wire)
         assert len(bodies) == 2
         assert [
-            detail
-            for message in bodies[-1]["messages"]
-            for detail in message.get("reasoning_details", [])
-        ] == expected
+            detail.get("data", detail.get("signature"))
+            for message in object_array(bodies[-1]["messages"])
+            for detail in object_array(message.get("reasoning_details", []))
+        ] == [detail["data"] for detail in expected]
+        assert json.dumps(bodies[-1]).count("Plan.") == 1
         assert history == original
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_chat_encrypted_only_completion_does_not_add_blank_text(wire):
+async def test_chat_encrypted_only_completion_does_not_add_blank_text(
+    wire: WireProtocol,
+) -> None:
     details = [{"type": "reasoning.encrypted", "data": "opaque-only", "index": 0}]
-    events = _chat_reasoning_events([{"reasoning_details": details}])
-    events[-1]["choices"][0]["delta"] = {}
-    async with _harness("chat", lambda bodies: (200, events)) as (send, _, _):
-        saved = await _saved_reply(
+    events = chat_reasoning_events([{"reasoning_details": details}])
+    object_array(events[-1]["choices"])[0]["delta"] = {}
+    async with history_harness("chat", lambda bodies: (200, events)) as (send, _, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-    assert decode_replay(_carrier(saved, wire)).native == {"reasoning_details": details}
-    blocks = saved[0]["content"] if wire == "messages" else saved
-    assert [block["type"] for block in blocks] == [
+    assert reasoning_carrier(saved, wire) == "opaque-only"
+    blocks = object_array(saved[0]["content"]) if wire == "messages" else saved
+    assert [object_payload(block)["type"] for block in blocks] == [
         "redacted_thinking" if wire == "messages" else "reasoning"
     ]
 
@@ -667,15 +757,18 @@ async def test_chat_encrypted_only_completion_does_not_add_blank_text(wire):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 @pytest.mark.parametrize("committed", [False, True])
-async def test_chat_pending_reasoning_is_finalized_on_failure_or_discarded_on_retry(
-    wire, committed
-):
-    text = "Plan." * (30000 if committed else 1)
+async def test_chat_pending_reasoning_is_discarded_on_failure_or_retry(
+    wire: WireProtocol, committed: bool
+) -> None:
+    text = "Plan."
     first = {"type": "reasoning.encrypted", "data": "first", "index": 0}
     second = {"type": "reasoning.encrypted", "data": "second", "index": 1}
-    events = _chat_reasoning_events(
+    readable = (
+        [{"type": "reasoning.text", "text": text, "index": 2}] if committed else []
+    )
+    events = chat_reasoning_events(
         [
-            {"reasoning_content": text, "reasoning_details": [first]},
+            {"reasoning_content": text, "reasoning_details": [first, *readable]},
             {"content": "<"},
             {"reasoning_details": [second]},
         ]
@@ -686,23 +779,26 @@ async def test_chat_pending_reasoning_is_finalized_on_failure_or_discarded_on_re
             {"error": {"type": "invalid_request_error", "message": "stream failed"}}
         )
 
-    def responder(bodies):
-        return 200, events if len(bodies) == 1 else _events_for("chat")
+    def responder(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
+        return 200, events if len(bodies) == 1 else events_for("chat")
 
-    async with _harness("chat", responder) as (send, bodies, _):
+    async with history_harness("chat", responder) as (send, bodies, _):
         stream = send(wire, [{"role": "user", "content": "hello"}])
         if not committed:
-            saved = await _saved_reply(stream, wire)
+            saved = await saved_reply(stream, wire)
             assert len(bodies) == 2
-            assert decode_replay(_carrier(saved, wire)).native == _native("chat")
+            assert reasoning_carrier(saved, wire) == "opaque-original"
             return
-        if wire == "messages":
-            output = ""
-            with pytest.raises(ExecutionFailure):
-                async for frame in stream:
-                    output += frame
+        from tests.api.tool_streams import stream_response
 
-            async def replay_frames():
+        response = await stream_response(wire, stream)
+        try:
+            output = "".join([str(chunk) async for chunk in response.body_iterator])
+        finally:
+            await response.aclose()
+        if wire == "messages":
+
+            async def replay_frames() -> AsyncIterator[str]:
                 yield output
 
             message, _, saw_stop = await aggregate_anthropic_sse_to_message(
@@ -711,15 +807,13 @@ async def test_chat_pending_reasoning_is_finalized_on_failure_or_discarded_on_re
             assert not saw_stop
             saved = [{"role": "assistant", "content": message["content"]}]
         else:
-            frames = [frame async for frame in stream]
-            response = parse_sse_text("".join(frames))[-1].data["response"]
-            assert response["status"] == "failed"
-            saved = response["output"]
+            final = parse_sse_text(output)[-1].data["response"]
+            assert object_payload(final)["status"] == "failed"
+            saved = object_payload(final)["output"]
         assert len(bodies) == 1
-        assert decode_replay(_carrier(saved, wire)).native == {
-            "reasoning_content": text,
-            "reasoning_details": [first, second],
-        }
+        assert text in json.dumps(saved)
+        assert "first" not in json.dumps(saved)
+        assert "second" not in json.dumps(saved)
 
 
 @pytest.mark.asyncio
@@ -727,36 +821,60 @@ async def test_chat_pending_reasoning_is_finalized_on_failure_or_discarded_on_re
 @pytest.mark.parametrize("destination", ["chat", "messages", "responses"])
 @pytest.mark.parametrize("incomplete_saved_record", [False, True])
 async def test_chat_plaintext_beside_encrypted_details_survives_switching(
-    wire, destination, incomplete_saved_record
-):
+    wire: WireProtocol, destination: str, incomplete_saved_record: bool
+) -> None:
     text = "The crucial visible reasoning."
     details = [{"type": "reasoning.encrypted", "data": "opaque-only", "index": 0}]
-    events = _chat_reasoning_events(
+    events = chat_reasoning_events(
         [{"reasoning_content": text, "reasoning_details": details}]
     )
-    async with _harness("chat", lambda bodies: (200, events)) as (source, sent, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda bodies: (200, events)) as (
+        source,
+        sent,
+        _,
+    ):
+        saved = await saved_reply(
             source(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        record = decode_replay(_carrier(saved, wire))
         if incomplete_saved_record:
-            record.native.pop("reasoning_content", None)
-            carrier = encode_replay(record)
+            origin = legacy_openai_origin("chat")
+            carrier = encode_replay(
+                ReplayRecord(origin, {"reasoning_details": details})
+            )
             if wire == "responses":
-                saved[0]["encrypted_content"] = carrier
+                next(item for item in saved if item["type"] == "reasoning")[
+                    "encrypted_content"
+                ] = carrier
             else:
-                saved[0]["content"][0]["signature"] = carrier
+                # Model an older complete v1 transcript before removing its readable field.
+                saved[0]["content"] = resolve_messages_replay(
+                    object_array(saved[0]["content"])
+                )
+                object_payload(
+                    next(
+                        block
+                        for block in object_array(saved[0]["content"])
+                        if object_payload(block)["type"] == "thinking"
+                    )
+                )["signature"] = carrier
         else:
-            assert record.native["reasoning_content"] == text
-        history = json.loads(json.dumps([*saved, {"role": "user", "content": "next"}]))
+            assert reasoning_carrier(saved, wire) == "opaque-only"
+        history = load_json_value(
+            json.dumps([*saved, {"role": "user", "content": "next"}])
+        )
         original = deepcopy(history)
-        async with _harness(destination, key="b") as (foreign, bodies, _):
-            await _saved_reply(foreign(wire, history), wire)
+        async with history_harness(destination, key="b") as (foreign, bodies, _):
+            await saved_reply(foreign(wire, history), wire)
             outgoing = json.dumps(bodies[-1])
             assert outgoing.count(text) == 1
-            assert "opaque-only" not in outgoing and "fcc:history" not in outgoing
-        await _saved_reply(source(wire, history), wire)
-        assert sent[-1]["messages"][0]["reasoning_details"] == details
+            assert "fcc:history" not in outgoing
+            assert outgoing.count("opaque-only") == int(not incomplete_saved_record)
+        await saved_reply(source(wire, history), wire)
+        assert object_array(sent[-1]["messages"])[0]["reasoning_details"] == (
+            details
+            if incomplete_saved_record
+            else [{"type": "reasoning.text", "text": text, "signature": "opaque-only"}]
+        )
         assert json.dumps(sent[-1]).count(text) == 1
         assert history == original
 
@@ -764,40 +882,89 @@ async def test_chat_plaintext_beside_encrypted_details_survives_switching(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 @pytest.mark.parametrize("encrypted", [False, True])
-async def test_chat_summary_fragments_remain_readable_and_restore_exactly(
-    wire, encrypted
-):
+async def test_chat_summary_fragments_remain_readable_in_native_fields(
+    wire: WireProtocol, encrypted: bool
+) -> None:
     first = {"type": "reasoning.summary", "summary": "Short ", "index": 0}
     second = {"type": "reasoning.summary", "summary": "summary.", "index": 0}
     opaque = {"type": "reasoning.encrypted", "data": "opaque-only", "index": 1}
-    details = [{**first, "summary": "Short summary."}, *([opaque] if encrypted else [])]
-    events = _chat_reasoning_events(
+    events = chat_reasoning_events(
         [
             {"reasoning_details": [first]},
             {"reasoning_details": [second, *([opaque] if encrypted else [])]},
         ]
     )
-    async with _harness("chat", lambda bodies: (200, events)) as (source, sent, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda bodies: (200, events)) as (
+        source,
+        sent,
+        _,
+    ):
+        saved = await saved_reply(
             source(wire, [{"role": "user", "content": "hello"}]), wire
         )
         assert json.dumps(saved).count("Short summary.") == 1
-        record = decode_replay(_carrier(saved, wire))
-        assert record.native["reasoning_details"] == details
+        assert "fcc:history" not in json.dumps(saved)
+        if wire == "responses":
+            assert saved[0]["summary"] == [
+                {"type": "summary_text", "text": "Short summary."}
+            ]
+        if encrypted:
+            assert reasoning_carrier(saved, wire) == "opaque-only"
         history = [*saved, {"role": "user", "content": "next"}]
-        async with _harness("responses", key="b") as (foreign, bodies, _):
-            await _saved_reply(foreign(wire, history), wire)
-            assert bodies[-1]["input"][0] == {
-                "role": "assistant",
-                "content": "[Earlier reasoning summary]\nShort summary.",
-            }
-        await _saved_reply(source(wire, history), wire)
-        assert sent[-1]["messages"][0]["reasoning_details"] == details
+        async with history_harness("responses", key="b") as (foreign, bodies, _):
+            await saved_reply(foreign(wire, history), wire)
+            assert json.dumps(bodies[-1]).count("Short summary.") == 1
+            assert json.dumps(bodies[-1]).count("opaque-only") == int(encrypted)
+        await saved_reply(source(wire, history), wire)
+        assert json.dumps(sent[-1]).count("Short summary.") == 1
+        assert json.dumps(sent[-1]).count("opaque-only") == int(encrypted)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", ["messages", "responses"])
+@pytest.mark.parametrize("independent_signed", [False, True])
+async def test_scalar_first_summary_keeps_text_once_without_capturing_other_records(
+    wire: WireProtocol, independent_signed: bool
+) -> None:
+    details = [
+        {"type": "reasoning.summary", "summary": "Short summary.", "index": 0},
+        {
+            "type": "reasoning.text",
+            "text": "Independent thought.",
+            "index": 1,
+            **({"signature": "independent-signature"} if independent_signed else {}),
+        },
+        {"type": "reasoning.summary", "summary": "Another summary.", "index": 2},
+    ]
+    events = chat_reasoning_events(
+        [{"reasoning_content": "Short summary."}, {"reasoning_details": details}]
+    )
+    async with history_harness("chat", lambda _: (200, events)) as (send, bodies, _):
+        saved = await saved_reply(
+            send(wire, [{"role": "user", "content": "hello"}]), wire
+        )
+        history = [*saved, {"role": "user", "content": "next"}]
+        original = deepcopy(history)
+        await saved_reply(send(wire, history), wire)
+    parts = [
+        part
+        for message in object_array(bodies[-1]["messages"])
+        for part in readable_reasoning(message)
+    ]
+    text = "".join(text for text, _ in parts)
+    assert all(
+        text.count(value) == 1
+        for value in ("Short summary.", "Another summary.", "Independent thought.")
+    )
+    assert json.dumps(bodies[-1]).count("independent-signature") == int(
+        independent_signed
+    )
+    assert history == original
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("native_first", [False, True])
-async def test_chat_alternate_readable_fields_replay_once(native_first):
+async def test_chat_alternate_readable_fields_replay_once(native_first: bool) -> None:
     native = {"reasoning_content": "One readable thought."}
     typed = {
         "reasoning_details": [
@@ -808,25 +975,27 @@ async def test_chat_alternate_readable_fields_replay_once(native_first):
             }
         ]
     }
-    events = _chat_reasoning_events(
-        [native, typed] if native_first else [typed, native]
-    )
-    async with _harness("chat", lambda bodies: (200, events)) as (source, sent, _):
-        saved = await _saved_reply(
+    events = chat_reasoning_events([native, typed] if native_first else [typed, native])
+    async with history_harness("chat", lambda bodies: (200, events)) as (
+        source,
+        sent,
+        _,
+    ):
+        saved = await saved_reply(
             source("messages", [{"role": "user", "content": "hi"}]), "messages"
         )
         assert json.dumps(saved).count("One readable thought.") == 1
         history = [*saved, {"role": "user", "content": "next"}]
-        async with _harness("responses", key="b") as (foreign, bodies, _):
-            await _saved_reply(foreign("messages", history), "messages")
+        async with history_harness("responses", key="b") as (foreign, bodies, _):
+            await saved_reply(foreign("messages", history), "messages")
             assert json.dumps(bodies[-1]).count("One readable thought.") == 1
-        await _saved_reply(source("messages", history), "messages")
+        await saved_reply(source("messages", history), "messages")
         assert json.dumps(sent[-1]).count("One readable thought.") == 1
 
 
 @pytest.mark.asyncio
-async def test_chat_reasoning_groups_do_not_inherit_previous_plaintext():
-    events = _chat_reasoning_events(
+async def test_chat_reasoning_groups_do_not_inherit_previous_plaintext() -> None:
+    events = chat_reasoning_events(
         [
             {
                 "reasoning_content": "First thought.",
@@ -848,34 +1017,24 @@ async def test_chat_reasoning_groups_do_not_inherit_previous_plaintext():
             },
         ]
     )
-    async with _harness("chat", lambda bodies: (200, events)) as (source, _, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda bodies: (200, events)) as (source, _, _):
+        saved = await saved_reply(
             source("messages", [{"role": "user", "content": "hi"}]), "messages"
         )
     records = [
-        decode_replay(block["signature"]).native
-        for block in saved[0]["content"]
-        if block["type"] == "thinking"
+        (object_payload(block)["thinking"], object_payload(block)["signature"])
+        for block in object_array(saved[0]["content"])
+        if object_payload(block)["type"] == "thinking"
     ]
     assert records == [
-        {
-            "reasoning_content": "First thought.",
-            "reasoning_details": [
-                {"type": "reasoning.encrypted", "data": "first-secret", "index": 0}
-            ],
-        },
-        {
-            "reasoning_content": "Second thought.",
-            "reasoning_details": [
-                {"type": "reasoning.encrypted", "data": "second-secret", "index": 0}
-            ],
-        },
+        ("First thought.", "first-secret"),
+        ("Second thought.", "second-secret"),
     ]
 
 
 @pytest.mark.asyncio
-async def test_chat_plaintext_matching_multiple_detail_parts_is_not_repeated():
-    events = _chat_reasoning_events(
+async def test_chat_plaintext_matching_multiple_detail_parts_is_not_repeated() -> None:
+    events = chat_reasoning_events(
         [
             {
                 "reasoning_content": "First part. Second part.",
@@ -886,12 +1045,12 @@ async def test_chat_plaintext_matching_multiple_detail_parts_is_not_repeated():
             }
         ]
     )
-    async with _harness("chat", lambda bodies: (200, events)) as (source, _, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda bodies: (200, events)) as (source, _, _):
+        saved = await saved_reply(
             source("messages", [{"role": "user", "content": "hi"}]), "messages"
         )
-    async with _harness("responses", key="b") as (foreign, bodies, _):
-        await _saved_reply(
+    async with history_harness("responses", key="b") as (foreign, bodies, _):
+        await saved_reply(
             foreign("messages", [*saved, {"role": "user", "content": "next"}]),
             "messages",
         )

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -20,6 +21,7 @@ from free_claude_code.messaging.trees import processor as processor_module
 from free_claude_code.messaging.trees.node import MessageNode
 from free_claude_code.messaging.trees.processor import TreeQueueProcessor
 from free_claude_code.messaging.trees.runtime import MessageTree
+from tests.assertions import cancel_and_assert_cancelled
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -42,7 +44,7 @@ async def _wait_for_no_tasks(manager: TreeQueueManager) -> None:
         if manager.task_count() == 0:
             return
         checkpoint = asyncio.Event()
-        loop.call_soon(checkpoint.set)
+        _ = loop.call_soon(checkpoint.set)
         await checkpoint.wait()
     assert manager.task_count() == 0
 
@@ -57,7 +59,7 @@ async def test_active_cancel_returns_runner_owned_effect_and_terminal_snapshot()
         started.set()
         await asyncio.Event().wait()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     await started.wait()
 
@@ -96,7 +98,9 @@ async def test_queued_cancel_returns_workflow_effect_and_exact_queue_update() ->
             tuple((entry.node.node_id, entry.position) for entry in queue)
         )
 
-    manager = TreeQueueManager(process, queue_update_callback=capture_queue)
+    manager = TreeQueueManager(
+        process, queue_update_callback=capture_queue, store=AsyncMock()
+    )
     await manager.admit(_incoming("root"), "status-root")
     await root_started.wait()
     decision = await manager.admit(
@@ -142,7 +146,7 @@ async def test_cancel_cleanup_timeout_is_bounded_and_task_remains_owned(
             await release_cleanup.wait()
             raise
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     await started.wait()
 
@@ -186,6 +190,7 @@ async def test_escaped_processor_failure_persists_effects_through_manager_owner(
         process,
         queue_update_callback=capture_queue,
         unexpected_failure_callback=failures.append,
+        store=AsyncMock(),
     )
     await manager.admit(_incoming("root"), "status-root")
     await started.wait()
@@ -222,7 +227,7 @@ async def test_wait_idle_spans_successor_publication_and_completion() -> None:
         child_started.set()
         await release_child.wait()
 
-    manager = TreeQueueManager(process)
+    manager = TreeQueueManager(process, store=AsyncMock())
     await asyncio.wait_for(manager.wait_idle(), timeout=0.1)
     await manager.admit(_incoming("root"), "status-root")
     await asyncio.wait_for(root_started.wait(), timeout=1)
@@ -248,9 +253,7 @@ async def test_wait_idle_spans_successor_publication_and_completion() -> None:
         release_root.set()
         release_child.set()
         if not idle_task.done():
-            idle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await idle_task
+            await cancel_and_assert_cancelled(idle_task)
 
 
 @pytest.mark.asyncio
@@ -300,9 +303,7 @@ async def test_wait_idle_spans_pre_run_cancellation_recovery() -> None:
     finally:
         release_finish.set()
         if not idle_task.done():
-            idle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await idle_task
+            await cancel_and_assert_cancelled(idle_task)
 
 
 @pytest.mark.asyncio
@@ -426,6 +427,7 @@ async def test_processor_failure_logging_respects_diagnostic_policy(
     manager = TreeQueueManager(
         process,
         log_messaging_error_details=log_messaging_error_details,
+        store=AsyncMock(),
     )
     with caplog.at_level(logging.ERROR):
         await manager.admit(_incoming("root"), "status-root")

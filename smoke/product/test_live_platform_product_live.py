@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from smoke.lib.config import SmokeConfig
+from tests.wire_payload import object_payload, response_object
 
 pytestmark = [pytest.mark.live]
 
@@ -12,18 +13,18 @@ pytestmark = [pytest.mark.live]
 @pytest.mark.smoke_target("telegram")
 def test_telegram_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
     token = smoke_config.settings.telegram_bot_token
-    if not token:
+    if token in (None, ""):
         pytest.skip("missing_env: TELEGRAM_BOT_TOKEN is not configured")
 
     base_url = f"https://api.telegram.org/bot{token}"
     get_me = httpx.get(f"{base_url}/getMe", timeout=smoke_config.timeout_s)
     assert get_me.status_code == 200, get_me.text
-    assert get_me.json()["ok"] is True
+    assert response_object(get_me)["ok"] is True
 
-    chat_id = os.getenv("FCC_SMOKE_TELEGRAM_CHAT_ID") or (
-        smoke_config.settings.allowed_telegram_user_id or ""
-    )
-    if not chat_id:
+    chat_id = os.getenv("FCC_SMOKE_TELEGRAM_CHAT_ID")
+    if chat_id in (None, ""):
+        chat_id = smoke_config.settings.allowed_telegram_user_id
+    if chat_id in (None, ""):
         pytest.skip(
             "missing_env: FCC_SMOKE_TELEGRAM_CHAT_ID or "
             "ALLOWED_TELEGRAM_USER_ID required"
@@ -36,7 +37,7 @@ def test_telegram_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
         timeout=smoke_config.timeout_s,
     )
     assert sent.status_code == 200, sent.text
-    message_id = sent.json()["result"]["message_id"]
+    message_id = object_payload(response_object(sent)["result"])["message_id"]
 
     edited = httpx.post(
         f"{base_url}/editMessageText",
@@ -57,11 +58,14 @@ def test_telegram_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
 def test_discord_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
     token = smoke_config.settings.discord_bot_token
     channel_id = os.getenv("FCC_SMOKE_DISCORD_CHANNEL_ID")
-    if not channel_id and smoke_config.settings.allowed_discord_channels:
+    if channel_id in (
+        None,
+        "",
+    ) and smoke_config.settings.allowed_discord_channels not in (None, ""):
         channel_id = smoke_config.settings.allowed_discord_channels.split(",", 1)[0]
-    if not token:
+    if token in (None, ""):
         pytest.skip("missing_env: DISCORD_BOT_TOKEN is not configured")
-    if not channel_id:
+    if channel_id in (None, ""):
         pytest.skip(
             "missing_env: FCC_SMOKE_DISCORD_CHANNEL_ID or "
             "ALLOWED_DISCORD_CHANNELS required"
@@ -85,7 +89,7 @@ def test_discord_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
         timeout=smoke_config.timeout_s,
     )
     assert sent.status_code == 200, sent.text
-    message_id = sent.json()["id"]
+    message_id = response_object(sent)["id"]
 
     edited = httpx.patch(
         f"{base_url}/channels/{channel_id}/messages/{message_id}",

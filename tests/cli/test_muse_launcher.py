@@ -4,7 +4,7 @@ import pytest
 
 from free_claude_code.cli.launchers.muse import SPEC
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 @pytest.mark.parametrize(
@@ -24,7 +24,7 @@ def test_muse_connection_placement_keeps_native_model_options(
     connection = ["--provider", "meta", "--base-url", "http://127.0.0.1:8182/v1"]
     expected = (
         ["muse", args[0], *connection, *args[1:]]
-        if args and args[0] in {"exec", "resume"}
+        if len(args) > 0 and args[0] in {"exec", "resume"}
         else ["muse", *connection, *args]
     )
     assert launch_capture.commands == [expected]

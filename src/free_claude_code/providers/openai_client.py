@@ -1,10 +1,19 @@
 """Bind resolved endpoints to isolated OpenAI SDK request clients."""
 
+from collections.abc import Mapping
+from typing import override
+
 import httpx
 import httpx2
 from openai import AsyncOpenAI, Omit
 
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.endpoint_types import HttpEndpoint
+
+
+def snapshot_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Copy request headers now, before the stream is iterated."""
+    return dict(headers) if headers is not None else {}
 
 
 class _BorrowedTransport(httpx2.AsyncBaseTransport):
@@ -13,6 +22,7 @@ class _BorrowedTransport(httpx2.AsyncBaseTransport):
     def __init__(self, transport: httpx2.AsyncBaseTransport) -> None:
         self._transport = transport
 
+    @override
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         return await self._transport.handle_async_request(request)
 
@@ -47,14 +57,14 @@ class OpenAIRequestClient:
         # Match their spelling so an endpoint replaces, rather than duplicates, them.
         sdk_header_names = {"authorization": "Authorization"}
         for name in client.default_headers:
-            sdk_header_names.setdefault(name.lower(), name)
+            _ = sdk_header_names.setdefault(name.lower(), name)
         headers = {
             sdk_header_names.get(name, name): value for name, value in headers.items()
         }
 
         async def credential() -> str:
             # A callable also overrides an inherited key with an empty credential.
-            return endpoint.api_key or ""
+            return text_or(endpoint.api_key, "")
 
         view = client.with_options(
             api_key=credential,

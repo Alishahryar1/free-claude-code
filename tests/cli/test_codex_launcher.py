@@ -7,7 +7,7 @@ import pytest
 
 from free_claude_code.cli.launchers import codex, runner
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 def test_external_credential_command_needs_no_native_launch(
@@ -18,9 +18,9 @@ def test_external_credential_command_needs_no_native_launch(
     ):
         codex.launch(["--print-proxy-auth-token"])
     assert capsys.readouterr() == ("launcher-test-token\n", "")
-    assert not launch_capture.commands
-    assert not launch_capture.probes
-    assert not launch_capture.requests
+    assert launch_capture.commands == []
+    assert launch_capture.probes == []
+    assert launch_capture.requests == []
 
 
 def test_codex_selects_the_advertised_slug_from_opaque_catalog_data(
@@ -43,6 +43,9 @@ def test_codex_selects_the_advertised_slug_from_opaque_catalog_data(
     )
     assert config["model"] == "arbitrary-wire-id"
     assert config["model_providers"]["fcc"]["wire_api"] == "responses"
+    assert config["model_providers"]["fcc"]["stream_idle_timeout_ms"] == 2147483647
+    assert "request_max_retries" not in config["model_providers"]["fcc"]
+    assert "stream_max_retries" not in config["model_providers"]["fcc"]
     assert config["model_providers"]["fcc"]["base_url"] == "http://127.0.0.1:8182/v1"
     assert config["model_providers"]["fcc"]["auth"] == {
         "command": "fcc-codex",

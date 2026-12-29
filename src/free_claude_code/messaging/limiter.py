@@ -1,9 +1,8 @@
 """Runtime-owned queued delivery for one messaging platform."""
 
 import asyncio
-from collections import deque
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from loguru import logger
 
@@ -11,6 +10,7 @@ from free_claude_code.core.rate_limit import (
     StrictSlidingWindowLimiter as SlidingWindowLimiter,
 )
 
+from .delivery_failures import queue_pause
 from .safe_diagnostics import format_exception_for_log
 
 
@@ -31,18 +31,16 @@ class MessagingRateLimiter:
     ) -> None:
         self.limiter = SlidingWindowLimiter(rate_limit, rate_window)
         self._log_error_details = log_error_details
-        # Custom queue state - using deque for O(1) popleft
-        self._queue_list: deque[str] = deque()  # Deque of dedup_keys in order
-        self._queue_map: dict[
-            str, tuple[Callable[[], Awaitable[Any]], list[asyncio.Future]]
-        ] = {}
-        self._condition = asyncio.Condition()
-        self._shutdown = asyncio.Event()
+        # Replacing a queued edit keeps its original position in the delivery order.
+        self._pending: OrderedDict[
+            str, tuple[Callable[[], Awaitable[object]], list[asyncio.Future[object]]]
+        ] = OrderedDict()
+        self._ready = asyncio.Event()
         self._worker_task: asyncio.Task[None] | None = None
         self._background_tasks: set[asyncio.Task[None]] = set()
-        self._active_futures: list[asyncio.Future[Any]] = []
+        self._active_futures: list[asyncio.Future[object]] = []
         self._closed = False
-        self._paused_until = 0
+        self._paused_until = 0.0
 
         logger.info(
             f"MessagingRateLimiter initialized ({rate_limit} req / {rate_window}s with Task Compaction)"
@@ -52,7 +50,7 @@ class MessagingRateLimiter:
         """Start the owned worker on the current event loop."""
         if self._closed:
             raise RuntimeError("Messaging rate limiter is closed.")
-        if self._worker_task and not self._worker_task.done():
+        if self._worker_task is not None and not self._worker_task.done():
             return
         self._worker_task = asyncio.create_task(
             self._worker(), name="msg-limiter-worker"
@@ -61,21 +59,15 @@ class MessagingRateLimiter:
     async def _worker(self) -> None:
         """Background worker that processes queued messaging tasks."""
         logger.info("MessagingRateLimiter worker started")
-        while not self._shutdown.is_set():
+        while not self._closed:
             try:
-                # Get a task from the queue
-                async with self._condition:
-                    while not self._queue_list and not self._shutdown.is_set():
-                        await self._condition.wait()
+                await self._ready.wait()
+                dedup_key, (func, futures) = self._pending.popitem(last=False)
+                if len(self._pending) == 0:
+                    self._ready.clear()
+                self._active_futures = futures
 
-                    if self._shutdown.is_set():
-                        break
-
-                    dedup_key = self._queue_list.popleft()
-                    func, futures = self._queue_map.pop(dedup_key)
-                    self._active_futures = futures
-
-                # Check for manual pause (FloodWait)
+                # Honor a platform rate limit that outlasted the call's own retries
                 now = asyncio.get_event_loop().time()
                 if self._paused_until > now:
                     wait_time = self._paused_until - now
@@ -94,10 +86,10 @@ class MessagingRateLimiter:
                     except asyncio.CancelledError:
                         for f in futures:
                             if not f.done():
-                                f.cancel()
+                                _ = f.cancel()
                         worker = asyncio.current_task()
-                        if self._shutdown.is_set() or (
-                            worker is not None and worker.cancelling()
+                        if self._closed or (
+                            worker is not None and worker.cancelling() > 0
                         ):
                             raise
                         logger.debug(
@@ -110,31 +102,13 @@ class MessagingRateLimiter:
                             if not f.done():
                                 f.set_exception(e)
 
-                        error_msg = str(e).lower()
-                        if "flood" in error_msg or "wait" in error_msg:
-                            seconds = 30
-                            try:
-                                if hasattr(e, "seconds"):
-                                    seconds = e.seconds
-                                elif "after " in error_msg:
-                                    # Try to parse "retry after X"
-                                    parts = error_msg.split("after ")
-                                    if len(parts) > 1:
-                                        seconds = int(parts[1].split()[0])
-                            except Exception:
-                                pass
-
-                            logger.error(
-                                f"FloodWait detected! Pausing worker for {seconds}s"
+                        pause = queue_pause(e)
+                        if pause is not None:
+                            logger.warning(
+                                "Platform rate limit: pausing messaging for {:.1f}s",
+                                pause,
                             )
-                            wait_secs = (
-                                float(seconds)
-                                if isinstance(seconds, (int, float, str))
-                                else 30.0
-                            )
-                            self._paused_until = (
-                                asyncio.get_event_loop().time() + wait_secs
-                            )
+                            self._paused_until = asyncio.get_event_loop().time() + pause
                         else:
                             logger.error(
                                 "Error in limiter worker for key {}: {}",
@@ -149,9 +123,9 @@ class MessagingRateLimiter:
             except asyncio.CancelledError:
                 for future in self._active_futures:
                     if not future.done():
-                        future.cancel()
+                        _ = future.cancel()
                 self._active_futures = []
-                if self._shutdown.is_set():
+                if self._closed:
                     break
                 raise
             except Exception as e:
@@ -171,28 +145,19 @@ class MessagingRateLimiter:
     async def shutdown(self, timeout: float | None = None) -> None:
         """Cancel queued work and stop every task owned by this limiter."""
         self._closed = True
-        self._shutdown.set()
-        async with self._condition:
-            queued_futures = [
-                future
-                for _func, futures in self._queue_map.values()
-                for future in futures
-            ]
-            self._queue_list.clear()
-            self._queue_map.clear()
-            for future in queued_futures:
-                if not future.done():
-                    future.cancel()
-            for future in self._active_futures:
-                if not future.done():
-                    future.cancel()
-            self._condition.notify_all()
+        for _func, futures in self._pending.values():
+            for future in futures:
+                _ = future.cancel()
+        self._pending.clear()
+        self._ready.clear()
+        for future in self._active_futures:
+            _ = future.cancel()
 
         cancellation: asyncio.CancelledError | None = None
         timeout_error: TimeoutError | None = None
         task = self._worker_task
-        if task and not task.done():
-            task.cancel()
+        if task is not None and not task.done():
+            _ = task.cancel()
             try:
                 drain = asyncio.gather(task, return_exceptions=True)
                 if timeout is None:
@@ -208,8 +173,8 @@ class MessagingRateLimiter:
 
         background_tasks = tuple(self._background_tasks)
         for background_task in background_tasks:
-            background_task.cancel()
-        if background_tasks:
+            _ = background_task.cancel()
+        if len(background_tasks) > 0:
             try:
                 await asyncio.gather(*background_tasks, return_exceptions=True)
             except asyncio.CancelledError as exc:
@@ -225,46 +190,9 @@ class MessagingRateLimiter:
                 "MessagingRateLimiter worker did not stop before timeout"
             ) from timeout_error
 
-    async def _enqueue_internal(
-        self,
-        func: Callable[[], Awaitable[Any]],
-        future: asyncio.Future[Any],
-        dedup_key: str,
-        front: bool = False,
-    ) -> None:
-        await self._enqueue_internal_multi(func, [future], dedup_key, front)
-
-    async def _enqueue_internal_multi(
-        self,
-        func: Callable[[], Awaitable[Any]],
-        futures: list[asyncio.Future[Any]],
-        dedup_key: str,
-        front: bool = False,
-    ) -> None:
-        async with self._condition:
-            if self._closed:
-                raise RuntimeError("Messaging rate limiter is closed.")
-            if self._worker_task is None or self._worker_task.done():
-                raise RuntimeError("Messaging rate limiter has not been started.")
-            if dedup_key in self._queue_map:
-                # Compaction: Update existing task with new func, append new futures
-                _old_func, old_futures = self._queue_map[dedup_key]
-                old_futures.extend(futures)
-                self._queue_map[dedup_key] = (func, old_futures)
-                logger.debug(
-                    f"Compacted task for key: {dedup_key} (now {len(old_futures)} futures)"
-                )
-            else:
-                self._queue_map[dedup_key] = (func, futures)
-                if front:
-                    self._queue_list.appendleft(dedup_key)
-                else:
-                    self._queue_list.append(dedup_key)
-                self._condition.notify_all()
-
     async def enqueue(
-        self, func: Callable[[], Awaitable[Any]], dedup_key: str | None = None
-    ) -> Any:
+        self, func: Callable[[], Awaitable[object]], dedup_key: str | None = None
+    ) -> object:
         """
         Enqueue a messaging task and return its future result.
         If dedup_key is provided, subsequent tasks with the same key will replace this one.
@@ -274,16 +202,22 @@ class MessagingRateLimiter:
             # Unique key to avoid deduplication
             dedup_key = f"task_{id(func)}_{asyncio.get_running_loop().time()}"
 
-        future = asyncio.get_running_loop().create_future()
-        try:
-            await self._enqueue_internal(func, future, dedup_key)
-        except BaseException:
-            future.cancel()
-            raise
+        future: asyncio.Future[object] = asyncio.get_running_loop().create_future()
+        pending = self._pending.get(dedup_key)
+        if pending is None:
+            self._pending[dedup_key] = (func, [future])
+            self._ready.set()
+        else:
+            _, futures = pending
+            futures.append(future)
+            self._pending[dedup_key] = (func, futures)
+            logger.debug(
+                "Compacted task for key: {} (now {} futures)", dedup_key, len(futures)
+            )
         return await future
 
     def fire_and_forget(
-        self, func: Callable[[], Awaitable[Any]], dedup_key: str | None = None
+        self, func: Callable[[], Awaitable[object]], dedup_key: str | None = None
     ) -> None:
         """Enqueue a task without waiting for the result."""
         self._require_running()
@@ -291,45 +225,17 @@ class MessagingRateLimiter:
             dedup_key = f"task_{id(func)}_{asyncio.get_running_loop().time()}"
 
         async def _wrapped() -> None:
-            max_retries = 2
-            for attempt in range(max_retries + 1):
-                try:
-                    await self.enqueue(func, dedup_key)
-                    return
-                except Exception as e:
-                    error_msg = str(e).lower()
-                    # Only retry transient connectivity issues that might have slipped through
-                    # or occurred between platform checks.
-                    if attempt < max_retries and any(
-                        x in error_msg for x in ["connect", "timeout", "broken"]
-                    ):
-                        wait = 2**attempt
-                        if self._log_error_details:
-                            logger.warning(
-                                "Limiter fire_and_forget transient error (attempt {}): {}. Retrying in {}s...",
-                                attempt + 1,
-                                e,
-                                wait,
-                            )
-                        else:
-                            logger.warning(
-                                "Limiter fire_and_forget transient error (attempt {}): exc_type={}. Retrying in {}s...",
-                                attempt + 1,
-                                type(e).__name__,
-                                wait,
-                            )
-                        await asyncio.sleep(wait)
-                        continue
-
-                    logger.error(
-                        "Final error in fire_and_forget for key {}: {}",
-                        dedup_key,
-                        format_exception_for_log(
-                            e,
-                            log_full_message=self._log_error_details,
-                        ),
-                    )
-                    break
+            try:
+                await self.enqueue(func, dedup_key)
+            except Exception as e:
+                logger.error(
+                    "fire_and_forget failed for key {}: {}",
+                    dedup_key,
+                    format_exception_for_log(
+                        e,
+                        log_full_message=self._log_error_details,
+                    ),
+                )
 
         task = asyncio.create_task(_wrapped(), name=f"msg-limiter:{dedup_key}")
         self._background_tasks.add(task)

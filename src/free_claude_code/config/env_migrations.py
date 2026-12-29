@@ -1,5 +1,6 @@
 """One-time consolidation of legacy FCC dotenv state."""
 
+import json
 import os
 import re
 import uuid
@@ -9,6 +10,11 @@ from pathlib import Path
 
 from loguru import logger
 
+from .api_keys import api_key_values, encode_api_keys, normalize_api_keys
+from .custom_providers import (
+    CUSTOM_PROVIDERS_ENV,
+    decode_custom_providers,
+)
 from .env_files import (
     ANTHROPIC_AUTH_TOKEN_ENV,
     FCC_CONFIG_SCHEMA_ENV,
@@ -21,9 +27,9 @@ from .env_files import (
 from .model_refs import normalize_retired_model_settings
 from .paths import legacy_env_paths, managed_env_path
 from .provider_catalog import PROVIDER_CATALOG
-from .settings import Settings
+from .settings import ENV_KEY_BY_SETTING, Settings, settings_env_keys
 
-CONFIG_SCHEMA_VERSION = "1"
+CONFIG_SCHEMA_VERSION = "3"
 LEGACY_HUGGINGFACE_TOKEN_ENV = "HF_TOKEN"
 HUGGINGFACE_API_KEY_ENV = "HUGGINGFACE_API_KEY"
 LEGACY_OPENCODE_PROXY_ENV = "OPENCODE_PROXY"
@@ -129,20 +135,6 @@ _RETIRED_ENV_KEYS = frozenset(
 )
 
 
-def settings_env_keys() -> frozenset[str]:
-    """Return the explicit environment aliases owned by Settings."""
-
-    keys: set[str] = set()
-    for name, field in Settings.model_fields.items():
-        if name == "nim":
-            continue
-        alias = field.validation_alias
-        if not isinstance(alias, str):
-            raise AssertionError(f"Settings field {name!r} needs one string alias")
-        keys.add(alias)
-    return frozenset(keys)
-
-
 def smoke_env_keys() -> frozenset[str]:
     """Return catalog-derived and special live-smoke configuration keys."""
 
@@ -173,9 +165,15 @@ def secret_env_keys() -> frozenset[str]:
         for name in Settings.model_fields
         if name.endswith(("_api_key", "_proxy", "_token"))
     }
-    secret_attrs.update({"telegram_proxy_url", "proxy_auth_token"})
-    return frozenset(
-        str(Settings.model_fields[name].validation_alias) for name in secret_attrs
+    secret_attrs.update({"telegram_proxy_url", "proxy_auth_token", "custom_providers"})
+    provider_secrets = {
+        key
+        for descriptor in PROVIDER_CATALOG.values()
+        for key in (descriptor.credential_env, descriptor.proxy_env)
+        if key is not None
+    }
+    return (
+        frozenset(ENV_KEY_BY_SETTING[name] for name in secret_attrs) | provider_secrets
     )
 
 
@@ -199,8 +197,22 @@ def consolidate_managed_config(
             )
             if normalized == base_values:
                 return ConfigMigrationResult(changed=False)
-            atomic_write_managed_config(normalized, path=managed)
+            _ = atomic_write_managed_config(normalized, path=managed)
             _log_model_repairs(base_values, normalized)
+            return ConfigMigrationResult(changed=True)
+        if schema in {"1", "2"}:
+            repaired = normalize_retired_model_settings(
+                base_values, preserve_empty_overrides=False
+            )
+            normalized = (
+                _normalize_credential_lists(repaired, process)
+                if schema == "1"
+                else dict(repaired)
+            )
+            _remove_saved_all_interfaces_default(normalized)
+            normalized[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
+            _ = atomic_write_managed_config(normalized, path=managed)
+            _log_model_repairs(base_values, repaired)
             return ConfigMigrationResult(changed=True)
         if schema not in {None, ""}:
             raise ValueError(
@@ -228,26 +240,82 @@ def consolidate_managed_config(
         imported.append(explicit_path.resolve())
 
     for key in _RETIRED_ENV_KEYS:
-        values.pop(key, None)
-    values.pop(FCC_CONFIG_SCHEMA_ENV, None)
+        _ = values.pop(key, None)
+    _ = values.pop(FCC_CONFIG_SCHEMA_ENV, None)
     _materialize_auth_state(values, process, had_legacy_state=base_path is not None)
     for key in tuple(values):
-        if key in known and key != FCC_CONFIG_SCHEMA_ENV and not values[key].strip():
-            values.pop(key)
+        if key in known and key != FCC_CONFIG_SCHEMA_ENV and values[key].strip() == "":
+            del values[key]
+    _remove_saved_all_interfaces_default(values)
     values[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
-    normalized = normalize_retired_model_settings(
-        values, preserve_empty_overrides=False
+    normalized = _normalize_credential_lists(
+        normalize_retired_model_settings(values, preserve_empty_overrides=False),
+        process,
     )
-    atomic_write_managed_config(normalized, path=managed)
+    _ = atomic_write_managed_config(normalized, path=managed)
     _log_model_repairs(values, normalized)
     return ConfigMigrationResult(changed=True, imported_from=tuple(imported))
 
 
+def _remove_saved_all_interfaces_default(values: dict[str, str]) -> None:
+    """Drop the old default host, which earlier Admin versions saved unasked."""
+    if values.get("HOST", "").strip() != "0.0.0.0":
+        return
+    del values["HOST"]
+    logger.warning(
+        "FCC now accepts connections only from this computer. To allow other devices, "
+        "set Server Host to 0.0.0.0 in Admin and require API authentication."
+    )
+
+
+def _normalize_credential_lists(
+    values: Mapping[str, str], process: Mapping[str, str]
+) -> dict[str, str]:
+    normalized = dict(values)
+    owners = {
+        descriptor.credential_env
+        for descriptor in PROVIDER_CATALOG.values()
+        if descriptor.credential_env is not None
+    }
+    for key in owners & normalized.keys():
+        try:
+            encoded = encode_api_keys(normalize_api_keys(normalized[key]))
+        except ValueError as exc:
+            if key in process:
+                continue
+            raise ValueError(f"{key}: {exc}") from None
+        if encoded is None:
+            del normalized[key]
+        else:
+            normalized[key] = encoded
+    if CUSTOM_PROVIDERS_ENV in normalized:
+        try:
+            decoded = decode_custom_providers(normalized[CUSTOM_PROVIDERS_ENV])
+            if not isinstance(decoded, list):
+                raise ValueError("Custom providers must be a JSON array")
+            for definition in decoded:
+                if not isinstance(definition, dict):
+                    continue
+                if "api_key" in definition and "api_keys" in definition:
+                    continue  # Effective Settings validation rejects this conflict.
+                member = "api_key" if "api_key" in definition else "api_keys"
+                if member in definition:
+                    keys = api_key_values(normalize_api_keys(definition.pop(member)))
+                    definition["api_keys"] = keys
+            normalized[CUSTOM_PROVIDERS_ENV] = json.dumps(
+                decoded, ensure_ascii=False, separators=(",", ":")
+            )
+        except ValueError:
+            if CUSTOM_PROVIDERS_ENV not in process:
+                raise
+    return normalized
+
+
 def _log_model_repairs(before: Mapping[str, str], after: Mapping[str, str]) -> None:
     changed = sorted(key for key in before if before[key] != after.get(key))
-    if changed:
+    if len(changed) > 0:
         logger.info(
-            "Repaired retired provider selections in managed config: {}",
+            "Repaired retired model selections in managed config: {}",
             ", ".join(changed),
         )
 
@@ -260,7 +328,7 @@ def atomic_write_managed_config(
 ) -> str:
     """Atomically write canonical managed config and return the rendered text."""
 
-    target = path or managed_env_path()
+    target = path if path is not None else managed_env_path()
     rendered = render_managed_config(values, mask_secrets=mask_secrets)
     if mask_secrets:
         return rendered
@@ -269,7 +337,7 @@ def atomic_write_managed_config(
     temp_path = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
         with temp_path.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(rendered)
+            _ = handle.write(rendered)
             handle.flush()
             os.fsync(handle.fileno())
         if os.name != "nt":
@@ -301,9 +369,11 @@ def render_managed_config(
     configured = [
         key
         for key in canonical
-        if key != FCC_CONFIG_SCHEMA_ENV and key in known and canonical[key].strip()
+        if key != FCC_CONFIG_SCHEMA_ENV
+        and key in known
+        and canonical[key].strip() != ""
     ]
-    if configured:
+    if len(configured) > 0:
         lines.extend(("", "# Configured settings"))
         for key in sorted(configured):
             value = (
@@ -312,7 +382,7 @@ def render_managed_config(
             lines.append(f"{key}={quote_env_value(value)}")
 
     unknown = [key for key in canonical if key not in known]
-    if unknown:
+    if len(unknown) > 0:
         lines.extend(("", "# Preserved unrecognized settings"))
         lines.extend(
             f"{key}={quote_env_value('********' if mask_secrets else canonical[key])}"
@@ -326,7 +396,7 @@ def quote_env_value(value: str) -> str:
 
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     if (
-        not value
+        value == ""
         or any(char.isspace() for char in value)
         or any(char in value for char in ('"', "#", "=", "$"))
     ):
@@ -350,7 +420,7 @@ def migrate_env_setting_in_text(
         if match is None or match.group("key") != migration.old_key:
             continue
         remainder = line[match.end() :]
-        if migration.value_map:
+        if len(migration.value_map) > 0:
             remainder = _mapped_value(remainder, migration.value_map)
         for old_prefix, new_prefix in migration.value_prefix_map:
             remainder = _mapped_prefix_value(remainder, old_prefix, new_prefix)
@@ -367,12 +437,6 @@ def migrate_env_setting_in_text(
     return "".join(lines), True
 
 
-def env_text_needs_migration(text: str, migration: EnvMigration) -> bool:
-    """Return whether one setting migration would change text."""
-
-    return migrate_env_setting_in_text(text, migration)[1]
-
-
 def _legacy_base_path() -> Path | None:
     for path in legacy_env_paths():
         if path.is_file():
@@ -385,7 +449,7 @@ def _read_text(path: Path | None) -> str:
 
 
 def _read_required_text(path: Path) -> str:
-    dotenv_values_from_file(path)
+    _ = dotenv_values_from_file(path)
     try:
         return path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -411,7 +475,7 @@ def _materialize_auth_state(
         return
     if ANTHROPIC_AUTH_TOKEN_ENV in values:
         values[PROXY_AUTH_ENABLED_ENV] = (
-            "true" if values[ANTHROPIC_AUTH_TOKEN_ENV].strip() else "false"
+            "true" if values[ANTHROPIC_AUTH_TOKEN_ENV].strip() != "" else "false"
         )
         return
     if had_legacy_state:
@@ -443,7 +507,7 @@ def _mapped_value(value: str, mapping: tuple[tuple[str, str], ...]) -> str:
     replacement = dict(mapping).get(normalized)
     if replacement is None:
         return value
-    suffix = f" #{comment}" if separator else ""
+    suffix = f" #{comment}" if separator != "" else ""
     return f"{replacement}{suffix}{newline}"
 
 

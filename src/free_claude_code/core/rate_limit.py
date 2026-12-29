@@ -3,7 +3,8 @@
 import asyncio
 import time
 from collections import deque
-from collections.abc import Callable
+from types import TracebackType
+from typing import Literal
 
 
 class StrictSlidingWindowLimiter:
@@ -24,37 +25,24 @@ class StrictSlidingWindowLimiter:
         if rate_window <= 0:
             raise ValueError("rate_window must be > 0")
 
-        self._rate_limit = int(rate_limit)
+        self._rate_limit = rate_limit
         self._rate_window = float(rate_window)
         self._times: deque[float] = deque()
         self._lock = asyncio.Lock()
 
     async def acquire(self) -> None:
-        await self._acquire(None)
-
-    async def acquire_if(self, allowed: Callable[[], bool]) -> bool:
-        """Record an acquisition only if ``allowed`` still holds at admission.
-
-        Capacity is awaited first. The synchronous condition and timestamp write
-        then run without yielding, so a rejected admission consumes no quota.
-        """
-        return await self._acquire(allowed)
-
-    async def _acquire(self, allowed: Callable[[], bool] | None) -> bool:
         while True:
             wait_time = 0.0
             async with self._lock:
                 now = time.monotonic()
                 cutoff = now - self._rate_window
 
-                while self._times and self._times[0] <= cutoff:
-                    self._times.popleft()
+                while len(self._times) > 0 and self._times[0] <= cutoff:
+                    _ = self._times.popleft()
 
                 if len(self._times) < self._rate_limit:
-                    if allowed is not None and not allowed():
-                        return False
                     self._times.append(time.monotonic())
-                    return True
+                    return
 
                 oldest = self._times[0]
                 wait_time = max(0.0, (oldest + self._rate_window) - now)
@@ -68,5 +56,10 @@ class StrictSlidingWindowLimiter:
         await self.acquire()
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> bool:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> Literal[False]:
         return False

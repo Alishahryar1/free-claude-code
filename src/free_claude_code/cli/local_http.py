@@ -9,4 +9,5 @@ _DIRECT_OPENER = build_opener(ProxyHandler({}))
 def open_local_request(request: Request, *, timeout: float) -> HTTPResponse:
     """Open an FCC-local request without consulting machine proxy settings."""
 
-    return _DIRECT_OPENER.open(request, timeout=timeout)
+    response: HTTPResponse = _DIRECT_OPENER.open(request, timeout=timeout)
+    return response

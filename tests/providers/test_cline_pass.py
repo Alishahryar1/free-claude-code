@@ -3,48 +3,54 @@
 import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx2
 import pytest
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import CLINE_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    parse_sse_text,
-    text_content,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import decode_replay
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
     SDKStreamDouble,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
+    scripted_chat,
+    sdk_chat_chunk,
 )
+from tests.stream_contracts import text_content, thinking_content
+from tests.wire_payload import array_payload, object_payload, string_payload
 
 
-@pytest.fixture
-def cline_pass_provider() -> OpenAIChatProvider:
+def _make_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "cline_pass",
         make_provider_config(
             api_key="test-cline-key",
             base_url=CLINE_DEFAULT_BASE,
-            rate_limit=10,
-            rate_window=60,
         ),
         admission=immediate_admission(provider_name="cline_pass"),
     )
+
+
+@pytest.fixture
+def cline_pass_provider() -> OpenAIChatProvider:
+    return _make_provider()
 
 
 def _provider_with_transport(
@@ -67,8 +73,6 @@ def _provider_with_transport(
             make_provider_config(
                 api_key=api_key,
                 base_url=CLINE_DEFAULT_BASE,
-                rate_limit=10,
-                rate_window=60,
             ),
             admission=immediate_admission(provider_name="cline_pass"),
         )
@@ -83,13 +87,13 @@ def _request(**overrides: JsonValue) -> MessagesRequest:
     return MessagesRequest.model_validate(payload)
 
 
-class AsyncStream(SDKStreamDouble):
-    def __init__(self, chunks: list[SimpleNamespace]) -> None:
+class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
+    def __init__(self, chunks: list[ChatCompletionChunk]) -> None:
         self._chunks = chunks
         self.closed = False
         super().__init__(self._iter(), close=self.aclose)
 
-    async def _iter(self) -> AsyncIterator[SimpleNamespace]:
+    async def _iter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
 
@@ -103,7 +107,7 @@ def _chunk(
     reasoning: str | None = None,
     reasoning_details: list[JsonObject] | None = None,
     finish_reason: str | None = None,
-) -> SimpleNamespace:
+) -> ChatCompletionChunk:
     delta = SimpleNamespace(
         content=content,
         reasoning=reasoning,
@@ -111,16 +115,17 @@ def _chunk(
         tool_calls=None,
     )
     choice = SimpleNamespace(delta=delta, finish_reason=finish_reason)
-    return SimpleNamespace(choices=[choice], usage=None)
+    return sdk_chat_chunk(SimpleNamespace(choices=[choice], usage=None))
 
 
 def test_init_uses_documented_cline_api(
     cline_pass_provider: OpenAIChatProvider,
 ) -> None:
-    assert cline_pass_provider._api_key == "test-cline-key"
-    assert cline_pass_provider._base_url == CLINE_DEFAULT_BASE
-    assert cline_pass_provider._provider_name == "CLINE_PASS"
-    assert cline_pass_provider._profile.user_agent is None
+    assert_chat_client(
+        cline_pass_provider, api_key="test-cline-key", base_url=CLINE_DEFAULT_BASE
+    )
+    assert cline_pass_provider.profile.provider_name == "CLINE_PASS"
+    assert cline_pass_provider.profile.user_agent is None
 
 
 def test_build_request_body_preserves_nested_model_images_tools_and_results(
@@ -180,23 +185,25 @@ def test_build_request_body_preserves_nested_model_images_tools_and_results(
         extra_body={"provider_option": "must-not-pass-through"},
     )
 
-    body = cline_pass_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(),
+    body = messages_chat_body(
+        cline_pass_provider, request, reasoning=ReasoningPolicy.on()
     )
 
     assert body["model"] == "cline-pass/kimi-k3"
     assert body["max_tokens"] == 321
     assert "max_completion_tokens" not in body
-    assert body["messages"][0] == {"role": "system", "content": "Be concise."}
-    assert body["messages"][1]["content"] == [
+    assert array_payload(body["messages"])[0] == {
+        "role": "system",
+        "content": "Be concise.",
+    }
+    assert object_payload(array_payload(body["messages"])[1])["content"] == [
         {"type": "text", "text": "Inspect this image."},
         {
             "type": "image_url",
             "image_url": {"url": "data:image/png;base64,aW1hZ2U="},
         },
     ]
-    assert body["messages"][2]["tool_calls"] == [
+    assert object_payload(array_payload(body["messages"])[2])["tool_calls"] == [
         {
             "id": "call_inspect",
             "type": "function",
@@ -206,12 +213,17 @@ def test_build_request_body_preserves_nested_model_images_tools_and_results(
             },
         }
     ]
-    assert body["messages"][3] == {
+    assert array_payload(body["messages"])[3] == {
         "role": "tool",
         "tool_call_id": "call_inspect",
         "content": "image contents",
     }
-    assert body["tools"][0]["function"]["name"] == "inspect_image"
+    assert (
+        object_payload(object_payload(array_payload(body["tools"])[0])["function"])[
+            "name"
+        ]
+        == "inspect_image"
+    )
     assert body["tool_choice"] == {
         "type": "function",
         "function": {"name": "inspect_image"},
@@ -227,10 +239,7 @@ def test_build_request_body_adds_no_undocumented_reasoning_control_or_default_ca
     cline_pass_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
 ) -> None:
-    body = cline_pass_provider._chat._build_request_body(
-        _request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(cline_pass_provider, _request(), reasoning=reasoning)
 
     assert "max_tokens" not in body
     assert "max_completion_tokens" not in body
@@ -245,7 +254,7 @@ def test_build_request_body_adds_no_undocumented_reasoning_control_or_default_ca
         assert field not in body
 
 
-def test_build_request_body_replays_only_opaque_reasoning_details(
+def test_build_request_body_preserves_readable_and_native_reasoning(
     cline_pass_provider: OpenAIChatProvider,
 ) -> None:
     detail: JsonObject = {
@@ -270,33 +279,29 @@ def test_build_request_body_replays_only_opaque_reasoning_details(
         ]
     )
 
-    body = cline_pass_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(),
+    body = messages_chat_body(
+        cline_pass_provider, request, reasoning=ReasoningPolicy.on()
     )
     assistant = next(
-        message for message in body["messages"] if message["role"] == "assistant"
+        message
+        for message in array_payload(body["messages"])
+        if object_payload(message)["role"] == "assistant"
     )
 
+    assert object_payload(assistant)["content"] == "I will inspect it."
+    assert object_payload(assistant)["reasoning_details"] == [detail]
+    assert object_payload(assistant)["reasoning"] == "Need a tool."
+    assert "reasoning_content" not in object_payload(assistant)
     assert (
-        assistant["content"]
-        == "[Earlier reasoning]\nNeed a tool.\n\nI will inspect it."
-    )
-    assert assistant["reasoning_details"] == [detail]
-    assert "reasoning" not in assistant
-    assert "reasoning_content" not in assistant
-    assert (
-        cline_pass_provider._profile.reasoning_delta(
+        cline_pass_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning="next thought", reasoning_content="ignored")
-        )
+        )[1]
         == "next thought"
     )
 
 
 @pytest.mark.asyncio
-async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
-    cline_pass_provider: OpenAIChatProvider,
-) -> None:
+async def test_stream_uses_upstream_sse_and_preserves_reasoning_details() -> None:
     detail: JsonObject = {
         "type": "reasoning.text",
         "text": "plan ",
@@ -310,19 +315,16 @@ async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
             _chunk(content="done", finish_reason="stop"),
         ]
     )
-    create = AsyncMock(return_value=stream)
-    with patch.object(
-        cline_pass_provider._client.chat.completions,
-        "create",
-        create,
-    ):
+    async with scripted_chat(_make_provider) as (cline_pass_provider, create):
+        create.return_value = stream
         event_text = "".join(
             [
-                event
+                frame
                 async for event in cline_pass_provider.stream_messages(
                     _request(),
-                    reasoning=ReasoningPolicy.on(),
+                    provider_call("cline-pass/kimi-k3", reasoning=ReasoningPolicy.on()),
                 )
+                for frame in event.frames
             ]
         )
 
@@ -334,12 +336,13 @@ async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
     assert thinking_content(events) == "plan "
     assert text_content(events) == "done"
     records = [
-        decode_replay(event.data["delta"]["signature"]).native
+        object_payload(event.data["delta"])["signature"]
         for event in events
-        if event.data.get("delta", {}).get("type") == "signature_delta"
+        if object_payload(event.data.get("delta", {})).get("type") == "signature_delta"
     ]
-    assert len(records) == 1
-    assert records[0]["reasoning_details"] == [detail]
+    assert [decode_replay(string_payload(record)).native for record in records] == [
+        {"reasoning_details": [detail]}
+    ]
     assert stream.closed
 
 

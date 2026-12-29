@@ -2,8 +2,10 @@
 
 import asyncio
 import sys
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from contextlib import suppress
+from dataclasses import replace
+from typing import override
 
 import httpx
 import httpx2
@@ -11,16 +13,20 @@ from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.endpoint_types import EndpointContext, HttpEndpoint
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.http import close_provider_stream
 from free_claude_code.providers.openai_chat import (
     OpenAIChatBehavior,
@@ -44,6 +50,7 @@ class _BorrowedMessagesPool(httpx.AsyncBaseTransport):
     def __init__(self, pool: httpx.AsyncBaseTransport) -> None:
         self._pool = pool
 
+    @override
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         return await self._pool.handle_async_request(request)
 
@@ -58,7 +65,11 @@ class _MessagesEndpoint:
     async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
         snapshot = await self._context.endpoint(force_refresh=force_refresh)
         self._client.cookies.clear()
-        return snapshot
+        base_url = snapshot.base_url.rstrip("/")
+        return replace(
+            snapshot,
+            base_url=base_url if base_url.endswith("/v1") else base_url + "/v1",
+        )
 
 
 class GitHubCopilotProvider(BaseProvider):
@@ -69,18 +80,23 @@ class GitHubCopilotProvider(BaseProvider):
         config: ProviderConfig,
         *,
         auth: CopilotAuthManager,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
+        history_cache: HistoryModeCache | None = None,
         messages_transport: httpx.AsyncBaseTransport | None = None,
         openai_transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        super().__init__(config)
+        super().__init__(config, history_cache=history_cache)
         self._auth = auth
         self._admission = admission
-        self._messages_pool = messages_transport or httpx.AsyncHTTPTransport(
-            proxy=config.proxy
+        self._messages_pool = (
+            messages_transport
+            if messages_transport is not None
+            else httpx.AsyncHTTPTransport(proxy=config.proxy)
         )
-        self._openai_pool = openai_transport or httpx2.AsyncHTTPTransport(
-            proxy=config.proxy
+        self._openai_pool = (
+            openai_transport
+            if openai_transport is not None
+            else httpx2.AsyncHTTPTransport(proxy=config.proxy)
         )
         self._client = AsyncOpenAI(
             api_key=_endpoint_required,
@@ -95,6 +111,7 @@ class GitHubCopilotProvider(BaseProvider):
         self._responses = OpenAIResponsesTransport(
             client=self._client,
             admission=admission,
+            history_cache=self._history_cache,
             provider_name=PROVIDER_NAME,
             read_timeout_s=config.http_read_timeout,
             log_raw_sse_events=config.log_raw_sse_events,
@@ -113,7 +130,7 @@ class GitHubCopilotProvider(BaseProvider):
             raise ExecutionFailure(
                 FailureKind.UNAVAILABLE, 503, "Copilot provider is closing.", False
             )
-        if not model.strip() or model.strip().casefold() == "auto":
+        if model.strip() == "" or model.strip().casefold() == "auto":
             raise InvalidRequestError(
                 "Choose a concrete model from the connected Copilot account."
             )
@@ -130,41 +147,36 @@ class GitHubCopilotProvider(BaseProvider):
     def stream_messages(
         self,
         request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-    ) -> AsyncIterator[str]:
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
         self._check_model(request.model)
-        return self._dispatch(
-            request,
-            input_tokens,
-            request_id,
-            response_model or request.model,
-            reasoning,
-        )
+        return self._dispatch(request, call)
+
+    @override
+    def stream_chat(
+        self,
+        request: ChatRequest,
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
+        self._check_model(request.model)
+        return self._dispatch(request, call)
+
+    @override
+    def stream_gemini(
+        self,
+        request: GeminiRequest,
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
+        self._check_model(request.model)
+        return self._dispatch(request, call)
 
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-    ) -> AsyncIterator[str]:
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
         self._check_model(request.model)
-        return self._dispatch(
-            request,
-            input_tokens,
-            request_id,
-            response_model or request.model,
-            reasoning,
-        )
+        return self._dispatch(request, call)
 
     def _chat(self, model: CopilotModel) -> OpenAIChatTransport:
         cached = self._chats.get(model.info.model_id)
@@ -175,6 +187,7 @@ class GitHubCopilotProvider(BaseProvider):
                 log_raw_sse_events=self._config.log_raw_sse_events,
                 log_api_error_tracebacks=self._config.log_api_error_tracebacks,
                 admission=self._admission,
+                history_cache=self._history_cache,
                 client=self._client,
                 endpoint_transport=self._openai_pool,
             )
@@ -184,18 +197,16 @@ class GitHubCopilotProvider(BaseProvider):
 
     async def _dispatch(
         self,
-        request: MessagesRequest | OpenAIResponsesRequest,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-    ) -> AsyncIterator[str]:
+        request: MessagesRequest | OpenAIResponsesRequest | GeminiRequest | ChatRequest,
+        call: ProviderCall,
+    ) -> AsyncIterator[StreamOutput]:
         async with self._condition:
             self._check_model(request.model)
             self._active += 1
         try:
             async with self._auth.lease(request.model) as lease:
-                selected: AsyncIterator[str] | None = None
+                call = replace(call, model_info=lease.model.info)
+                selected: AsyncIterator[StreamOutput] | None = None
                 http: httpx.AsyncClient | None = None
                 try:
                     if lease.egress is CopilotEgress.MESSAGES:
@@ -211,68 +222,80 @@ class GitHubCopilotProvider(BaseProvider):
                         native = AnthropicMessagesTransport(
                             client=http,
                             admission=self._admission,
+                            history_cache=self._history_cache,
                             provider_name=PROVIDER_NAME,
                             replay_scope=REPLAY_SCOPE,
                             read_timeout_s=self._config.http_read_timeout,
                             capabilities=lease.model.messages,
                         )
                         endpoint = _MessagesEndpoint(lease, http)
-                        if isinstance(request, MessagesRequest):
+                        if isinstance(request, ChatRequest):
+                            selected = native.stream_chat(
+                                request,
+                                call,
+                                endpoint_context=endpoint,
+                            )
+                        elif isinstance(request, GeminiRequest):
+                            selected = native.stream_gemini(
+                                request,
+                                call,
+                                endpoint_context=endpoint,
+                            )
+                        elif isinstance(request, MessagesRequest):
                             selected = native.stream_messages(
                                 request,
+                                call,
                                 endpoint_context=endpoint,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=reasoning,
-                                model_info=lease.model.info,
                             )
                         else:
                             selected = native.stream_responses(
                                 request,
+                                call,
                                 endpoint_context=endpoint,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=reasoning,
                             )
                     else:
-                        resolved = non_messages_reasoning(
-                            request, reasoning, lease.model
+                        resolved_call = replace(
+                            call,
+                            reasoning=non_messages_reasoning(
+                                request, call.reasoning, lease.model
+                            ),
                         )
                         transport = (
                             self._responses
                             if lease.egress is CopilotEgress.RESPONSES
                             else self._chat(lease.model)
                         )
-                        if isinstance(request, MessagesRequest):
+                        if isinstance(request, ChatRequest):
+                            selected = transport.stream_chat(
+                                request,
+                                resolved_call,
+                                endpoint_context=lease,
+                            )
+                        elif isinstance(request, GeminiRequest):
+                            selected = transport.stream_gemini(
+                                request,
+                                resolved_call,
+                                endpoint_context=lease,
+                            )
+                        elif isinstance(request, MessagesRequest):
                             if lease.egress is CopilotEgress.RESPONSES:
                                 selected = self._responses.stream_messages(
                                     request,
-                                    input_tokens=input_tokens,
-                                    request_id=request_id,
-                                    response_model=response_model,
-                                    reasoning=resolved,
+                                    resolved_call,
                                     endpoint_context=lease,
-                                    model_info=lease.model.info,
                                     can_disable_reasoning="none"
-                                    in (lease.model.supported_efforts or ()),
+                                    in lease.model.advertised_efforts,
                                 )
                             else:
                                 selected = self._chat(lease.model).stream_messages(
                                     request,
-                                    input_tokens=input_tokens,
-                                    request_id=request_id,
-                                    response_model=response_model,
-                                    reasoning=resolved,
+                                    resolved_call,
                                     endpoint_context=lease,
-                                    model_info=lease.model.info,
                                 )
                         else:
                             selected = transport.stream_responses(
                                 request,
-                                input_tokens=input_tokens,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=resolved,
+                                resolved_call,
                                 endpoint_context=lease,
                             )
                     while True:
@@ -288,7 +311,7 @@ class GitHubCopilotProvider(BaseProvider):
                                 selected,
                                 http,
                                 active_error=sys.exception(),
-                                request_id=request_id,
+                                request_id=call.request_id,
                             )
                         )
                     )
@@ -315,14 +338,14 @@ class GitHubCopilotProvider(BaseProvider):
             return_exceptions=True,
         )
         failures = [result for result in results if isinstance(result, Exception)]
-        if failures:
+        if len(failures) > 0:
             raise ExceptionGroup("Copilot HTTP cleanup failed", failures)
         self._chats.clear()
         self._closed = True
 
 
 async def _close_request(
-    stream: AsyncIterator[str] | None,
+    stream: AsyncIterator[StreamOutput] | None,
     client: httpx.AsyncClient | None,
     *,
     active_error: BaseException | None,
@@ -350,18 +373,18 @@ async def _endpoint_required() -> str:
     )
 
 
-async def _advance(stream: AsyncIterator[str]) -> str:
+async def _advance(stream: AsyncIterator[StreamOutput]) -> StreamOutput:
     return await anext(stream)
 
 
-async def _next_event(stream: AsyncIterator[str]) -> str:
+async def _next_event(stream: AsyncIterator[StreamOutput]) -> StreamOutput:
     # Cancel transport work once, then protect its response-close finally blocks
     # from repeated caller cancellation before releasing the account lease.
     task = asyncio.create_task(_advance(stream))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        task.cancel()
+        _ = task.cancel()
         with suppress(Exception, asyncio.CancelledError):
             await drain_owned(task)
         raise

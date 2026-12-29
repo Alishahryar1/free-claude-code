@@ -1,43 +1,63 @@
 """Request startup retains the conversion it validates before generation."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
 from openai import AsyncOpenAI
 
 from free_claude_code.application.execution import ProviderExecutor
+from free_claude_code.application.routing import (
+    RoutedMessagesRequest,
+    RoutedResponsesRequest,
+)
 from free_claude_code.core.anthropic import ReasoningReplayMode
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
     OpenAIChatProfile,
     OpenAIChatProvider,
     OpenAIChatRequestPolicy,
 )
-from tests.application.test_execution import _routed_request, _routed_responses_request
+from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
+from tests.application.execution_support import (
+    routed_messages_request,
+    routed_responses_request,
+)
+from tests.providers.chat_support import chat_success, track_conversion
+from tests.providers.opencode_support import catalog_payload, opencode_with_transports
+from tests.providers.responses_support import (
+    FakeCodexAuth,
+    codex_config,
+    complete_stream,
+)
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_openai_chat_transport import _success
-from tests.providers.test_openai_codex_provider import (
-    OpenAICodexProvider,
-    _complete_stream,
-    _config,
-    _FakeAuth,
-)
-from tests.providers.test_opencode import (
-    _catalog_payload,
-    _provider_with_wire_transports,
-)
+
+
+def _stream(
+    executor: ProviderExecutor,
+    routed: RoutedMessagesRequest | RoutedResponsesRequest,
+    request_id: str,
+) -> AsyncIterator[StreamOutput]:
+    if isinstance(routed, RoutedMessagesRequest):
+        return executor.stream_messages(
+            routed, raw_log_payload=dict, request_id=request_id
+        )
+    return executor.stream_responses(
+        routed, raw_log_payload=dict, request_id=request_id
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_executor_converts_chat_request_once(wire):
+async def test_executor_converts_chat_request_once(wire: str) -> None:
     generation_calls = []
 
-    def reply(request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         generation_calls.append(request)
-        return _success()
+        return chat_success()
 
     async with AsyncOpenAI(
         api_key="test",
@@ -50,30 +70,24 @@ async def test_executor_converts_chat_request_once(wire):
                 api_key="test", base_url="https://provider.invalid/v1"
             ),
             profile=OpenAIChatProfile(
-                OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.DISABLED),
+                OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
                 NO_REASONING,
             ),
             admission=immediate_admission(),
             client=client,
         )
-        executor = ProviderExecutor(
-            AsyncMock(side_effect=lambda _: provider), progress_timeout_seconds=60
-        )
-        builder_name = (
-            "_build_request_body"
-            if wire == "messages"
-            else "_build_responses_request_body"
-        )
+
+        executor = ProviderExecutor(AsyncMock(return_value=provider))
         routed = (
-            _routed_request() if wire == "messages" else _routed_responses_request()
+            routed_messages_request()
+            if wire == "messages"
+            else routed_responses_request()
         )
-        with patch.object(
-            provider._chat, builder_name, wraps=getattr(provider._chat, builder_name)
-        ) as build:
-            stream = getattr(executor, f"stream_{wire}")(
-                routed, raw_log_payload={}, request_id="conversion-once"
+        with track_conversion("chat", wire) as build:
+            stream = _stream(executor, routed, "conversion-once")
+            output = "".join(
+                [frame async for event in stream for frame in event.frames]
             )
-            output = "".join([event async for event in stream])
         assert "hello" in output
         assert len(generation_calls) == 1
         assert build.call_count == 1
@@ -83,32 +97,30 @@ async def test_executor_converts_chat_request_once(wire):
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 @pytest.mark.parametrize("egress", ["chat", "responses"])
 @pytest.mark.parametrize("warm", [False, True])
-async def test_executor_converts_selected_opencode_route_once(wire, egress, warm):
-    provider, generation, catalog = _provider_with_wire_transports(_catalog_payload())
-    transport = provider._chat if egress == "chat" else provider._responses
-    builders = {
-        ("chat", "messages"): "_build_request_body",
-        ("chat", "responses"): "_build_responses_request_body",
-        ("responses", "messages"): "_build_messages_body",
-        ("responses", "responses"): "_build_native_body",
-    }
-    name = builders[egress, wire]
-    routed = _routed_request() if wire == "messages" else _routed_responses_request()
-    routed = replace(
-        routed,
-        request=routed.request.model_copy(update={"model": f"{egress}-selector"}),
-    )
+async def test_executor_converts_selected_opencode_route_once(
+    wire: str, egress: str, warm: bool
+) -> None:
+    provider, generation, catalog = opencode_with_transports(catalog_payload())
+    update = {"model": f"{egress}-selector"}
+    if wire == "messages":
+        messages_route = routed_messages_request()
+        routed = replace(
+            messages_route, request=messages_route.request.model_copy(update=update)
+        )
+    else:
+        responses_route = routed_responses_request()
+        routed = replace(
+            responses_route, request=responses_route.request.model_copy(update=update)
+        )
     try:
         if warm:
             await provider.list_model_infos()
-        with patch.object(transport, name, wraps=getattr(transport, name)) as build:
-            executor = ProviderExecutor(
-                AsyncMock(side_effect=lambda _: provider), progress_timeout_seconds=60
+        with track_conversion(egress, wire) as build:
+            executor = ProviderExecutor(AsyncMock(return_value=provider))
+            stream = _stream(executor, routed, "opencode-conversion-once")
+            assert f"{egress}-ok" in "".join(
+                [frame async for event in stream for frame in event.frames]
             )
-            stream = getattr(executor, f"stream_{wire}")(
-                routed, raw_log_payload={}, request_id="opencode-conversion-once"
-            )
-            assert f"{egress}-ok" in "".join([event async for event in stream])
         assert build.call_count == 1
         assert len(generation) == len(catalog) == 1
     finally:
@@ -117,38 +129,35 @@ async def test_executor_converts_selected_opencode_route_once(wire, egress, warm
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_executor_converts_subscription_request_once(wire):
+async def test_executor_converts_subscription_request_once(wire: str) -> None:
     generation = []
 
-    def reply(request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         generation.append(request)
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_complete_stream("hello"),
+            text=complete_stream("hello"),
         )
 
-    auth = _FakeAuth()
+    auth = FakeCodexAuth()
     provider = OpenAICodexProvider(
-        _config(),
+        codex_config(),
         auth=auth,
         admission=immediate_admission(),
         transport=httpx2.MockTransport(reply),
     )
-    name = "_build_messages_body" if wire == "messages" else "_build_native_body"
-    routed = _routed_request() if wire == "messages" else _routed_responses_request()
+    routed = (
+        routed_messages_request() if wire == "messages" else routed_responses_request()
+    )
     try:
-        with patch.object(
-            provider._responses, name, wraps=getattr(provider._responses, name)
-        ) as build:
-            executor = ProviderExecutor(
-                AsyncMock(side_effect=lambda _: provider), progress_timeout_seconds=60
-            )
-            stream = getattr(executor, f"stream_{wire}")(
-                routed, raw_log_payload={}, request_id="subscription-conversion-once"
-            )
+        with track_conversion("responses", wire) as build:
+            executor = ProviderExecutor(AsyncMock(return_value=provider))
+            stream = _stream(executor, routed, "subscription-conversion-once")
             assert auth.access_calls == 0
-            assert "hello" in "".join([event async for event in stream])
+            assert "hello" in "".join(
+                [frame async for event in stream for frame in event.frames]
+            )
         assert build.call_count == len(generation) == auth.access_calls == 1
     finally:
         await provider.cleanup()

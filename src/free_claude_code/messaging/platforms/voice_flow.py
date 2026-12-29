@@ -6,11 +6,11 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from loguru import logger
 
 from free_claude_code.core.diagnostics import format_user_error_preview
+from free_claude_code.core.text import text_or
 
 from ..models import IncomingMessage, MessageScope
 from ..voice import (
@@ -41,7 +41,7 @@ class VoiceNoteRequest:
     chat_id: str
     user_id: str
     message_id: str
-    raw_event: Any
+    raw_event: object
     content_type: str
     temp_suffix: str
     status_text: str
@@ -59,8 +59,8 @@ class VoiceNoteRequest:
 
 def is_audio_metadata(filename: str | None, content_type: str | None) -> bool:
     """Return whether attachment metadata describes an audio file."""
-    normalized_content_type = (content_type or "").lower()
-    normalized_filename = (filename or "").lower()
+    normalized_content_type = text_or(content_type, "").lower()
+    normalized_filename = text_or(filename, "").lower()
     return normalized_content_type.startswith("audio/") or any(
         normalized_filename.endswith(extension) for extension in AUDIO_EXTENSIONS
     )
@@ -73,8 +73,8 @@ def audio_suffix_from_metadata(
     default: str = ".ogg",
 ) -> str:
     """Choose a temp-file suffix from platform attachment metadata."""
-    normalized_filename = (filename or "").lower()
-    normalized_content_type = (content_type or "").lower()
+    normalized_filename = text_or(filename, "").lower()
+    normalized_content_type = text_or(content_type, "").lower()
 
     if "m4a" in normalized_content_type:
         return ".m4a"
@@ -179,7 +179,7 @@ class VoiceNoteFlow:
             )
             if delivered_status_id is None:
                 raise RuntimeError("Voice status delivery returned no message ID.")
-            status_msg_id = str(delivered_status_id)
+            status_msg_id = delivered_status_id
             status_bound = await self._pending_voice.bind_status(claim, status_msg_id)
             if not status_bound:
                 _, cancellation = await self._finish_failed_pending_voice(
@@ -336,7 +336,8 @@ class VoiceNoteFlow:
             except asyncio.CancelledError as error:
                 if current is None or current.cancelling() <= cancelling_before:
                     raise
-                cancellation = cancellation or error
+                if cancellation is None:
+                    cancellation = error
 
     async def _clear_failed_pending_voice(
         self,

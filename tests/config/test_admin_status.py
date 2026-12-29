@@ -93,12 +93,27 @@ def test_connected_accounts_have_no_configuration_navigation_contract() -> None:
     assert "missing_configuration_keys" not in status
 
 
-def test_every_catalog_configuration_attribute_has_an_admin_field() -> None:
+def test_openai_api_key_card_is_independent_of_chatgpt_connection() -> None:
+    missing = _provider_status("openai_api", {})
+    configured = _provider_status(
+        "openai_api", {"OPENAI_API_KEY": _value("platform-key")}
+    )
+
+    assert missing["kind"] == "remote"
+    assert missing["status"] == "missing_key"
+    assert missing["configuration_keys"] == ["OPENAI_API_KEY"]
+    assert missing["settings_keys"] == ["OPENAI_API_KEY", "OPENAI_API_PROXY"]
+    assert configured["status"] == "configured"
+    assert (
+        _provider_status("openai", {"OPENAI_API_KEY": _value("platform-key")})["kind"]
+        == "connected_account"
+    )
+
+
+def test_every_catalog_configuration_env_has_an_admin_field() -> None:
     for descriptor in PROVIDER_CATALOG.values():
-        for settings_attr in descriptor.configuration_attrs():
-            assert any(
-                field.settings_attr == settings_attr for field in FIELD_BY_KEY.values()
-            ), settings_attr
+        for key in descriptor.configuration_envs():
+            assert key in FIELD_BY_KEY, key
 
 
 def test_provider_modals_include_optional_settings_and_shared_credentials() -> None:

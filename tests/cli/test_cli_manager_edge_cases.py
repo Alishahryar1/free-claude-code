@@ -4,7 +4,7 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_register_real_session_id_moves_pending_to_active_and_maps():
+async def test_register_real_session_id_moves_pending_to_active_and_maps() -> None:
     from free_claude_code.cli.managed.manager import ManagedClaudeSessionManager
 
     with patch(
@@ -37,7 +37,7 @@ async def test_register_real_session_id_moves_pending_to_active_and_maps():
 
 
 @pytest.mark.asyncio
-async def test_register_real_session_id_missing_temp_id_returns_false():
+async def test_register_real_session_id_missing_temp_id_returns_false() -> None:
     from free_claude_code.cli.managed.manager import ManagedClaudeSessionManager
 
     manager = ManagedClaudeSessionManager(
@@ -48,7 +48,7 @@ async def test_register_real_session_id_missing_temp_id_returns_false():
 
 
 @pytest.mark.asyncio
-async def test_remove_session_pending_stops_and_returns_true():
+async def test_remove_session_pending_stops_and_returns_true() -> None:
     from free_claude_code.cli.managed.manager import ManagedClaudeSessionManager
 
     with patch(
@@ -70,7 +70,7 @@ async def test_remove_session_pending_stops_and_returns_true():
 
 
 @pytest.mark.asyncio
-async def test_remove_session_active_removes_temp_mapping():
+async def test_remove_session_active_removes_temp_mapping() -> None:
     from free_claude_code.cli.managed.manager import ManagedClaudeSessionManager
 
     with patch(
@@ -97,30 +97,37 @@ async def test_remove_session_active_removes_temp_mapping():
 
 
 @pytest.mark.asyncio
-async def test_stop_all_reports_and_retains_stop_exceptions():
+async def test_stop_all_reports_and_retains_stop_exceptions() -> None:
     from free_claude_code.cli.managed.manager import ManagedClaudeSessionManager
 
     manager = ManagedClaudeSessionManager(
         workspace_path="/tmp", proxy_root_url="http://x", auth_token="freecc"
     )
 
-    s1 = MagicMock()
-    s1.stop = AsyncMock(side_effect=RuntimeError("boom"))
-    s1.is_busy = False
+    active_stop = AsyncMock(side_effect=[RuntimeError("boom"), True])
+    pending_stop = AsyncMock(return_value=True)
+    active = MagicMock(stop=active_stop, is_busy=False)
+    pending = MagicMock(stop=pending_stop, is_busy=False)
 
-    s2 = MagicMock()
-    s2.stop = AsyncMock(return_value=True)
-    s2.is_busy = False
-
-    manager._sessions["a"] = s1
-    manager._pending_sessions["b"] = s2
+    with patch(
+        "free_claude_code.cli.managed.manager.ManagedClaudeSession",
+        side_effect=[active, pending],
+    ):
+        _, temp, _ = await manager.get_or_create_session()
+        assert await manager.register_real_session_id(temp, "a")
+        await manager.get_or_create_session("b")
 
     with pytest.raises(
         RuntimeError,
         match=r"^Managed Claude session shutdown failures: 1\.$",
     ):
         await manager.stop_all()
-    s1.stop.assert_awaited_once()
-    s2.stop.assert_awaited_once()
+    active_stop.assert_awaited_once()
+    pending_stop.assert_awaited_once()
     assert manager.get_stats()["active_sessions"] == 1
     assert manager.get_stats()["pending_sessions"] == 0
+
+    await manager.stop_all()
+    assert active_stop.await_count == 2
+    pending_stop.assert_awaited_once()
+    assert manager.get_stats()["active_sessions"] == 0

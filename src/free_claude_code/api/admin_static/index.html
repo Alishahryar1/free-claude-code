@@ -68,6 +68,32 @@
             <article class="provider-strip integration-card">
               <div class="section-heading">
                 <div>
+                  <h3>VS Code Chat</h3>
+                  <p>Use FCC models in VS Code's built-in chat and agent mode.</p>
+                </div>
+              </div>
+              <p id="vscodeChatIntegrationMessage" class="message-area" role="status" hidden></p>
+              <div class="integration-actions">
+                <button id="openVSCodeChatIntegration" class="primary-button" type="button" aria-busy="true" disabled>Loading…</button>
+                <button id="retryVSCodeChatIntegration" class="secondary-button" type="button" hidden>Retry</button>
+              </div>
+            </article>
+            <dialog id="vscodeChatIntegrationDialog" class="integration-dialog" aria-labelledby="vscodeChatIntegrationTitle" aria-describedby="vscodeChatIntegrationDescription">
+              <div class="section-heading">
+                <h3 id="vscodeChatIntegrationTitle">VS Code Chat</h3>
+                <button id="closeVSCodeChatIntegration" class="ghost-button" type="button" aria-label="Close" autofocus>×</button>
+              </div>
+              <p id="vscodeChatIntegrationDescription">Add FCC models to VS Code Chat. Your selected models stay unchanged.</p>
+              <div class="integration-files">
+                <h4>Files to modify</h4>
+                <ul id="vscodeChatIntegrationFiles"></ul>
+              </div>
+              <button id="confirmVSCodeChatIntegration" class="primary-button" type="button">Connect</button>
+              <p id="vscodeChatIntegrationDialogMessage" class="message-area error" role="alert" hidden></p>
+            </dialog>
+            <article class="provider-strip integration-card">
+              <div class="section-heading">
+                <div>
                   <h3>Claude Code in VS Code</h3>
                   <p>Use FCC's models in the Claude Code extension for VS Code.</p>
                 </div>
@@ -87,6 +113,29 @@
               </div>
               <button id="confirmClaudeIntegration" class="primary-button" type="button">Connect</button>
               <p id="claudeIntegrationDialogMessage" class="message-area error" role="alert" hidden></p>
+            </dialog>
+            <article class="provider-strip integration-card">
+              <div class="section-heading">
+                <div>
+                  <h3>Claude Code onboarding</h3>
+                  <p>Complete Claude Code's first-time setup for this user.</p>
+                </div>
+              </div>
+              <p id="claudeOnboardingMessage" class="message-area" role="status" hidden></p>
+              <button id="openClaudeOnboarding" class="primary-button" type="button" aria-busy="true" disabled>Loading…</button>
+            </article>
+            <dialog id="claudeOnboardingDialog" class="integration-dialog" aria-labelledby="claudeOnboardingTitle" aria-describedby="claudeOnboardingDescription">
+              <div class="section-heading">
+                <h3 id="claudeOnboardingTitle">Claude Code onboarding</h3>
+                <button id="closeClaudeOnboarding" class="ghost-button" type="button" aria-label="Close" autofocus>×</button>
+              </div>
+              <p id="claudeOnboardingDescription">Mark Claude Code onboarding as completed for this user.</p>
+              <div class="integration-files">
+                <strong>Files to modify</strong>
+                <ul id="claudeOnboardingFiles"></ul>
+              </div>
+              <button id="confirmClaudeOnboarding" class="primary-button" type="button">Complete onboarding</button>
+              <p id="claudeOnboardingDialogMessage" class="message-area error" role="alert" hidden></p>
             </dialog>
             <article class="provider-strip integration-card">
               <div class="section-heading">
@@ -118,7 +167,8 @@
                   <p>Use FCC's models in Claude Code through JetBrains ACP.</p>
                 </div>
               </div>
-              <button id="openJetBrainsIntegration" class="primary-button" type="button">Connect</button>
+              <p id="jetBrainsIntegrationMessage" class="message-area" role="status" hidden></p>
+              <button id="openJetBrainsIntegration" class="primary-button" type="button" aria-busy="true" disabled>Loading…</button>
             </article>
             <dialog id="jetBrainsIntegrationDialog" class="integration-dialog" aria-labelledby="jetBrainsIntegrationTitle" aria-describedby="jetBrainsIntegrationDescription">
               <div class="section-heading">
@@ -126,7 +176,61 @@
                 <button id="closeJetBrainsIntegration" class="ghost-button" type="button" aria-label="Close" autofocus>×</button>
               </div>
               <p id="jetBrainsIntegrationDescription">Route Claude Code in JetBrains through your FCC server.</p>
+              <div class="integration-files">
+                <strong>Files to modify</strong>
+                <ul id="jetBrainsIntegrationFiles"></ul>
+              </div>
               <button id="confirmJetBrainsIntegration" class="primary-button" type="button">Connect</button>
+              <p id="jetBrainsIntegrationDialogMessage" class="message-area error" role="alert" hidden></p>
+            </dialog>
+            <article class="provider-strip integration-card">
+              <div class="section-heading">
+                <div>
+                  <h3>Claude Code in App</h3>
+                  <p>Use FCC's models in the Claude desktop app.</p>
+                </div>
+              </div>
+              <p id="claudeDesktopIntegrationMessage" class="message-area" role="status" hidden></p>
+              <button id="openClaudeDesktopIntegration" class="primary-button" type="button" aria-busy="true" disabled>Loading…</button>
+            </article>
+            <dialog id="claudeDesktopIntegrationDialog" class="integration-dialog" aria-labelledby="claudeDesktopIntegrationTitle" aria-describedby="claudeDesktopIntegrationDescription">
+              <div class="section-heading">
+                <h3 id="claudeDesktopIntegrationTitle">Claude Code in App</h3>
+                <button id="closeClaudeDesktopIntegration" class="ghost-button" type="button" aria-label="Close" autofocus>×</button>
+              </div>
+              <p id="claudeDesktopIntegrationDescription">Set FCC as Claude Desktop's gateway. Fully quit Claude Desktop before connecting, then reopen it.</p>
+              <div class="integration-files">
+                <strong>Files to modify</strong>
+                <ul id="claudeDesktopIntegrationFiles"></ul>
+              </div>
+              <button id="confirmClaudeDesktopIntegration" class="primary-button" type="button">Connect</button>
+              <p id="claudeDesktopIntegrationDialogMessage" class="message-area error" role="alert" hidden></p>
+            </dialog>
+            <article class="provider-strip integration-card">
+              <div class="section-heading">
+                <div>
+                  <h3>DeepSeek Harness Desktop</h3>
+                  <p>Use FCC's models in the DeepSeek Harness desktop app.</p>
+                </div>
+              </div>
+              <p id="dshDesktopIntegrationMessage" class="message-area" role="status" hidden></p>
+              <div class="integration-actions">
+                <button id="openDshDesktopIntegration" class="primary-button" type="button" aria-busy="true" disabled>Loading…</button>
+                <button id="retryDshDesktopIntegration" class="secondary-button" type="button" hidden>Retry update</button>
+              </div>
+            </article>
+            <dialog id="dshDesktopIntegrationDialog" class="integration-dialog" aria-labelledby="dshDesktopIntegrationTitle" aria-describedby="dshDesktopIntegrationDescription">
+              <div class="section-heading">
+                <h3 id="dshDesktopIntegrationTitle">DeepSeek Harness Desktop</h3>
+                <button id="closeDshDesktopIntegration" class="ghost-button" type="button" aria-label="Close" autofocus>×</button>
+              </div>
+              <p id="dshDesktopIntegrationDescription">Install and open DSH Desktop once, then connect FCC as the default for new sessions.</p>
+              <div class="integration-files">
+                <strong>Files to modify</strong>
+                <ul id="dshDesktopIntegrationFiles"></ul>
+              </div>
+              <button id="confirmDshDesktopIntegration" class="primary-button" type="button">Connect</button>
+              <p id="dshDesktopIntegrationDialogMessage" class="message-area error" role="alert" hidden></p>
             </dialog>
           </section>
 
@@ -155,6 +259,7 @@
       <div id="providerDialogBody">
         <div id="providerDialogActions" class="provider-actions"></div>
         <div id="providerDialogCheck" class="provider-check-result" role="status" hidden></div>
+        <div id="providerDialogAvailability" class="provider-availability-result" role="status" hidden></div>
         <div id="providerFields" class="field-grid"></div>
       </div>
       <div id="providerMessage" class="message-area" role="status"></div>
@@ -165,6 +270,7 @@
     </dialog>
     <script src="/admin/assets/__FCC_VERSION__/form_controls.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/model_combobox.js"></script>
+    <script src="/admin/assets/__FCC_VERSION__/api_key_editor.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/session_ui.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/code_sessions.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/admin.js"></script>

@@ -8,6 +8,7 @@ from free_claude_code.application.model_catalog import CatalogModel
 from free_claude_code.cli.launchers.hermes_config import (
     build_hermes_managed_config,
 )
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 
 
@@ -84,6 +85,7 @@ def test_hermes_config_pins_responses_catalog_and_fallbacks() -> None:
     assert managed.config["fallback_model"] == []
     assert managed.config["model_overrides"] == {
         "custom": {
+            "future_provider/unknown-model": {"context_window": 200000},
             "nvidia_nim/vendor/model": {
                 "supports_reasoning": True,
                 "supports_vision": True,
@@ -93,6 +95,7 @@ def test_hermes_config_pins_responses_catalog_and_fallbacks() -> None:
             "claude-3-freecc-no-thinking/open_router/plain-model": {
                 "supports_reasoning": False,
                 "supports_vision": False,
+                "context_window": 200000,
                 "max_output_tokens": 4096,
             },
         }
@@ -122,7 +125,7 @@ def test_hermes_config_pins_responses_catalog_and_fallbacks() -> None:
     }
     for task, task_config in auxiliary.items():
         assert isinstance(task_config, dict)
-        expected = {
+        expected: JsonObject = {
             "provider": "custom:fcc-a1b2c3",
             "model": "",
             "base_url": "",
@@ -154,7 +157,7 @@ def test_hermes_config_uses_explicit_default() -> None:
 
 def test_hermes_config_rejects_empty_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_hermes_managed_config(
+        _ = build_hermes_managed_config(
             (),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",
@@ -165,7 +168,7 @@ def test_hermes_config_rejects_empty_catalog() -> None:
 @pytest.mark.parametrize("nonce", ["", "not-valid", "spaces here"])
 def test_hermes_config_rejects_unsafe_nonce(nonce: str) -> None:
     with pytest.raises(ValueError, match="alphanumeric"):
-        build_hermes_managed_config(
+        _ = build_hermes_managed_config(
             _models(),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",

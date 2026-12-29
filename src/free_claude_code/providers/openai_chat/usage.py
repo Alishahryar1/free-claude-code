@@ -1,10 +1,14 @@
 """OpenAI-chat streamed usage request and extraction helpers."""
 
 import json
-from collections.abc import Mapping
-from typing import Any
 
 import openai
+
+from free_claude_code.core.json_types import (
+    JsonObject,
+    sdk_field,
+    wire_field,
+)
 
 _USAGE_OPTION_KEYS = ("stream_options", "include_usage")
 _USAGE_REJECTION_WORDS = (
@@ -20,7 +24,7 @@ _USAGE_REJECTION_WORDS = (
 )
 
 
-def request_stream_usage(body: dict[str, Any]) -> None:
+def request_stream_usage(body: JsonObject) -> None:
     """Ask an OpenAI-compatible streaming endpoint for its final usage chunk."""
     stream_options = body.get("stream_options")
     if stream_options is None:
@@ -30,7 +34,7 @@ def request_stream_usage(body: dict[str, Any]) -> None:
         stream_options["include_usage"] = True
 
 
-def clone_without_stream_usage(body: dict[str, Any]) -> dict[str, Any] | None:
+def clone_without_stream_usage(body: JsonObject) -> JsonObject | None:
     """Return a clone with only ``include_usage`` removed from stream options."""
     stream_options = body.get("stream_options")
     if not isinstance(stream_options, dict):
@@ -40,11 +44,11 @@ def clone_without_stream_usage(body: dict[str, Any]) -> dict[str, Any] | None:
 
     retry_body = dict(body)
     retry_stream_options = dict(stream_options)
-    retry_stream_options.pop("include_usage", None)
-    if retry_stream_options:
+    del retry_stream_options["include_usage"]
+    if len(retry_stream_options) > 0:
         retry_body["stream_options"] = retry_stream_options
     else:
-        retry_body.pop("stream_options", None)
+        del retry_body["stream_options"]
     return retry_body
 
 
@@ -58,60 +62,38 @@ def is_stream_usage_rejection(error: Exception) -> bool:
     return any(word in text for word in _USAGE_REJECTION_WORDS)
 
 
-def usage_int(usage_info: Any, key: str) -> int | None:
+def usage_int(usage_info: object, key: str) -> int | None:
     """Extract an integer usage field from OpenAI SDK objects or plain dicts."""
-    if usage_info is None:
-        return None
-    if isinstance(usage_info, Mapping):
-        value = usage_info.get(key)
-    else:
-        value = getattr(usage_info, key, None)
-        if value is None:
-            extra = getattr(usage_info, "model_extra", None)
-            if isinstance(extra, Mapping):
-                value = extra.get(key)
+    value = sdk_field(usage_info, key)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def nested_usage_int(usage_info: Any, parent: str, key: str) -> int | None:
+def nested_usage_int(usage_info: object, parent: str, key: str) -> int | None:
     """Extract one nested integer from SDK usage objects or plain mappings."""
-    if usage_info is None:
-        return None
-    if isinstance(usage_info, Mapping):
-        details = usage_info.get(parent)
-    else:
-        details = getattr(usage_info, parent, None)
-        if details is None:
-            extra = getattr(usage_info, "model_extra", None)
-            if isinstance(extra, Mapping):
-                details = extra.get(parent)
-    if isinstance(details, Mapping):
-        value = details.get(key)
-    else:
-        value = getattr(details, key, None)
+    value = wire_field(sdk_field(usage_info, parent), key)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _is_bad_request_like(error: Exception) -> bool:
     if isinstance(error, openai.BadRequestError):
         return True
-    status = getattr(error, "status_code", None)
+    status: object = getattr(error, "status_code", None)
     if status is None:
-        response = getattr(error, "response", None)
+        response: object = getattr(error, "response", None)
         status = (
             getattr(response, "status_code", None) if response is not None else None
         )
-    return status in (400, 422)
+    return isinstance(status, int) and status in (400, 422)
 
 
 def _error_text(error: Exception) -> str:
     parts = [str(error)]
-    body = getattr(error, "body", None)
+    body: object = getattr(error, "body", None)
     if body is not None:
         parts.append(json.dumps(body, default=str))
-    response = getattr(error, "response", None)
+    response: object = getattr(error, "response", None)
     if response is not None:
-        text = getattr(response, "text", None)
-        if isinstance(text, str) and text:
+        text: object = getattr(response, "text", None)
+        if isinstance(text, str) and text != "":
             parts.append(text)
     return " ".join(parts).lower()

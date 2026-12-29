@@ -1,10 +1,10 @@
 """Client-protocol presenters for the shared Responses transport."""
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from typing import Protocol
 
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.history_replay import ReplayOrigin
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import (
     NativeResponsesRelay,
@@ -20,18 +20,13 @@ class ResponsesStreamPresenter(Protocol):
     @property
     def completed(self) -> bool: ...
 
-    @property
-    def terminal_failure_completes_wire(self) -> bool: ...
-
     def start(self) -> Iterable[str]: ...
 
     def feed(self, event_type: str, payload: JsonObject) -> Iterable[str]: ...
 
-    def terminal_failure(
-        self,
-        raw_error: Exception,
-        failure: ExecutionFailure,
-    ) -> Iterable[str]: ...
+    def failure_payload(
+        self, raw_error: Exception, failure: ExecutionFailure
+    ) -> JsonObject | None: ...
 
 
 class MessagesResponsesPresenter:
@@ -44,23 +39,14 @@ class MessagesResponsesPresenter:
     def completed(self) -> bool:
         return self._stream.completed
 
-    @property
-    def terminal_failure_completes_wire(self) -> bool:
-        return False
-
     def start(self) -> Iterable[str]:
         return self._stream.start()
 
     def feed(self, event_type: str, payload: JsonObject) -> Iterable[str]:
         return self._stream.feed(event_type, payload)
 
-    def terminal_failure(
-        self,
-        raw_error: Exception,
-        failure: ExecutionFailure,
-    ) -> Iterable[str]:
-        del raw_error, failure
-        return self._stream.ledger.close_unclosed_blocks()
+    def failure_payload(self, raw_error: Exception, failure: ExecutionFailure) -> None:
+        return None
 
 
 class NativeResponsesPresenter:
@@ -76,10 +62,6 @@ class NativeResponsesPresenter:
     def completed(self) -> bool:
         return self._relay.completed
 
-    @property
-    def terminal_failure_completes_wire(self) -> bool:
-        return True
-
     def start(self) -> Iterable[str]:
         return ()
 
@@ -91,25 +73,21 @@ class NativeResponsesPresenter:
             )
         return (self._relay.feed(event_type, payload),)
 
-    def terminal_failure(
-        self,
-        raw_error: Exception,
-        failure: ExecutionFailure,
-    ) -> Iterable[str]:
+    def failure_payload(
+        self, raw_error: Exception, failure: ExecutionFailure
+    ) -> JsonObject:
         if (
             isinstance(raw_error, ResponsesStreamFailure)
             and raw_error.event_type == "response.failed"
             and raw_error.payload is not None
         ):
-            return self.feed(raw_error.event_type, raw_error.payload)
-        return (self._relay.synthesize_failure(failure),)
+            payload = raw_error.payload
+            if self._tool_events is not None:
+                ((_, payload),) = self._tool_events.feed("response.failed", payload)
+            return self._relay.project("response.failed", payload)
+        return self._relay.failure_payload(failure)
 
 
-@dataclass(slots=True)
-class ResponsesExecutionOutcome:
-    """Provider outcome retained when terminal failure is consumed on-wire."""
-
-    failure: Exception | None = None
-
-
-type ResponsesPresenterFactory = Callable[[], ResponsesStreamPresenter]
+type ResponsesPresenterFactory = Callable[
+    [bool, ReplayOrigin], ResponsesStreamPresenter
+]

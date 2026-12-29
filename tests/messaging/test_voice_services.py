@@ -8,7 +8,9 @@ from free_claude_code.messaging.voice import (
     PendingVoiceRegistry,
     VoiceCancellationResult,
     VoiceHandoffOutcome,
+    _PendingVoice,
 )
+from tests.assertions import cancel_pending
 
 TELEGRAM_CHAT = MessageScope(platform="telegram", chat_id="chat")
 DISCORD_CHAT = MessageScope(platform="discord", chat_id="chat")
@@ -58,7 +60,7 @@ async def test_cancel_before_status_binding_rejects_late_flow() -> None:
     assert cancellation.delete_message_ids == frozenset({"voice-1"})
     assert await registry.bind_status(claim, "status-1") is False
     assert await registry.handoff(claim, callback) is VoiceHandoffOutcome.REJECTED
-    assert callback_called is False
+    assert not callback_called
 
 
 @pytest.mark.asyncio
@@ -212,16 +214,16 @@ async def test_handoff_caller_cancellation_drains_child_and_propagates() -> None
 
     handoff_task = asyncio.create_task(registry.handoff(claim, callback))
     await asyncio.wait_for(started.wait(), timeout=1)
-    handoff_task.cancel()
+    cancel_pending(handoff_task)
     await asyncio.wait_for(cancellation_received.wait(), timeout=1)
     assert handoff_task.cancelling() == 1
     assert await registry.reserve(TELEGRAM_CHAT, "voice-1") is None
     assert await registry.reserve(TELEGRAM_CHAT, "status-1") is None
 
-    handoff_task.cancel()
+    cancel_pending(handoff_task)
     await asyncio.sleep(0)
     assert handoff_task.cancelling() == 2
-    handoff_task.cancel()
+    cancel_pending(handoff_task)
     await asyncio.sleep(0)
     assert handoff_task.cancelling() == 3
     assert not handoff_task.done()
@@ -250,7 +252,7 @@ async def test_handoff_drains_child_when_cancellation_is_already_pending() -> No
     async def cancelled_caller() -> VoiceHandoffOutcome:
         current = asyncio.current_task()
         assert current is not None
-        current.cancel()
+        cancel_pending(current)
         return await registry.handoff(claim, callback)
 
     handoff_task = asyncio.create_task(cancelled_caller())
@@ -291,7 +293,7 @@ async def test_external_cancel_owns_aliases_during_caller_cancelled_drain() -> N
     handoff_task = asyncio.create_task(registry.handoff(claim, callback))
     await asyncio.wait_for(started.wait(), timeout=1)
 
-    handoff_task.cancel()
+    cancel_pending(handoff_task)
     await asyncio.wait_for(caller_cancellation_received.wait(), timeout=1)
     cancel_task = asyncio.create_task(registry.cancel(TELEGRAM_CHAT, "status-1"))
     await asyncio.wait_for(external_cancellation_received.wait(), timeout=1)
@@ -323,7 +325,7 @@ async def test_handoff_finalization_survives_repeated_caller_cancellation(
     release_finalization = asyncio.Event()
     complete_if_owned = registry._complete_if_owned
 
-    async def gated_completion(entry) -> bool:
+    async def gated_completion(entry: _PendingVoice) -> bool:
         finalization_started.set()
         await release_finalization.wait()
         return await complete_if_owned(entry)
@@ -332,9 +334,9 @@ async def test_handoff_finalization_survives_repeated_caller_cancellation(
     handoff_task = asyncio.create_task(registry.handoff(claim, AsyncNoop()))
     await asyncio.wait_for(finalization_started.wait(), timeout=1)
 
-    handoff_task.cancel()
+    cancel_pending(handoff_task)
     await asyncio.sleep(0)
-    handoff_task.cancel()
+    cancel_pending(handoff_task)
     await asyncio.sleep(0)
     assert not handoff_task.done()
 
@@ -366,9 +368,9 @@ async def test_cancel_drain_survives_repeated_caller_cancellation() -> None:
     cancel_task = asyncio.create_task(registry.cancel(TELEGRAM_CHAT, "voice-1"))
     await asyncio.wait_for(child_cancelled.wait(), timeout=1)
 
-    cancel_task.cancel()
+    cancel_pending(cancel_task)
     await asyncio.sleep(0)
-    cancel_task.cancel()
+    cancel_pending(cancel_task)
     await asyncio.sleep(0)
     assert not cancel_task.done()
 
@@ -409,7 +411,7 @@ async def test_timeout_and_independent_cancellation_remain_distinct() -> None:
     await asyncio.wait_for(child_cancelled.wait(), timeout=1)
     await asyncio.sleep(0.05)
     assert cancel_task.cancelling() == 1
-    cancel_task.cancel()
+    cancel_pending(cancel_task)
     await asyncio.sleep(0)
     assert cancel_task.cancelling() == 2
     release.set()
@@ -540,7 +542,7 @@ async def test_fatal_failure_after_caller_cancellation_releases_aliases() -> Non
 
     handoff_task = asyncio.create_task(registry.handoff(claim, callback))
     await asyncio.wait_for(started.wait(), timeout=1)
-    handoff_task.cancel()
+    cancel_pending(handoff_task)
     await asyncio.wait_for(cancellation_received.wait(), timeout=1)
 
     assert await registry.reserve(TELEGRAM_CHAT, "voice-1") is None

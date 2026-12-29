@@ -2,11 +2,13 @@
 
 import asyncio
 from contextlib import suppress
+from typing import override
 from unittest.mock import AsyncMock
 
 import pytest
 
 from free_claude_code.providers.github_copilot import login
+from tests.assertions import cancel_pending
 
 
 class Pipe(asyncio.StreamReader):
@@ -15,9 +17,10 @@ class Pipe(asyncio.StreamReader):
         self.drained = asyncio.Event()
         self.feed_data(b"child output")
 
+    @override
     async def read(self, n: int = -1) -> bytes:
         data = await super().read(n)
-        if not data:
+        if data == b"":
             self.drained.set()
         return data
 
@@ -50,21 +53,24 @@ async def test_cancel_during_spawn_drains_pipes_before_waiting_for_child(
 ) -> None:
     child = Child()
     spawned, return_child = asyncio.Event(), asyncio.Event()
+    launch_args: tuple[object, ...] = ()
 
-    async def spawn(*_args: object, **_kwargs: object) -> Child:
+    async def spawn(*args: object, **_kwargs: object) -> Child:
+        nonlocal launch_args
+        launch_args = args
         spawned.set()
         await return_child.wait()
         return child
 
     async def discard(pipe: Pipe) -> None:
-        while await pipe.read(1024):
+        while await pipe.read(1024) != b"":
             pass
 
     monkeypatch.setattr(login, "verified_cli_path", AsyncMock(return_value="inert-cli"))
     monkeypatch.setattr(login.asyncio, "create_subprocess_exec", spawn)
     task = asyncio.create_task(login.device_login(lambda _challenge: None))
     await spawned.wait()
-    task.cancel()
+    cancel_pending(task)
     return_child.set()
     await child.wait_entered.wait()
     try:
@@ -79,3 +85,4 @@ async def test_cancel_during_spawn_drains_pipes_before_waiting_for_child(
             await asyncio.gather(discard(child.stdout), discard(child.stderr))
         with suppress(asyncio.CancelledError):
             await task
+    assert launch_args == ("inert-cli", "--no-auto-update", "login", "--device-code")

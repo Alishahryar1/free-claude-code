@@ -1,27 +1,45 @@
 """Model routing for Claude-compatible requests."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from loguru import logger
 
-from free_claude_code.application.errors import UnknownProviderError
+from free_claude_code.application.errors import (
+    InvalidRequestError,
+    UnknownProviderError,
+)
 from free_claude_code.config.model_refs import (
     is_retired_model_ref,
     parse_model_name,
     parse_provider_type,
+    replace_retired_model_ref,
 )
-from free_claude_code.config.provider_catalog import (
-    PROVIDER_CATALOG,
-    SUPPORTED_PROVIDER_IDS,
-)
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic import MessagesRequest, TokenCountRequest
-from free_claude_code.core.gateway_model_ids import decode_gateway_model_id
+from free_claude_code.core.anthropic import (
+    MessagesRequest,
+    NativeTokenCountRequest,
+    TokenCountRequest,
+)
+from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.gateway_model_ids import (
+    DESKTOP_MODEL_PREFIX,
+    DESKTOP_NO_THINKING_PREFIX,
+    decode_gateway_model_id,
+)
+from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.trace import trace_event
 
-from .reasoning import resolve_reasoning_policy, resolve_responses_reasoning_policy
+from .reasoning import (
+    resolve_chat_reasoning_policy,
+    resolve_gemini_reasoning_policy,
+    resolve_reasoning_policy,
+    resolve_responses_reasoning_policy,
+)
 
 _ROUTE_SETTINGS = (
     ("fable", "model_fable", "reasoning_fable"),
@@ -38,6 +56,15 @@ class ProviderModelTarget:
     provider_id: str
     provider_model: str
     provider_model_ref: str
+    api_key_number: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderModelCandidate:
+    """One execution target with a candidate-local reasoning preference."""
+
+    target: ProviderModelTarget
+    reasoning_preference: ReasoningPreference = ReasoningPreference.INHERIT
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +73,7 @@ class ResolvedModelRoute:
 
     original_model: str
     primary: ProviderModelTarget
-    fallbacks: tuple[ProviderModelTarget, ...]
+    fallbacks: tuple[ProviderModelCandidate, ...]
     reasoning_preference: ReasoningPreference
 
 
@@ -58,6 +85,17 @@ class RoutedMessagesRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class RoutedNativeMessagesRequest:
+    request: NativeMessagesRequest
+    resolved: ResolvedModelRoute
+
+
+def supports_native_messages(provider_id: str) -> bool:
+    descriptor = PROVIDER_CATALOG.get(provider_id)
+    return descriptor is not None and descriptor.native_messages_passthrough
+
+
+@dataclass(frozen=True, slots=True)
 class RoutedResponsesRequest:
     request: OpenAIResponsesRequest
     resolved: ResolvedModelRoute
@@ -65,8 +103,22 @@ class RoutedResponsesRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class RoutedGeminiRequest:
+    request: GeminiRequest
+    resolved: ResolvedModelRoute
+    reasoning: ReasoningPolicy
+
+
+@dataclass(frozen=True, slots=True)
+class RoutedChatRequest:
+    request: ChatRequest
+    resolved: ResolvedModelRoute
+    reasoning: ReasoningPolicy
+
+
+@dataclass(frozen=True, slots=True)
 class RoutedTokenCountRequest:
-    request: TokenCountRequest
+    request: TokenCountRequest | NativeTokenCountRequest
     resolved: ResolvedModelRoute
 
 
@@ -119,38 +171,57 @@ class ModelRouter:
             reasoning_preference=reasoning_preference,
         )
 
-    def _target_from_ref(self, provider_model_ref: str) -> ProviderModelTarget:
+    def _target_from_ref(
+        self, provider_model_ref: str, api_key_number: int = 1
+    ) -> ProviderModelTarget:
         return self._target(
             parse_provider_type(provider_model_ref),
             parse_model_name(provider_model_ref),
+            api_key_number,
         )
 
-    def _target(self, provider_id: str, provider_model: str) -> ProviderModelTarget:
+    def _target(
+        self, provider_id: str, provider_model: str, api_key_number: int = 1
+    ) -> ProviderModelTarget:
         self._validate_provider_id(provider_id)
         return ProviderModelTarget(
             provider_id=provider_id,
             provider_model=provider_model,
             provider_model_ref=f"{provider_id}/{provider_model}",
+            api_key_number=api_key_number,
         )
 
     def _fallback_targets(
         self, primary: ProviderModelTarget
-    ) -> tuple[ProviderModelTarget, ...]:
+    ) -> tuple[ProviderModelCandidate, ...]:
         configured = tuple(
-            self._target_from_ref(model_ref)
-            for model_ref in self._settings.model_fallbacks or ()
+            ProviderModelCandidate(
+                self._target_from_ref(entry.model, entry.api_key_number),
+                entry.reasoning,
+            )
+            for entry in (
+                self._settings.model_fallbacks
+                if self._settings.model_fallbacks is not None
+                else ()
+            )
         )
-        return tuple(target for target in configured if target != primary)
+        return tuple(
+            candidate for candidate in configured if candidate.target != primary
+        )
 
-    @staticmethod
-    def _validate_provider_id(provider_id: str) -> None:
-        if provider_id not in PROVIDER_CATALOG:
-            raise UnknownProviderError.for_provider(provider_id, PROVIDER_CATALOG)
+    def _validate_provider_id(self, provider_id: str) -> None:
+        if provider_id not in self._settings.provider_ids:
+            raise UnknownProviderError.for_provider(
+                provider_id, self._settings.provider_ids
+            )
 
     def _direct_provider_model(
         self, model_name: str
     ) -> tuple[str | None, str | None, bool]:
-        decoded = decode_gateway_model_id(model_name)
+        try:
+            decoded = decode_gateway_model_id(model_name)
+        except ValueError:
+            raise InvalidRequestError("Invalid Claude Desktop model ID") from None
         candidate = (
             f"{decoded.provider_id}/{decoded.provider_model}"
             if decoded is not None
@@ -162,8 +233,24 @@ class ModelRouter:
                 parse_model_name(self._settings.model),
                 decoded.force_reasoning_off if decoded is not None else False,
             )
+        replacement = replace_retired_model_ref(candidate)
+        if replacement != candidate:
+            return (
+                parse_provider_type(replacement),
+                parse_model_name(replacement),
+                decoded.force_reasoning_off if decoded is not None else False,
+            )
         if decoded is not None:
-            if decoded.provider_id not in SUPPORTED_PROVIDER_IDS:
+            if decoded.provider_id not in self._settings.provider_ids:
+                if decoded.provider_id.startswith("custom_") or model_name.partition(
+                    "/"
+                )[0] in {
+                    DESKTOP_MODEL_PREFIX,
+                    DESKTOP_NO_THINKING_PREFIX,
+                }:
+                    raise UnknownProviderError.for_provider(
+                        decoded.provider_id, self._settings.provider_ids
+                    )
                 return None, None, False
             return (
                 decoded.provider_id,
@@ -172,11 +259,15 @@ class ModelRouter:
             )
 
         provider_id, separator, provider_model = model_name.partition("/")
-        if not separator:
+        if separator == "":
             return None, None, False
-        if provider_id not in SUPPORTED_PROVIDER_IDS:
+        if provider_id not in self._settings.provider_ids:
+            if provider_id.startswith("custom_"):
+                raise UnknownProviderError.for_provider(
+                    provider_id, self._settings.provider_ids
+                )
             return None, None, False
-        if not provider_model:
+        if provider_model == "":
             return None, None, False
         return provider_id, provider_model, False
 
@@ -185,7 +276,7 @@ class ModelRouter:
 
         route = self._matched_route(claude_model_name)
         if route is not None:
-            model = getattr(self._settings, route[1])
+            model: object = getattr(self._settings, route[1])
             if isinstance(model, str):
                 return model
         return self._settings.model
@@ -197,7 +288,7 @@ class ModelRouter:
 
         route = self._matched_route(claude_model_name)
         if route is not None:
-            preference = getattr(self._settings, route[2])
+            preference: ReasoningPreference = getattr(self._settings, route[2])
             if preference is not ReasoningPreference.INHERIT:
                 return preference
         return self._settings.reasoning_policy
@@ -208,6 +299,31 @@ class ModelRouter:
         return next(
             (route for route in _ROUTE_SETTINGS if route[0] in normalized),
             None,
+        )
+
+    def route_native_messages(
+        self,
+        request: NativeMessagesRequest,
+        resolved: ResolvedModelRoute,
+    ) -> RoutedNativeMessagesRequest:
+        eligible = tuple(
+            candidate
+            for candidate in resolved.fallbacks
+            if supports_native_messages(candidate.target.provider_id)
+        )
+        trace_event(
+            stage="routing",
+            event="free_claude_code.api.route.messages_contract",
+            source="application",
+            contract="native",
+            excluded_fallbacks=tuple(
+                candidate.target.provider_model_ref
+                for candidate in resolved.fallbacks
+                if candidate not in eligible
+            ),
+        )
+        return RoutedNativeMessagesRequest(
+            request, replace(resolved, fallbacks=eligible)
         )
 
     def resolve_messages_request(
@@ -226,30 +342,15 @@ class ModelRouter:
             ),
         )
 
-    def resolve_messages_request_with_policy(
-        self,
-        request: MessagesRequest,
-        *,
-        reasoning: ReasoningPolicy,
-    ) -> RoutedMessagesRequest:
-        """Route an application-owned Messages request with resolved intent."""
-
-        resolved = self.resolve(request.model)
-        routed = request.model_copy(
-            update={"model": resolved.primary.provider_model},
-            deep=True,
-        )
-        return RoutedMessagesRequest(
-            request=routed,
-            resolved=resolved,
-            reasoning=reasoning,
-        )
-
     def resolve_token_count_request(
-        self, request: TokenCountRequest
+        self,
+        request: TokenCountRequest | NativeTokenCountRequest,
+        *,
+        resolved: ResolvedModelRoute | None = None,
     ) -> RoutedTokenCountRequest:
         """Return an internal token-count request context."""
-        resolved = self.resolve(request.model)
+        if resolved is None:
+            resolved = self.resolve(request.model)
         routed = request.model_copy(
             update={"model": resolved.primary.provider_model}, deep=True
         )
@@ -270,5 +371,29 @@ class ModelRouter:
             reasoning=resolve_responses_reasoning_policy(
                 routed,
                 resolved.reasoning_preference,
+            ),
+        )
+
+    def resolve_gemini_request(self, request: GeminiRequest) -> RoutedGeminiRequest:
+        resolved = self.resolve(request.model)
+        return RoutedGeminiRequest(
+            request=request.model_copy(
+                update={"model": resolved.primary.provider_model}, deep=True
+            ),
+            resolved=resolved,
+            reasoning=resolve_gemini_reasoning_policy(
+                request, resolved.reasoning_preference
+            ),
+        )
+
+    def resolve_chat_request(self, request: ChatRequest) -> RoutedChatRequest:
+        resolved = self.resolve(request.model)
+        return RoutedChatRequest(
+            request=request.model_copy(
+                update={"model": resolved.primary.provider_model}, deep=True
+            ),
+            resolved=resolved,
+            reasoning=resolve_chat_reasoning_policy(
+                request, resolved.reasoning_preference
             ),
         )

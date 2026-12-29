@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from copy import deepcopy
+from typing import override
 
 import httpx
 import httpx2
@@ -13,8 +14,10 @@ from openai import AsyncOpenAI
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
@@ -22,9 +25,13 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProfile,
     OpenAIChatProvider,
     OpenAIChatRequestPolicy,
+    OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.provider_calls import provider_call
+from tests.providers.chat_support import make_chat_transport
 from tests.providers.support import immediate_admission, make_provider_config
+from tests.wire_payload import decode_object
 
 
 class Context:
@@ -43,18 +50,20 @@ class Context:
             "uSeR-AgEnT": f"context-{self.name}",
             "accept": "text/event-stream",
         }
-        if self.authorization:
+        if self.authorization not in (None, ""):
             headers["authorization"] = self.authorization
         return HttpEndpoint(
             f"https://{self.name}.invalid/",
             headers,
-            f"{self.token}-fresh" if force_refresh and self.token else self.token,
+            f"{self.token}-fresh"
+            if force_refresh and self.token not in (None, "")
+            else self.token,
         )
 
 
 def _response(request: httpx2.Request) -> httpx2.Response:
     if request.url.path.endswith("/responses"):
-        payload = {
+        payload: JsonObject = {
             "type": "response.completed",
             "response": {
                 "id": "resp",
@@ -90,7 +99,7 @@ def _response(request: httpx2.Request) -> httpx2.Response:
 
 def _transport(
     client: AsyncOpenAI, *, responses: bool, pool: httpx2.AsyncBaseTransport
-) -> OpenAIChatProvider | OpenAIResponsesTransport:
+) -> OpenAIChatTransport | OpenAIResponsesTransport:
     admission = immediate_admission(max_attempts=3)
     if responses:
         return OpenAIResponsesTransport(
@@ -101,45 +110,38 @@ def _transport(
             log_raw_sse_events=False,
             endpoint_transport=pool,
         )
-    return OpenAIChatProvider(
-        make_provider_config(None, "https://original.invalid"),
-        profile=OpenAIChatProfile(
-            OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
-            NO_REASONING,
-        ),
-        admission=admission,
-        client=client,
-        endpoint_transport=pool,
-    )
+    return make_chat_transport(client, admission=admission, endpoint_transport=pool)
 
 
 def _stream(
-    transport: OpenAIChatProvider | OpenAIResponsesTransport,
+    transport: OpenAIChatTransport | OpenAIResponsesTransport,
     context: Context,
     *,
     responses_ingress: bool,
-) -> AsyncIterator[str]:
+) -> AsyncIterator[StreamOutput]:
     if responses_ingress:
         return transport.stream_responses(
             OpenAIResponsesRequest(model="upstream", input="hi"),
-            input_tokens=1,
-            request_id=None,
-            response_model="public",
-            reasoning=DEFAULT_REASONING_POLICY,
+            provider_call(
+                "public",
+                reasoning=DEFAULT_REASONING_POLICY,
+                input_tokens=1,
+            ),
             endpoint_context=context,
         )
     return transport.stream_messages(
         MessagesRequest(model="upstream", messages=[{"role": "user", "content": "hi"}]),
-        input_tokens=1,
-        request_id=None,
-        response_model="public",
-        reasoning=DEFAULT_REASONING_POLICY,
+        provider_call(
+            "public",
+            reasoning=DEFAULT_REASONING_POLICY,
+            input_tokens=1,
+        ),
         endpoint_context=context,
     )
 
 
-async def _consume(stream: AsyncIterator[str]) -> None:
-    assert [event async for event in stream]
+async def _consume(stream: AsyncIterator[StreamOutput]) -> None:
+    assert len([frame async for event in stream for frame in event.frames]) > 0
 
 
 @pytest.mark.asyncio
@@ -150,6 +152,7 @@ async def test_responses_credential_failure_does_not_retry_generation(
     responses_ingress: bool,
 ) -> None:
     class FailingContext(Context):
+        @override
         async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
             if not refresh or force_refresh:
                 self.calls.append(force_refresh)
@@ -225,7 +228,7 @@ async def test_concurrent_endpoint_views_do_not_share_headers_or_close_base(
             assert request.headers.get_list("user-agent") == [
                 f"context-{request.headers['X-Session']}"
             ]
-            assert "X-Old" not in request.headers and not request.url.query
+            assert "X-Old" not in request.headers and request.url.query == b""
             assert "X-Secret" not in request.headers and "Cookie" not in request.headers
             assert (
                 "OpenAI-Organization" not in request.headers
@@ -239,8 +242,25 @@ async def test_concurrent_endpoint_views_do_not_share_headers_or_close_base(
                 assert request.headers["X-Session"] == "b"
         assert len(seen) == 2
         assert client.api_key == "base-secret" and client.organization == "old-org"
-        if isinstance(transport, OpenAIChatProvider):
-            await transport.cleanup()
+        assert not client.is_closed()
+
+
+@pytest.mark.asyncio
+async def test_chat_provider_cleanup_leaves_injected_client_open() -> None:
+    async with AsyncOpenAI(
+        api_key="base",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(_response)),
+    ) as client:
+        provider = OpenAIChatProvider(
+            make_provider_config(None, "https://original.invalid"),
+            profile=OpenAIChatProfile(
+                OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
+                NO_REASONING,
+            ),
+            admission=immediate_admission(),
+            client=client,
+        )
+        await provider.cleanup()
         assert not client.is_closed()
 
 
@@ -363,7 +383,7 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
     bodies = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        bodies.append(json.loads(request.content))
+        bodies.append(decode_object(request.content))
         if len(bodies) > 1:
             return _response(request)
         failure = {
@@ -401,8 +421,7 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
     async with AsyncOpenAI(
         api_key="base", http_client=httpx2.AsyncClient(transport=pool), max_retries=0
     ) as client:
-        provider = OpenAIChatProvider(
-            make_provider_config(None, "https://original.invalid"),
+        transport = make_chat_transport(
             profile=OpenAIChatProfile(
                 OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
                 NamedEffortReasoning((), disabled_value="none"),
@@ -413,16 +432,13 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
             endpoint_transport=pool,
         )
         context = Context("a")
-        try:
-            await _consume(
-                provider.stream_messages(
-                    request,
-                    endpoint_context=context,
-                    reasoning=ReasoningPolicy.prefer_off(),
-                )
+        await _consume(
+            transport.stream_messages(
+                request,
+                provider_call(request.model, reasoning=ReasoningPolicy.prefer_off()),
+                endpoint_context=context,
             )
-        finally:
-            await provider.cleanup()
+        )
     assert context.calls == [False, True]
     assert len(bodies) == 2 and bodies[1] == bodies[0]
     assert "opaque-original" in json.dumps(bodies[0])
