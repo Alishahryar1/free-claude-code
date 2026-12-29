@@ -1,6 +1,7 @@
 """Protocols for messaging-owned managed Claude sessions."""
 
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from free_claude_code.core.json_types import JsonObject
@@ -11,7 +12,11 @@ class ManagedClaudeSessionProtocol(Protocol):
     """Protocol for managed Claude sessions used by messaging."""
 
     def start_task(
-        self, prompt: str, session_id: str | None = None, fork_session: bool = False
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        fork_session: bool = False,
+        image_path: Path | None = None,
     ) -> AsyncGenerator[JsonObject]: ...
 
     @property

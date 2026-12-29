@@ -80,6 +80,7 @@ def telegram_update(
     text: str | None = None,
     voice: Voice | None = None,
     photo: Sequence[PhotoSize] | None = None,
+    caption: str | None = None,
 ) -> Update:
     entities: list[MessageEntity] = []
     if text is not None and text.startswith("/"):
@@ -95,6 +96,7 @@ def telegram_update(
         text=text,
         voice=voice,
         photo=photo,
+        caption=caption,
     )
     if len(entities) > 0:
         message.set_bot(MagicMock(username="test_bot"))

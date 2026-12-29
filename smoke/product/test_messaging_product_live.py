@@ -230,6 +230,7 @@ async def test_messaging_active_stop_uses_status_only_e2e(
             prompt: str,
             session_id: str | None = None,
             fork_session: bool = False,
+            image_path: Path | None = None,
         ) -> AsyncGenerator[JsonObject]:
             self.calls.append(
                 {
@@ -331,6 +332,7 @@ async def test_messaging_queued_scoped_cancel_e2e(
             prompt: str,
             session_id: str | None = None,
             fork_session: bool = False,
+            image_path: Path | None = None,
         ) -> AsyncGenerator[JsonObject]:
             self.calls.append(
                 {

@@ -198,6 +198,9 @@ class TreeQueueProcessor:
                 await self._finish_and_continue(slot)
 
     async def _finish_and_continue(self, slot: _TaskSlot) -> None:
+        if not slot.runner_started and slot.claim.image_path is not None:
+            with contextlib.suppress(OSError):
+                slot.claim.image_path.unlink(missing_ok=True)
         current = asyncio.current_task()
         if current is not None:
             while current.cancelling() != 0:
