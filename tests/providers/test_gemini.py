@@ -13,6 +13,8 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.gemini import GeminiProvider
+from free_claude_code.providers.model_listing import ModelListResponseError
+from free_claude_code.providers.runtime.discovery import provider_query_failure_reason
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
     chat_ingress,
@@ -482,9 +484,13 @@ async def test_native_model_discovery_rejects_an_error_on_a_later_page() -> None
         transport=httpx.MockTransport(reply),
     )
     try:
-        with pytest.raises(ValueError) as caught:
+        with pytest.raises(ModelListResponseError) as caught:
             await provider.list_model_infos()
         assert str(caught.value) == "Gemini model discovery returned an invalid catalog"
+        assert (
+            provider_query_failure_reason(caught.value)
+            == "The provider returned an invalid model list."
+        )
         assert len(requests) == 2
         assert requests[1].url.params["pageToken"] == "second"
     finally:
