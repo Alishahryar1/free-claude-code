@@ -14,6 +14,7 @@ from typing import Protocol
 from loguru import logger
 
 from free_claude_code.core.async_iterators import try_close_async_iterator
+from free_claude_code.core.json_types import is_list_or_tuple, is_wire_mapping
 
 
 class _FramedOutput(Protocol):
@@ -22,6 +23,7 @@ class _FramedOutput(Protocol):
 
 
 TRACE_PAYLOAD_BINDING = "trace_payload"
+type TraceFields = Mapping[str, object]
 
 _SECRET_VALUE_KEYS = frozenset(
     k.lower()
@@ -44,33 +46,39 @@ _SECRET_VALUE_KEYS = frozenset(
 )
 
 
+def sanitize_trace_fields[K](fields: Mapping[K, object]) -> dict[str, object]:
+    """Redact credentials at every depth of a trace record."""
+    out: dict[str, object] = {}
+    for key, value in fields.items():
+        name = str(key)
+        lowered = name.lower()
+        if lowered in _SECRET_VALUE_KEYS or lowered.replace("-", "_").endswith(
+            (
+                "_api_key",
+                "_api_keys",
+                "_api_token",
+                "_api_tokens",
+                "_secret_key",
+                "_secret_keys",
+            )
+        ):
+            out[name] = "<redacted>"
+        else:
+            out[name] = sanitize_trace_value(value)
+    return out
+
+
 def sanitize_trace_value(obj: object) -> object:
     """Recursively copy JSON-like structures redacting credential-shaped keys."""
-    if isinstance(obj, Mapping):
-        out: dict[str, object] = {}
-        for k, v in obj.items():
-            name = str(k).lower()
-            if name in _SECRET_VALUE_KEYS or name.replace("-", "_").endswith(
-                (
-                    "_api_key",
-                    "_api_keys",
-                    "_api_token",
-                    "_api_tokens",
-                    "_secret_key",
-                    "_secret_keys",
-                )
-            ):
-                out[str(k)] = "<redacted>"
-            else:
-                out[str(k)] = sanitize_trace_value(v)
-        return out
-    if isinstance(obj, (tuple, list)):
+    if is_wire_mapping(obj):
+        return sanitize_trace_fields(obj)
+    if is_list_or_tuple(obj):
         return [sanitize_trace_value(x) for x in obj]
     return obj
 
 
 def trace_event(
-    lazy_fields: Callable[[], Mapping[str, object]] | None = None,
+    lazy_fields: Callable[[], TraceFields] | None = None,
     /,
     *,
     stage: str,
@@ -82,7 +90,7 @@ def trace_event(
     logger.opt(lazy=True).debug(
         "TRACE {}",
         lambda: event,
-        trace_payload=lambda: sanitize_trace_value(
+        trace_payload=lambda: sanitize_trace_fields(
             {
                 "stage": stage,
                 "event": event,
@@ -119,15 +127,15 @@ async def close_stream_input(
 
 def extract_claude_session_id_from_headers(headers: Mapping[str, str]) -> str | None:
     """Best-effort session id forwarded by Claude Code / SDK via HTTP."""
-    lowered = {k.lower(): v for k, v in headers.items() if isinstance(v, str)}
+    lowered = {k.lower(): v for k, v in headers.items()}
     for key in (
         "anthropic-session-id",
         "x-anthropic-session-id",
         "claude-session-id",
         "x-claude-session-id",
     ):
-        candidate = lowered.get(key)
-        if candidate:
+        candidate = lowered.get(key, "")
+        if candidate != "":
             return candidate
     return None
 
@@ -141,10 +149,10 @@ async def traced_async_stream[T: str | _FramedOutput](
     interrupted_event: str,
     chunk_event: str | None = None,
     chunk_interval: int = 250,
-    extra: Mapping[str, object] | None = None,
+    extra: TraceFields | None = None,
 ) -> AsyncGenerator[T]:
     """Emit TRACE rows when a text stream completes, fails, cancels, or periodically."""
-    common = dict(extra or {})
+    common = dict(extra) if extra is not None else {}
     count = 0
     nbytes = 0
     interrupted = False
@@ -155,7 +163,11 @@ async def traced_async_stream[T: str | _FramedOutput](
                 len(frame.encode("utf-8", errors="replace"))
                 for frame in ((chunk,) if isinstance(chunk, str) else chunk.frames)
             )
-            if chunk_event and chunk_interval > 0 and count % chunk_interval == 0:
+            if (
+                chunk_event not in (None, "")
+                and chunk_interval > 0
+                and count % chunk_interval == 0
+            ):
                 trace_event(
                     stage=stage,
                     event=chunk_event,
@@ -225,8 +237,8 @@ async def traced_async_stream[T: str | _FramedOutput](
         )
 
 
-def provider_chat_body_snapshot(body: Mapping[str, object]) -> object:
+def provider_chat_body_snapshot(body: Mapping[str, object]) -> dict[str, object]:
     """Sanitized OpenAI-compat chat body subset for traces (conversation text verbatim)."""
     keys = ("model", "messages", "tools", "tool_choice", "temperature", "max_tokens")
     snap = {k: body[k] for k in keys if k in body and body[k] is not None}
-    return sanitize_trace_value(snap)
+    return sanitize_trace_fields(snap)

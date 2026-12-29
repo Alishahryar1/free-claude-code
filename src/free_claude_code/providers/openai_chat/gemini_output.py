@@ -3,7 +3,6 @@
 from copy import deepcopy
 from typing import override
 
-from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini.replay import CallReplay
 from free_claude_code.core.gemini.response import (
     GeminiOutput,
@@ -44,12 +43,7 @@ class GeminiChatStreamOutput(ChatStreamOutput):
         native: JsonObject,
         *,
         replay_owner: int | None = None,
-        completed: bool = True,
     ) -> bool:
-        if not completed:
-            if replay_owner is not None:
-                self._gemini.discard(replay_owner)
-            return True
         assert self.replay_origin is not None
         self._gemini.capture(
             ReplayRecord(self.replay_origin, deepcopy(native)), source=replay_owner
@@ -106,7 +100,7 @@ class GeminiChatStreamOutput(ChatStreamOutput):
                 f"Upstream called an undeclared function: {call.name}"
             )
         arguments = function_arguments(call.content)
-        if call.extra_content:
+        if call.extra_content is not None and len(call.extra_content) > 0:
             assert self.replay_origin is not None
             self._gemini.capture_call(
                 CallReplay(
@@ -139,8 +133,8 @@ class GeminiChatStreamOutput(ChatStreamOutput):
             metadata["candidatesTokenCount"] = max(
                 0, reported["completion_tokens"] - reported["reasoning_tokens"]
             )
-        elif self.accumulated_reasoning or self._gemini.records:
-            metadata.pop("candidatesTokenCount", None)
+        elif self.accumulated_reasoning != "" or len(self._gemini.records) > 0:
+            _ = metadata.pop("candidatesTokenCount", None)
         reason = (
             "MAX_TOKENS"
             if usage.finish_reason == "length"
@@ -149,6 +143,3 @@ class GeminiChatStreamOutput(ChatStreamOutput):
             else "STOP"
         )
         return self._gemini.finish(reason, metadata)
-
-    def _finish_failure(self, failure: ExecutionFailure) -> list[str]:
-        return self._gemini.failure(failure.status_code, failure.message)

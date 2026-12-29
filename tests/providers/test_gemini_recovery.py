@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import httpx
@@ -15,37 +16,42 @@ from free_claude_code.api.response_streams import (
     bind_response_lifetime,
     gemini_sse_streaming_response,
 )
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.gemini.models import GeminiRequest
 from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.gemini.response import GeminiOutput, gemini_parts
 from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
-from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
+from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
-from tests.api.test_response_streams import _serve
 from tests.api.test_unified_thinking_recovery import completed_thinking_and_text
-from tests.providers.test_anthropic_messages_transport import (
-    Endpoint,
-    Wire,
-    _events,
-    _sse,
-    _transport,
-)
-from tests.providers.test_gemini_review_regressions import TOOLS, transport
-from tests.providers.test_gemini_transport import (
+from tests.assertions import cancel_and_assert_cancelled
+from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    TOOLS,
     chat_response,
     collect,
     collect_frames,
+    gemini_content,
     gemini_request,
+    gemini_thought_text,
+    transport,
 )
-from tests.providers.test_history_transports import _events_for, _harness
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import (
+    Endpoint,
+    Wire,
+    messages_events,
+    messages_sse,
+    messages_transport,
+)
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -67,7 +73,7 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
     reasoning = reasoning_events(field=field, closed=closed)
     first = followed_by_text(reasoning[:-1] if closed else reasoning, "Hello ")
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, (
             first
             if len(bodies) == 1
@@ -78,18 +84,20 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
             else text_events("responses", "Next")
         )
 
-    async with _harness(
+    async with history_harness(
         "responses", reply, max_attempts=3 if interrupt_again else 2
     ) as (_, bodies, adapter):
 
-        async def send(request: GeminiRequest):
+        async def send(request: GeminiRequest) -> JsonObject:
             response = await gemini_sse_streaming_response(
                 adapter.stream_gemini(
                     request,
-                    input_tokens=0,
-                    request_id="gemini-overlap-replay",
-                    response_model="public",
-                    reasoning=ReasoningPolicy.provider_default(),
+                    provider_call(
+                        "public",
+                        request_id="gemini-overlap-replay",
+                        reasoning=ReasoningPolicy.provider_default(),
+                        input_tokens=0,
+                    ),
                 ),
                 request_id="gemini-overlap-replay",
                 pre_start_error_response=lambda error: JSONResponse(
@@ -108,10 +116,8 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
                 generationConfig={"thinkingConfig": {"includeThoughts": True}}
             )
         )
-        content = value["candidates"][0]["content"]
-        visible = "".join(
-            part.get("text", "") for part in content["parts"] if part.get("thought")
-        )
+        content = gemini_content(value)
+        visible = gemini_thought_text(object_array(content["parts"]))
         assert visible == "Find 17." + suffix
         await send(
             gemini_request(
@@ -132,7 +138,7 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
 async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
     native_first: bool,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) > 2:
             return 200, text_events("chat", "Next")
         thought = "Plan" if len(bodies) == 1 else "PlanAct"
@@ -145,7 +151,7 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
         deltas = [scalar, detail] if native_first else [detail, scalar]
         if len(bodies) == 2:
             deltas.append({"content": "Answer"})
-        template = _events_for("chat")[0]
+        template = events_for("chat")[0]
         events = [
             {
                 **template,
@@ -157,17 +163,19 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
             events.extend(text_events("chat", "", complete=True)[-1:])
         return 200, events
 
-    async with _harness("chat", reply, max_attempts=2) as (_, bodies, adapter):
+    async with history_harness("chat", reply, max_attempts=2) as (_, bodies, adapter):
         request = gemini_request(
             generationConfig={"thinkingConfig": {"includeThoughts": True}}
         )
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 request,
-                input_tokens=0,
-                request_id="open-chat",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
+                provider_call(
+                    "public",
+                    request_id="open-chat",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                ),
             ),
             request_id="open-chat",
             pre_start_error_response=lambda error: JSONResponse(
@@ -179,24 +187,23 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
             value, _ = await collect_frames(response.body_iterator)
         finally:
             await response.aclose()
-        content = value["candidates"][0]["content"]
-        assert (
-            "".join(
-                part.get("text", "") for part in content["parts"] if part.get("thought")
-            )
-            == "PlanAct"
+        content = gemini_content(value)
+        assert gemini_thought_text(object_array(content["parts"])) == "PlanAct"
+        assert all(
+            "thoughtSignature" not in part for part in object_array(content["parts"])
         )
-        assert all("thoughtSignature" not in part for part in content["parts"])
         followup = gemini_request(
             contents=[content, {"role": "user", "parts": [{"text": "Next"}]}]
         )
         await collect(
             adapter.stream_gemini(
                 followup,
-                input_tokens=0,
-                request_id="chat-followup",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
+                provider_call(
+                    "public",
+                    request_id="chat-followup",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                ),
             )
         )
     replayed = "".join(
@@ -222,7 +229,7 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
 ) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         first = len(sent) == 1
         if invisible_retry and len(sent) == 2:
@@ -245,13 +252,14 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        adapter = transport(client, DeepSeekChatBehavior(_PROFILE))
+        adapter = transport(client, DeepSeekChatBehavior())
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 gemini_request(
                     tools=TOOLS,
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}},
-                )
+                ),
+                provider_call("model"),
             ),
             request_id="replay-continuation",
             pre_start_error_response=lambda error: JSONResponse(
@@ -268,22 +276,20 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
         assert ("original thought" in json.dumps(body)) is visible
     signatures = [
         part["thoughtSignature"]
-        for part in value["candidates"][0]["content"]["parts"]
+        for part in gemini_parts(value)
         if "thoughtSignature" in part
     ]
-    assert not signatures
-    assert "".join(
-        part.get("text", "")
-        for part in value["candidates"][0]["content"]["parts"]
-        if part.get("thought")
-    ) == ("original thoughtreplacement thought" if visible else "")
+    assert signatures == []
+    assert gemini_thought_text(gemini_parts(value)) == (
+        "original thoughtreplacement thought" if visible else ""
+    )
 
 
 @pytest.mark.asyncio
 async def test_large_delivered_reasoning_prevents_unsafe_public_continuation() -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response(
             [
@@ -299,12 +305,13 @@ async def test_large_delivered_reasoning_prevents_unsafe_public_continuation() -
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        adapter = transport(client, DeepSeekChatBehavior(_PROFILE))
+        adapter = transport(client, DeepSeekChatBehavior())
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
-                )
+                ),
+                provider_call("model"),
             ),
             request_id="native-retention",
             pre_start_error_response=lambda error: JSONResponse(
@@ -331,7 +338,7 @@ async def test_large_delivered_reasoning_prevents_unsafe_public_continuation() -
 async def test_public_continuation_retains_unencrypted_responses_reasoning(
     visible: bool,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         first = len(bodies) == 1
         events = text_events(
             "responses",
@@ -355,16 +362,22 @@ async def test_public_continuation_retains_unencrypted_responses_reasoning(
             )
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=2) as (_, bodies, adapter):
+    async with history_harness("responses", reply, max_attempts=2) as (
+        _,
+        bodies,
+        adapter,
+    ):
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
                 ),
-                input_tokens=0,
-                request_id="responses-replay",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="responses-replay",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             ),
             request_id="responses-replay",
             pre_start_error_response=lambda error: JSONResponse(
@@ -378,21 +391,19 @@ async def test_public_continuation_retains_unencrypted_responses_reasoning(
             await response.aclose()
     assert len(bodies) == 2
     assert ("original summary" in json.dumps(bodies[1])) is visible
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert all("thoughtSignature" not in part for part in parts)
-    assert "".join(part.get("text", "") for part in parts if part.get("thought")) == (
-        "original summary" if visible else ""
-    )
+    assert gemini_thought_text(parts) == ("original summary" if visible else "")
 
 
 @pytest.mark.asyncio
 async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> None:
     requests = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         events: list[JsonObject] = [
-            *_events("x" * 70_000)[:4],
+            *messages_events("x" * 70_000)[:4],
             {
                 "type": "content_block_start",
                 "index": 1,
@@ -420,12 +431,13 @@ async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> 
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            stream=Wire([_sse(*events)]),
+            stream=Wire([messages_sse(*events)]),
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-        body = _transport(client).stream_gemini(
+        body = messages_transport(client).stream_gemini(
             gemini_request(tools=[{"functionDeclarations": [{"name": "read"}]}]),
+            provider_call("model"),
             endpoint_context=Endpoint(),
         )
         response = await gemini_sse_streaming_response(
@@ -440,14 +452,14 @@ async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> 
             value, _ = await collect_frames(response.body_iterator)
         finally:
             await response.aclose()
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert len(requests) == 1
     assert len([part for part in parts if "functionCall" in part]) == 1
     carriers = [
         part["thoughtSignature"] for part in parts if "thoughtSignature" in part
     ]
     assert len(carriers) == 1
-    bundle = decode_bundle(carriers[0])
+    bundle = decode_bundle(string_payload(carriers[0]))
     assert bundle is not None and bundle.records[0].native["signature"] == "signed"
 
 
@@ -479,7 +491,9 @@ async def test_responses_handoff_keeps_source_order_and_echo_ownership(
         {"type": "response.output_item.done", "output_index": index, "item": item}
         for index, item in [(1, second), (0, first), (2, call)]
     ]
-    async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=1
+    ) as (
         _,
         bodies,
         adapter,
@@ -490,10 +504,12 @@ async def test_responses_handoff_keeps_source_order_and_echo_ownership(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}},
                     tools=[{"functionDeclarations": [{"name": "read"}]}],
                 ),
-                input_tokens=0,
-                request_id="ordered-handoff",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="ordered-handoff",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             ),
             request_id="ordered-handoff",
             pre_start_error_response=lambda error: JSONResponse(
@@ -506,16 +522,22 @@ async def test_responses_handoff_keeps_source_order_and_echo_ownership(
         finally:
             await response.aclose()
     assert len(bodies) == 1
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     bundle = decode_bundle(
-        next(part["thoughtSignature"] for part in parts if "thoughtSignature" in part)
+        next(
+            string_payload(part["thoughtSignature"])
+            for part in parts
+            if "thoughtSignature" in part
+        )
     )
     assert bundle is not None
     assert [record.native for record in bundle.records] == [first, second]
     assert bundle.protected_echo == ((1, 0, 4), (0, 4, 9))
-    assert [part["functionCall"]["id"] for part in parts if "functionCall" in part] == [
-        "call_read"
-    ]
+    assert [
+        object_payload(part["functionCall"])["id"]
+        for part in parts
+        if "functionCall" in part
+    ] == ["call_read"]
     assert "usageMetadata" not in value
 
 
@@ -554,22 +576,30 @@ async def test_gemini_recovery_uses_published_evidence(
             else {}
         )
     )
-    async with _harness(protocol, reply, max_attempts=2) as (_, bodies, transport):
+    async with history_harness(protocol, reply, max_attempts=2) as (
+        _,
+        bodies,
+        transport,
+    ):
         if isinstance(transport, AnthropicMessagesTransport):
             stream = transport.stream_gemini(
                 request,
+                provider_call(
+                    "public",
+                    request_id="recovery",
+                    reasoning=ReasoningPolicy.provider_default(),
+                ),
                 endpoint_context=Endpoint(),
-                request_id="recovery",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
             )
         else:
             stream = transport.stream_gemini(
                 request,
-                input_tokens=0,
-                request_id="recovery",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="recovery",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             )
         response = await gemini_sse_streaming_response(
             stream,
@@ -611,7 +641,7 @@ async def test_gemini_cancel_closes_source_before_releasing_lease(phase: str) ->
     entered, closed = asyncio.Event(), asyncio.Event()
     release = AsyncMock()
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         try:
             output = GeminiOutput("cancel", "model", include_thoughts=False)
             if phase != "prefetch":
@@ -626,7 +656,7 @@ async def test_gemini_cancel_closes_source_before_releasing_lease(phase: str) ->
         finally:
             closed.set()
 
-    async def consume():
+    async def consume() -> None:
         response = await gemini_sse_streaming_response(
             source(),
             request_id="cancel",
@@ -636,13 +666,11 @@ async def test_gemini_cancel_closes_source_before_releasing_lease(phase: str) ->
         )
         assert isinstance(response, ManagedStreamingResponse)
         await bind_response_lifetime(response, release)
-        await _serve(response)
+        await serve_response(response)
 
     task = asyncio.create_task(consume())
     await asyncio.wait_for(entered.wait(), 2)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
     assert closed.is_set()
     if phase != "prefetch":
         release.assert_awaited_once()

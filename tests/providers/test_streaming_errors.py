@@ -1,10 +1,10 @@
 """Tests for streaming error handling in providers/nvidia_nim/client.py."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import override
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Never, override
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import httpx2
@@ -19,10 +19,7 @@ from free_claude_code.api.response_streams import (
 from free_claude_code.application.response_collection import collect_response
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -30,22 +27,23 @@ from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
 from free_claude_code.providers.openai_chat.stream_output import (
     AnthropicChatStreamOutput,
 )
-from free_claude_code.providers.openai_chat.transport import (
-    _OpenAIChatStreamRunner,
-    _reserved_anthropic_tool_ids,
-)
+from tests.assertions import cancel_and_assert_cancelled
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
-    immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
+from tests.stream_contracts import assert_anthropic_stream_contract
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -64,10 +62,10 @@ class AsyncStreamMock(SDKStreamDouble[ChatCompletionChunk]):
         self._error = error
         super().__init__(self._aiter())
 
-    async def _aiter(self):
+    async def _aiter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
-        if self._error:
+        if self._error is not None:
             raise self._error
 
 
@@ -86,14 +84,14 @@ class ClosableAsyncStreamMock(AsyncStreamMock):
         self.close_calls = 0
         self._close_error = close_error
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_calls += 1
         self.closed = True
         if self._close_error is not None:
             raise self._close_error
 
     @override
-    async def close(self):
+    async def close(self) -> None:
         await super().close()
         await self.aclose()
 
@@ -107,27 +105,18 @@ class BlockingClosableAsyncStreamMock(SDKStreamDouble[None]):
         self._close_error = close_error
         super().__init__(self._aiter(), close=self.aclose)
 
-    async def _aiter(self):
+    async def _aiter(self) -> AsyncIterator[None]:
         self.entered.set()
         await asyncio.Event().wait()
         yield
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_calls += 1
         if self._close_error is not None:
             raise self._close_error
 
 
-def _make_provider():
-    """Create a provider instance for testing."""
-    config = make_provider_config(
-        api_key="test_key",
-        base_url="https://test.api.nvidia.com/v1",
-    )
-    return NvidiaNimProvider(
-        config,
-        admission=immediate_admission(),
-    )
+type NimChat = tuple[NvidiaNimProvider, AsyncMock]
 
 
 def _make_anthropic_output() -> AnthropicChatStreamOutput:
@@ -138,7 +127,9 @@ def _make_anthropic_output() -> AnthropicChatStreamOutput:
     )
 
 
-def _make_request(model: str = "test-model", stream: bool = True, **overrides: object):
+def _make_request(
+    model: str = "test-model", stream: bool = True, **overrides: object
+) -> MessagesRequest:
     """Create a concrete request matching the original streaming-test defaults."""
     request_overrides: dict[str, object] = {
         "messages": [],
@@ -155,56 +146,23 @@ def _make_request(model: str = "test-model", stream: bool = True, **overrides: o
     return make_messages_request(model, **request_overrides)
 
 
-def _make_stream_runner(
-    provider: NvidiaNimProvider,
-    *,
-    request: MessagesRequest | None = None,
-    request_id: str | None = None,
-) -> _OpenAIChatStreamRunner:
-    concrete_request = request or _make_request()
-    return _OpenAIChatStreamRunner(
-        provider._chat,
-        body=provider._chat._build_request_body(concrete_request),
-        tool_names=OpenAIToolNameCodec.from_request(concrete_request),
-        reserved_tool_ids=_reserved_anthropic_tool_ids(concrete_request),
-        output_factory=_make_anthropic_output,
-        input_tokens=0,
-        request_id=request_id,
-        response_model=concrete_request.model,
-        reasoning=DEFAULT_REASONING_POLICY,
-    )
-
-
 def _make_chunk(
     content: str | None = None,
     finish_reason: str | None = None,
-    tool_calls: Sequence[SimpleNamespace | MagicMock] | None = None,
+    tool_calls: list[JsonObject] | None = None,
     reasoning_content: str | None = None,
-):
+) -> ChatCompletionChunk:
     from openai._models import construct_type
     from openai.types.chat import ChatCompletionChunk
     from openai.types.chat.chat_completion_chunk import Choice
 
-    calls = [
-        tool
-        if isinstance(tool, dict)
-        else {
-            "index": tool.index,
-            "id": tool.id,
-            "function": {
-                "name": tool.function.name,
-                "arguments": tool.function.arguments,
-            },
-        }
-        for tool in tool_calls or []
-    ]
     choice = construct_type(
         type_=Choice,
         value={
             "index": 0,
             "delta": {
                 "content": content,
-                "tool_calls": calls or None,
+                "tool_calls": tool_calls,
                 "reasoning_content": reasoning_content,
             },
             "finish_reason": finish_reason,
@@ -235,7 +193,9 @@ def _make_context_length_bad_request() -> openai.BadRequestError:
     )
 
 
-def _make_usage_chunk(*, prompt_tokens: int, completion_tokens: int):
+def _make_usage_chunk(
+    *, prompt_tokens: int, completion_tokens: int
+) -> ChatCompletionChunk:
     from openai.types import CompletionUsage
     from openai.types.chat import ChatCompletionChunk
 
@@ -255,15 +215,13 @@ def _make_usage_chunk(*, prompt_tokens: int, completion_tokens: int):
 
 def _make_tool_calls_chunk(
     *, name: str | None, arguments: str, tool_id: str | None, index: int = 0
-):
+) -> ChatCompletionChunk:
     """Single OpenAI-style tool_calls delta (starts a native streamed tool block)."""
-    tc = MagicMock()
-    tc.index = index
-    tc.id = tool_id
-    fn = MagicMock()
-    fn.name = name
-    fn.arguments = arguments
-    tc.function = fn
+    tc: JsonObject = {
+        "index": index,
+        "id": tool_id,
+        "function": {"name": name, "arguments": arguments},
+    }
     return _make_chunk(tool_calls=[tc])
 
 
@@ -272,13 +230,16 @@ async def _collect_stream(
     request: MessagesRequest,
     *,
     reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-):
+) -> list[str]:
     """Collect all SSE events from a stream."""
     from free_claude_code.application.response_collection import collect_response
 
     return list(
         await collect_response(
-            provider.stream_messages(request, reasoning=reasoning), protocol="messages"
+            provider.stream_messages(
+                request, provider_call(request.model, reasoning=reasoning)
+            ),
+            protocol="messages",
         )
     )
 
@@ -287,12 +248,14 @@ async def _collect_stream_error(
     provider: NvidiaNimProvider,
     request: MessagesRequest,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
 ) -> ExecutionFailure:
     with pytest.raises(ExecutionFailure) as exc_info:
         [
             frame
-            async for e in provider.stream_messages(request, request_id=request_id)
+            async for e in provider.stream_messages(
+                request, provider_call(request.model, request_id=request_id)
+            )
             for frame in e.frames
         ]
     return exc_info.value
@@ -302,17 +265,19 @@ async def _collect_stream_and_error(
     provider: NvidiaNimProvider,
     request: MessagesRequest,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
 ) -> tuple[list[str], ExecutionFailure]:
     events: list[str] = []
 
-    def reject(error: BaseException):
+    def reject(error: BaseException) -> Never:
         raise error
 
     response = None
     with pytest.raises(ExecutionFailure) as exc_info:
         response = await _first_chunk_streaming_response(
-            provider.stream_messages(request, request_id=request_id),
+            provider.stream_messages(
+                request, provider_call(request.model, request_id=request_id)
+            ),
             wire_api="messages",
             headers={},
             pre_start_error_response=reject,
@@ -380,22 +345,17 @@ def _assert_error_not_in_text_deltas_after_tool(
 
 class TestStreamingExceptionHandling:
     @pytest.mark.asyncio
-    async def test_stream_normalization_failure_closes_raw_stream(self) -> None:
-        provider = _make_provider()
+    async def test_stream_normalization_failure_closes_raw_stream(
+        self, nim_chat: NimChat
+    ) -> None:
+        provider, create = nim_chat
         stream = ClosableAsyncStreamMock([])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream,
-            ),
-            patch.object(
-                provider._behavior,
-                "normalize_stream",
-                side_effect=ValueError("invalid stream wrapper"),
-            ),
+        create.return_value = stream
+        with patch.object(
+            NvidiaNimChatBehavior,
+            "normalize_stream",
+            side_effect=ValueError("invalid stream wrapper"),
         ):
             await _collect_stream_error(provider, _make_request())
 
@@ -404,43 +364,30 @@ class TestStreamingExceptionHandling:
     """Tests for error paths during stream_messages."""
 
     @pytest.mark.asyncio
-    async def test_pre_start_api_error_raises_provider_error(self) -> None:
+    async def test_pre_start_api_error_raises_provider_error(
+        self, nim_chat: NimChat
+    ) -> None:
         """Before holdback commit, provider failures raise for API-level non-200."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                side_effect=RuntimeError("API failed"),
-            ),
-        ):
-            error = await _collect_stream_error(provider, request)
+        create.side_effect = RuntimeError("API failed")
+        error = await _collect_stream_error(provider, request)
 
         assert "API failed" in error.message
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("wire_api", ["messages", "responses"])
     async def test_context_finish_reason_is_terminal_before_output(
-        self,
-        wire_api: str,
+        self, wire_api: str, nim_chat: NimChat
     ) -> None:
-        provider = _make_provider()
+        provider, create = nim_chat
         stream = AsyncStreamMock(
             [_make_chunk(finish_reason=" Model_Context_Window_Exceeded ")]
         )
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream,
-            ) as create,
-            pytest.raises(ExecutionFailure) as exc_info,
-        ):
+        create.return_value = stream
+        with pytest.raises(ExecutionFailure) as exc_info:
             if wire_api == "messages":
                 await _collect_stream(provider, _make_request())
             else:
@@ -448,8 +395,7 @@ class TestStreamingExceptionHandling:
                     frame
                     async for event in provider.stream_responses(
                         OpenAIResponsesRequest(model="test-model", input="hello"),
-                        request_id="req_context",
-                        response_model="public-model",
+                        provider_call("public-model", request_id="req_context"),
                     )
                     for frame in event.frames
                 ]
@@ -459,20 +405,15 @@ class TestStreamingExceptionHandling:
         assert exc_info.value.retryable is False
 
     @pytest.mark.asyncio
-    async def test_read_timeout_with_empty_message_raises_fallback(self) -> None:
+    async def test_read_timeout_with_empty_message_raises_fallback(
+        self, nim_chat: NimChat
+    ) -> None:
         """ReadTimeout(TimeoutError()) should raise a non-empty timeout message."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                side_effect=httpx.ReadTimeout(""),
-            ),
-            patch("asyncio.sleep", new_callable=AsyncMock),
-        ):
+        create.side_effect = httpx.ReadTimeout("")
+        with patch("asyncio.sleep", new_callable=AsyncMock):
             error = await _collect_stream_error(
                 provider,
                 request,
@@ -483,32 +424,27 @@ class TestStreamingExceptionHandling:
         assert "Request ID: req_timeout123" in error.message
 
     @pytest.mark.asyncio
-    async def test_error_after_precommit_partial_content_raises(self) -> None:
+    async def test_error_after_precommit_partial_content_raises(
+        self, nim_chat: NimChat
+    ) -> None:
         """Precommit partial text is discarded so the API can return non-200."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk1 = _make_chunk(content="Hello ")
         stream_mock = AsyncStreamMock([chunk1], error=RuntimeError("Connection lost"))
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            error = await _collect_stream_error(provider, request)
+        create.return_value = stream_mock
+        error = await _collect_stream_error(provider, request)
 
         assert "Connection lost" in error.message
 
     @pytest.mark.asyncio
     async def test_error_after_native_tool_call_keeps_tool_incomplete_and_raises(
-        self,
+        self, nim_chat: NimChat
     ) -> None:
         """A failure never marks an unfinished tool complete for the API."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         tool_chunk = _make_tool_calls_chunk(
             name="echo_smoke", arguments="{}", tool_id="call_206", index=0
@@ -516,15 +452,8 @@ class TestStreamingExceptionHandling:
         stream_mock = AsyncStreamMock(
             [tool_chunk], error=RuntimeError("Connection lost after tool")
         )
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events, error = await _collect_stream_and_error(provider, request)
+        create.return_value = stream_mock
+        events, error = await _collect_stream_and_error(provider, request)
         event_text = "".join(events)
         parsed = parse_sse_text(event_text)
         assert "tool_use" not in event_text
@@ -538,32 +467,27 @@ class TestStreamingExceptionHandling:
         )
 
     @pytest.mark.asyncio
-    async def test_empty_response_gets_space(self) -> None:
+    async def test_empty_response_gets_space(self, nim_chat: NimChat) -> None:
         """Empty response with no text/tools gets a single space text block."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         empty_chunk = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([empty_chunk])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         assert '"text_delta"' in event_text
         assert "message_stop" in event_text
 
     @pytest.mark.asyncio
-    async def test_upstream_completion_tokens_null_emits_int_usage(self) -> None:
+    async def test_upstream_completion_tokens_null_emits_int_usage(
+        self, nim_chat: NimChat
+    ) -> None:
         """NIM/GLM may send usage.completion_tokens=null; final SSE must not use JSON null."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         delta = SimpleNamespace(
@@ -576,15 +500,8 @@ class TestStreamingExceptionHandling:
         chunk = sdk_chat_chunk(SimpleNamespace(choices=[choice], usage=usage))
         stream_mock = AsyncStreamMock([chunk])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         delta_events = [e for e in parsed if e.event == "message_delta"]
@@ -595,50 +512,38 @@ class TestStreamingExceptionHandling:
         assert '"output_tokens": null' not in "".join(events)
 
     @pytest.mark.asyncio
-    async def test_reasoning_only_stream_emits_placeholder_text(self) -> None:
+    async def test_reasoning_only_stream_emits_placeholder_text(
+        self, nim_chat: NimChat
+    ) -> None:
         """When the model streams only ``reasoning_content`` (no ``content``), add text block.
 
         NIM / some templates may emit no main ``content``; a minimal text block matches
         the empty-body placeholder and helps clients that expect a text segment.
         """
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         chunk1 = _make_chunk(reasoning_content="reasoning only from provider")
         chunk2 = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([chunk1, chunk2])
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
         event_text = "".join(events)
         assert "thinking_delta" in event_text
         assert '"text_delta"' in event_text
         assert "message_stop" in event_text
 
     @pytest.mark.asyncio
-    async def test_stream_with_thinking_content(self) -> None:
+    async def test_stream_with_thinking_content(self, nim_chat: NimChat) -> None:
         """Thinking content via think tags is emitted as thinking blocks."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk1 = _make_chunk(content="<think>reasoning</think>answer")
         chunk2 = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([chunk1, chunk2])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         assert "thinking" in event_text
@@ -646,9 +551,9 @@ class TestStreamingExceptionHandling:
         assert "answer" in event_text
 
     @pytest.mark.asyncio
-    async def test_stream_with_reasoning_content_field(self) -> None:
+    async def test_stream_with_reasoning_content_field(self, nim_chat: NimChat) -> None:
         """reasoning_content delta field is emitted as thinking block."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk1 = _make_chunk(reasoning_content="I think...")
@@ -656,15 +561,8 @@ class TestStreamingExceptionHandling:
         chunk3 = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([chunk1, chunk2, chunk3])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         assert "thinking_delta" in event_text
@@ -673,25 +571,18 @@ class TestStreamingExceptionHandling:
 
     @pytest.mark.asyncio
     async def test_stream_with_empty_reasoning_content_creates_no_thinking_block(
-        self,
+        self, nim_chat: NimChat
     ) -> None:
         """Empty reasoning_content is stateful but must not emit visible thinking text."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk1 = _make_chunk(reasoning_content="")
         chunk2 = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([chunk1, chunk2])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         thinking_starts = [
@@ -747,91 +638,85 @@ class TestStreamingExceptionHandling:
         deltas: list[tuple[str | None, str | None]],
         expected: JsonValue,
     ) -> None:
-        provider = profiled_provider(
-            "qwencloud",
-            make_provider_config(api_key="test", base_url="https://provider.invalid"),
-        )
         chunks = [
             _make_chunk(reasoning_content=reasoning, content=content)
             for reasoning, content in deltas
         ] + [_make_chunk(finish_reason="stop")]
-        try:
 
-            def side_effect_2(**kwargs: object):
-                return AsyncStreamMock(chunks)
+        def reply(**kwargs: object) -> AsyncStreamMock:
+            return AsyncStreamMock(chunks)
 
-            with patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                side_effect=side_effect_2,
-            ):
-                # Empty placeholders do not create output items on either request.
-                for _ in range(2):
-                    if wire == "messages":
-                        stream = provider.stream_messages(_make_request())
-                    else:
-                        stream = provider.stream_responses(
-                            OpenAIResponsesRequest(model="test-model", input="Hello")
-                        )
-                    events = parse_sse_text(
-                        "".join(
-                            [frame async for frame in stream for frame in frame.frames]
-                        )
+        async with scripted_chat(
+            profiled_provider,
+            "qwencloud",
+            make_provider_config(api_key="test", base_url="https://provider.invalid"),
+        ) as (provider, create):
+            create.side_effect = reply
+            # Empty placeholders do not create output items on either request.
+            for _ in range(2):
+                if wire == "messages":
+                    stream = provider.stream_messages(
+                        _make_request(), provider_call("test-model")
                     )
-                    if wire == "messages":
-                        assert_anthropic_stream_contract(events)
-                        actual = [
-                            (
-                                "reasoning"
-                                if object_payload(start.data["content_block"])["type"]
-                                == "thinking"
-                                else object_payload(start.data["content_block"])[
-                                    "type"
-                                ],
-                                "".join(
-                                    string_payload(
+                else:
+                    stream = provider.stream_responses(
+                        OpenAIResponsesRequest(model="test-model", input="Hello"),
+                        provider_call("test-model"),
+                    )
+                events = parse_sse_text(
+                    "".join([frame async for frame in stream for frame in frame.frames])
+                )
+                if wire == "messages":
+                    assert_anthropic_stream_contract(events)
+                    actual = [
+                        (
+                            "reasoning"
+                            if object_payload(start.data["content_block"])["type"]
+                            == "thinking"
+                            else object_payload(start.data["content_block"])["type"],
+                            "".join(
+                                string_payload(
+                                    object_payload(event.data["delta"]).get(
+                                        "thinking",
                                         object_payload(event.data["delta"]).get(
-                                            "thinking",
-                                            object_payload(event.data["delta"]).get(
-                                                "text", ""
-                                            ),
-                                        )
+                                            "text", ""
+                                        ),
                                     )
-                                    for event in events
-                                    if event.event == "content_block_delta"
-                                    and event.data["index"] == start.data["index"]
-                                ),
-                            )
-                            for start in events
-                            if start.event == "content_block_start"
-                        ]
-                    else:
-                        assert events[-1].event == "response.completed"
-                        actual = [
-                            (
-                                "text"
-                                if object_payload(item)["type"] == "message"
-                                else item["type"],
-                                "".join(
-                                    string_payload(part["text"])
-                                    for part in object_array(
-                                        object_payload(item)["content"]
-                                    )
-                                ),
-                            )
-                            for item in object_array(
-                                object_payload(events[-1].data["response"])["output"]
-                            )
-                        ]
-                    assert actual == expected
-        finally:
-            await provider.cleanup()
+                                )
+                                for event in events
+                                if event.event == "content_block_delta"
+                                and event.data["index"] == start.data["index"]
+                            ),
+                        )
+                        for start in events
+                        if start.event == "content_block_start"
+                    ]
+                else:
+                    assert events[-1].event == "response.completed"
+                    actual = [
+                        (
+                            "text"
+                            if object_payload(item)["type"] == "message"
+                            else item["type"],
+                            "".join(
+                                string_payload(part["text"])
+                                for part in object_array(
+                                    object_payload(item)["content"]
+                                )
+                            ),
+                        )
+                        for item in object_array(
+                            object_payload(events[-1].data["response"])["output"]
+                        )
+                    ]
+                assert actual == expected
 
     @pytest.mark.asyncio
-    async def test_stream_with_reasoning_content_suppressed_when_disabled(self) -> None:
+    async def test_stream_with_reasoning_content_suppressed_when_disabled(
+        self, nim_chat: NimChat
+    ) -> None:
         """reasoning deltas are stripped while normal text still streams."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk1 = _make_chunk(reasoning_content="I think...")
@@ -839,15 +724,8 @@ class TestStreamingExceptionHandling:
         chunk3 = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([chunk1, chunk2, chunk3])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request, reasoning=REASONING_OFF)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request, reasoning=REASONING_OFF)
 
         event_text = "".join(events)
         assert "thinking_delta" not in event_text
@@ -856,9 +734,11 @@ class TestStreamingExceptionHandling:
         assert "The answer" in event_text
 
     @pytest.mark.asyncio
-    async def test_stream_with_upstream_405_mentions_provider_name(self) -> None:
+    async def test_stream_with_upstream_405_mentions_provider_name(
+        self, nim_chat: NimChat
+    ) -> None:
         """HTTP 405s are surfaced as upstream method/endpoint rejections."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         response = httpx.Response(
@@ -871,17 +751,12 @@ class TestStreamingExceptionHandling:
             response=response,
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=error,
-        ):
-            stream_error = await _collect_stream_error(
-                provider,
-                request,
-                request_id="REQ405",
-            )
+        create.side_effect = error
+        stream_error = await _collect_stream_error(
+            provider,
+            request,
+            request_id="REQ405",
+        )
 
         assert (
             "Upstream provider NIM rejected the request method or endpoint (HTTP 405)."
@@ -890,9 +765,11 @@ class TestStreamingExceptionHandling:
         assert "Request ID: REQ405" in stream_error.message
 
     @pytest.mark.asyncio
-    async def test_stream_with_openai_bad_request_surfaces_upstream_body(self) -> None:
+    async def test_stream_with_openai_bad_request_surfaces_upstream_body(
+        self, nim_chat: NimChat
+    ) -> None:
         """OpenAI SDK bodies should be raised so users can copy exact provider errors."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         response = httpx2.Response(
             status_code=400,
@@ -906,17 +783,12 @@ class TestStreamingExceptionHandling:
         }
         error = openai.BadRequestError("Bad Request", response=response, body=body)
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=error,
-        ):
-            stream_error = await _collect_stream_error(
-                provider,
-                request,
-                request_id="REQ_BODY",
-            )
+        create.side_effect = error
+        stream_error = await _collect_stream_error(
+            provider,
+            request,
+            request_id="REQ_BODY",
+        )
 
         assert "Upstream provider NIM returned HTTP 400." in stream_error.message
         assert "Category: invalid_request" in stream_error.message
@@ -928,9 +800,11 @@ class TestStreamingExceptionHandling:
         assert "Request ID: REQ_BODY" in stream_error.message
 
     @pytest.mark.asyncio
-    async def test_error_after_native_tool_call_failure_includes_body(self) -> None:
+    async def test_error_after_native_tool_call_failure_includes_body(
+        self, nim_chat: NimChat
+    ) -> None:
         """Detailed failure data survives without completing an unfinished tool."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         tool_chunk = _make_tool_calls_chunk(
             name="echo_smoke", arguments="{}", tool_id="call_body", index=0
@@ -943,17 +817,12 @@ class TestStreamingExceptionHandling:
         error = openai.BadRequestError("Bad Request", response=response, body=body)
         stream_mock = AsyncStreamMock([tool_chunk], error=error)
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream_mock,
-        ):
-            events, stream_error = await _collect_stream_and_error(
-                provider,
-                request,
-                request_id="REQ_TOOL_BODY",
-            )
+        create.return_value = stream_mock
+        events, stream_error = await _collect_stream_and_error(
+            provider,
+            request,
+            request_id="REQ_TOOL_BODY",
+        )
 
         event_text = "".join(events)
         parsed = parse_sse_text(event_text)
@@ -968,33 +837,28 @@ class TestStreamingExceptionHandling:
         _assert_error_not_in_text_deltas_after_tool(events, "bad after tool")
 
     @pytest.mark.asyncio
-    async def test_clean_eof_does_not_promote_json_to_tool_completion(self) -> None:
+    async def test_clean_eof_does_not_promote_json_to_tool_completion(
+        self, nim_chat: NimChat
+    ) -> None:
         """Valid JSON without a source finish remains an unfinished call."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         tool_chunk = _make_tool_calls_chunk(
             name="echo_smoke", arguments='{"message":"ok"}', tool_id="call_eof"
         )
         stream_mock = AsyncStreamMock([tool_chunk])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-            pytest.raises(ExecutionFailure, match="without finish_reason"),
-        ):
+        create.return_value = stream_mock
+        with pytest.raises(ExecutionFailure, match="without finish_reason"):
             await _collect_stream(provider, request)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("finish_reason", ["tool_calls", "stop"])
     async def test_legacy_tool_markup_remains_visible_text(
-        self, finish_reason: str
+        self, finish_reason: str, nim_chat: NimChat
     ) -> None:
         """Legacy markup cannot manufacture executable tool calls."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         heuristic_tool = (
             "● <function=Read><parameter=path>test.py</parameter>"
@@ -1007,13 +871,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream_mock,
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         assert not any(
@@ -1046,9 +905,11 @@ class TestStreamingExceptionHandling:
         )
 
     @pytest.mark.asyncio
-    async def test_function_tag_markup_remains_text_beside_reasoning(self) -> None:
+    async def test_function_tag_markup_remains_text_beside_reasoning(
+        self, nim_chat: NimChat
+    ) -> None:
         """Function-looking text stays visible after reasoning parsing."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request(
             tools=[
                 {
@@ -1076,13 +937,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream_mock,
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         starts = [
@@ -1126,9 +982,11 @@ class TestStreamingExceptionHandling:
         )
 
     @pytest.mark.asyncio
-    async def test_native_tool_call_disables_function_tag_recovery(self) -> None:
+    async def test_native_tool_call_disables_function_tag_recovery(
+        self, nim_chat: NimChat
+    ) -> None:
         """Native structured calls win and release earlier candidate text in order."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request(
             tools=[
                 {
@@ -1153,13 +1011,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream_mock,
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         visible_text = "".join(
@@ -1181,10 +1034,10 @@ class TestStreamingExceptionHandling:
 
     @pytest.mark.asyncio
     async def test_rejected_function_tag_candidate_bypasses_legacy_heuristics(
-        self,
+        self, nim_chat: NimChat
     ) -> None:
         """Rejected reserved text is preserved without a second permissive parse."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request(
             tools=[
                 {
@@ -1204,13 +1057,8 @@ class TestStreamingExceptionHandling:
             [_make_chunk(content=raw), _make_chunk(finish_reason="stop")]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream_mock,
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         visible_text = "".join(
@@ -1233,10 +1081,10 @@ class TestStreamingExceptionHandling:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("committed", [False, True])
     async def test_literal_markup_respects_connection_commit_boundary(
-        self, committed: bool
+        self, committed: bool, nim_chat: NimChat
     ) -> None:
         """Literal markup follows ordinary retry and continuation boundaries."""
-        provider = _make_provider()
+        provider, mock_create = nim_chat
         request = _make_request(
             tools=[
                 {
@@ -1264,13 +1112,8 @@ class TestStreamingExceptionHandling:
             [_make_chunk(content=complete), _make_chunk(finish_reason="stop")]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[first_stream, second_stream],
-        ) as mock_create:
-            events = await _collect_stream(provider, request)
+        mock_create.side_effect = [first_stream, second_stream]
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         visible_text = "".join(
@@ -1294,9 +1137,11 @@ class TestStreamingExceptionHandling:
         assert "tools" in mock_create.call_args_list[1].kwargs
 
     @pytest.mark.asyncio
-    async def test_precommit_retry_discards_abandoned_tool_id_candidate(self) -> None:
+    async def test_precommit_retry_discards_abandoned_tool_id_candidate(
+        self, nim_chat: NimChat
+    ) -> None:
         """An ID observed only by an invisible attempt cannot leak into its replay."""
-        provider = _make_provider()
+        provider, mock_create = nim_chat
         request = _make_request()
         first_stream = AsyncStreamMock(
             [
@@ -1319,13 +1164,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[first_stream, second_stream],
-        ) as mock_create:
-            events = await _collect_stream(provider, request)
+        mock_create.side_effect = [first_stream, second_stream]
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         [start] = _tool_use_starts(events)
@@ -1338,9 +1178,11 @@ class TestStreamingExceptionHandling:
         assert sum(event.event == "message_stop" for event in parsed) == 1
 
     @pytest.mark.asyncio
-    async def test_colliding_tool_id_round_trips_as_distinct_matched_pair(self) -> None:
+    async def test_colliding_tool_id_round_trips_as_distinct_matched_pair(
+        self, nim_chat: NimChat
+    ) -> None:
         """A repaired public ID stays paired when Claude replays the next turn."""
-        provider = _make_provider()
+        provider, create = nim_chat
         first_pair = [
             {"role": "user", "content": "Run it once."},
             {
@@ -1379,13 +1221,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream,
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream
+        events = await _collect_stream(provider, request)
 
         [start] = _tool_use_starts(events)
         public_id = start["id"]
@@ -1417,17 +1254,14 @@ class TestStreamingExceptionHandling:
                 },
             ]
         )
-        body = provider._chat._build_request_body(
-            replay,
-            reasoning=DEFAULT_REASONING_POLICY,
-        )
+        body = messages_chat_body(provider, replay, reasoning=DEFAULT_REASONING_POLICY)
         assistant_ids = [
             object_payload(array_payload(object_payload(message)["tool_calls"])[0])[
                 "id"
             ]
             for message in array_payload(body["messages"])
             if object_payload(message).get("role") == "assistant"
-            and object_payload(message).get("tool_calls")
+            and bool(object_payload(message).get("tool_calls"))
         ]
         result_ids = [
             object_payload(message)["tool_call_id"]
@@ -1439,10 +1273,10 @@ class TestStreamingExceptionHandling:
 
     @pytest.mark.asyncio
     async def test_precommit_retry_emits_one_unduplicated_downstream_lifecycle(
-        self,
+        self, nim_chat: NimChat
     ) -> None:
         """An abandoned attempt contributes no frame to the successful replay."""
-        provider = _make_provider()
+        provider, mock_create = nim_chat
         request = _make_request()
         first_stream = AsyncStreamMock(
             [_make_chunk(content="hidden")],
@@ -1455,13 +1289,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[first_stream, second_stream],
-        ) as mock_create:
-            events = await _collect_stream(provider, request)
+        mock_create.side_effect = [first_stream, second_stream]
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         assert mock_create.await_count == 2
@@ -1483,10 +1312,10 @@ class TestStreamingExceptionHandling:
 
     @pytest.mark.asyncio
     async def test_responses_precommit_retry_emits_one_unduplicated_lifecycle(
-        self,
+        self, nim_chat: NimChat
     ) -> None:
         """Responses output also discards every frame from an abandoned attempt."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = OpenAIResponsesRequest(model="test-model", input="hello")
         first_stream = AsyncStreamMock(
             [_make_chunk(content="hidden")],
@@ -1499,16 +1328,11 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[first_stream, second_stream],
-        ) as create:
-            events = await collect_response(
-                provider.stream_responses(request, response_model="public-model"),
-                protocol="responses",
-            )
+        create.side_effect = [first_stream, second_stream]
+        events = await collect_response(
+            provider.stream_responses(request, provider_call("public-model")),
+            protocol="responses",
+        )
 
         event_text = "".join(events)
         parsed = parse_sse_text(event_text)
@@ -1521,40 +1345,34 @@ class TestStreamingExceptionHandling:
         assert "response.failed" not in event_names
 
     @pytest.mark.asyncio
-    async def test_responses_cancellation_closes_upstream_without_retry(self) -> None:
-        provider = _make_provider()
+    async def test_responses_cancellation_closes_upstream_without_retry(
+        self, nim_chat: NimChat
+    ) -> None:
+        provider, create = nim_chat
         request = OpenAIResponsesRequest(model="test-model", input="hello")
         stream = BlockingClosableAsyncStreamMock()
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream,
-        ) as create:
-            task = asyncio.ensure_future(
-                anext(
-                    provider.stream_responses(
-                        request,
-                        request_id="req_responses_cancel",
-                        response_model="public-model",
-                    )
+        create.return_value = stream
+        task = asyncio.ensure_future(
+            anext(
+                provider.stream_responses(
+                    request,
+                    provider_call("public-model", request_id="req_responses_cancel"),
                 )
             )
-            await asyncio.wait_for(stream.entered.wait(), timeout=1)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+        )
+        await asyncio.wait_for(stream.entered.wait(), timeout=1)
+        await cancel_and_assert_cancelled(task)
 
         assert create.await_count == 1
         assert stream.close_calls == 1
 
     @pytest.mark.asyncio
     async def test_precommit_retry_discards_abandoned_parser_and_usage_state(
-        self,
+        self, nim_chat: NimChat
     ) -> None:
         """A replay owns fresh parsers and terminal usage metadata."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         first_stream = AsyncStreamMock(
             [
@@ -1571,13 +1389,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[first_stream, second_stream],
-        ) as create:
-            events = await _collect_stream(provider, request)
+        create.side_effect = [first_stream, second_stream]
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         visible_text = "".join(
@@ -1598,9 +1411,11 @@ class TestStreamingExceptionHandling:
         assert sum(event.event == "message_stop" for event in parsed) == 1
 
     @pytest.mark.asyncio
-    async def test_create_correction_survives_later_precommit_retry(self) -> None:
+    async def test_create_correction_survives_later_precommit_retry(
+        self, nim_chat: NimChat
+    ) -> None:
         """A corrected request body outlives the replay-local stream state."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         response = httpx2.Response(
             status_code=400,
@@ -1619,13 +1434,8 @@ class TestStreamingExceptionHandling:
             [_make_chunk(content="visible"), _make_chunk(finish_reason="stop")]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[usage_rejection, first_stream, second_stream],
-        ) as create:
-            events = await _collect_stream(provider, request)
+        create.side_effect = [usage_rejection, first_stream, second_stream]
+        events = await _collect_stream(provider, request)
 
         parsed = parse_sse_text("".join(events))
         text_deltas = [
@@ -1646,9 +1456,11 @@ class TestStreamingExceptionHandling:
         assert sum(event.event == "message_stop" for event in parsed) == 1
 
     @pytest.mark.asyncio
-    async def test_precommit_retry_discards_abandoned_tool_name_fragment(self) -> None:
+    async def test_precommit_retry_discards_abandoned_tool_name_fragment(
+        self, nim_chat: NimChat
+    ) -> None:
         """A retried alias fragment cannot prefix or duplicate the successful call."""
-        provider = _make_provider()
+        provider, create = nim_chat
         original = "mcp__retry_tool_name__" + "x" * 70
         request = _make_request(
             tools=[{"name": original, "input_schema": {"type": "object"}}]
@@ -1674,13 +1486,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[first_stream, second_stream],
-        ) as create:
-            events = await _collect_stream(provider, request)
+        create.side_effect = [first_stream, second_stream]
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         parsed = parse_sse_text(event_text)
@@ -1706,9 +1513,11 @@ class TestStreamingExceptionHandling:
         assert sum(event.event == "message_stop" for event in parsed) == 1
 
     @pytest.mark.asyncio
-    async def test_private_replacements_share_one_generation_budget(self) -> None:
+    async def test_private_replacements_share_one_generation_budget(
+        self, nim_chat: NimChat
+    ) -> None:
         """Private drafts are replaced within the same bounded execution."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         primary_attempts = PROVIDER_MAX_ATTEMPTS_DEFAULT - 1
         primary_streams = [
@@ -1722,15 +1531,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                side_effect=[*primary_streams, continuation],
-            ) as create,
-            patch("free_claude_code.providers.admission.trace_event") as attempt_trace,
-        ):
+        create.side_effect = [*primary_streams, continuation]
+        with patch("free_claude_code.providers.admission.trace_event") as attempt_trace:
             events = await _collect_stream(provider, request)
 
         assert create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
@@ -1764,8 +1566,10 @@ class TestStreamingExceptionHandling:
         assert len({row["execution_id"] for row in starts}) == 1
 
     @pytest.mark.asyncio
-    async def test_disabled_thinking_recovery_discards_reasoning(self) -> None:
-        provider = _make_provider()
+    async def test_disabled_thinking_recovery_discards_reasoning(
+        self, nim_chat: NimChat
+    ) -> None:
+        provider, create = nim_chat
         request = _make_request()
         initial_stream = AsyncStreamMock([_make_chunk(content="hello")])
         recovery_stream = AsyncStreamMock(
@@ -1776,13 +1580,8 @@ class TestStreamingExceptionHandling:
             ]
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[initial_stream, recovery_stream],
-        ):
-            events = await _collect_stream(provider, request, reasoning=REASONING_OFF)
+        create.side_effect = [initial_stream, recovery_stream]
+        events = await _collect_stream(provider, request, reasoning=REASONING_OFF)
 
         parsed = parse_sse_text("".join(events))
         text = "".join(
@@ -1798,7 +1597,9 @@ class TestStreamingExceptionHandling:
         )
 
     @pytest.mark.asyncio
-    async def test_context_exhaustion_during_recovery_remains_terminal(self) -> None:
+    async def test_context_exhaustion_during_recovery_remains_terminal(
+        self, nim_chat: NimChat
+    ) -> None:
         """A recovery request cannot turn context exhaustion into success."""
         original = ClosableAsyncStreamMock(
             [_make_chunk(content="partial" + ("x" * 70_000))]
@@ -1809,18 +1610,13 @@ class TestStreamingExceptionHandling:
                 _make_chunk(finish_reason="model_context_window_exceeded"),
             ]
         )
-        provider = _make_provider()
+        provider, create = nim_chat
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[original, recovery],
-        ):
-            events, failure = await _collect_stream_and_error(
-                provider,
-                _make_request(),
-            )
+        create.side_effect = [original, recovery]
+        events, failure = await _collect_stream_and_error(
+            provider,
+            _make_request(),
+        )
 
         assert failure.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
         assert failure.retryable is False
@@ -1831,27 +1627,24 @@ class TestStreamingExceptionHandling:
         assert recovery.closed is True
 
     @pytest.mark.asyncio
-    async def test_context_error_opening_continuation_remains_terminal(self) -> None:
+    async def test_context_error_opening_continuation_remains_terminal(
+        self, nim_chat: NimChat
+    ) -> None:
         """A derived continuation's SDK context error replaces the cutoff."""
         original = ClosableAsyncStreamMock(
             [_make_chunk(content="partial" + ("x" * 70_000))]
         )
-        provider = _make_provider()
+        provider, create = nim_chat
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[
-                original,
-                _make_context_length_bad_request(),
-                _make_context_length_bad_request(),
-            ],
-        ) as create:
-            events, failure = await _collect_stream_and_error(
-                provider,
-                _make_request(),
-            )
+        create.side_effect = [
+            original,
+            _make_context_length_bad_request(),
+            _make_context_length_bad_request(),
+        ]
+        events, failure = await _collect_stream_and_error(
+            provider,
+            _make_request(),
+        )
 
         assert create.await_count == 3
         assert failure.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
@@ -1862,30 +1655,29 @@ class TestStreamingExceptionHandling:
         assert original.closed is True
 
     @pytest.mark.asyncio
-    async def test_primary_stream_closes_when_iteration_fails(self) -> None:
+    async def test_primary_stream_closes_when_iteration_fails(
+        self, nim_chat: NimChat
+    ) -> None:
         """OpenAI-chat main streams close after iterator failures."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
         stream = ClosableAsyncStreamMock(
             [_make_chunk(content="partial")],
             error=ValueError("provider stream failed"),
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream,
-        ):
-            error = await _collect_stream_error(provider, request)
+        create.return_value = stream
+        error = await _collect_stream_error(provider, request)
 
         assert stream.closed is True
         assert "provider stream failed" in error.message.lower()
 
     @pytest.mark.asyncio
-    async def test_stream_rate_limit_uses_the_execution_retry_session(self) -> None:
+    async def test_stream_rate_limit_uses_the_execution_retry_session(
+        self, nim_chat: NimChat
+    ) -> None:
         """A create-time 429 consumes one attempt before a successful retry."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk1 = _make_chunk(content="Response")
@@ -1904,13 +1696,8 @@ class TestStreamingExceptionHandling:
             response=response,
         )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[error, stream_mock],
-        ) as create:
-            events = await _collect_stream(provider, request)
+        create.side_effect = [error, stream_mock]
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         assert create.await_count == 2
@@ -1921,9 +1708,11 @@ class TestStreamChunkEdgeCases:
     """Tests for edge cases in stream chunk handling."""
 
     @pytest.mark.asyncio
-    async def test_stream_chunk_with_empty_choices_skipped(self) -> None:
+    async def test_stream_chunk_with_empty_choices_skipped(
+        self, nim_chat: NimChat
+    ) -> None:
         """Chunk with choices=[] is skipped without crashing."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         empty_choices_chunk = _make_chunk().model_copy(update={"choices": []})
@@ -1931,24 +1720,19 @@ class TestStreamChunkEdgeCases:
         finish_chunk = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([empty_choices_chunk, finish_chunk])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         assert "message_start" in event_text
         assert "message_stop" in event_text
 
     @pytest.mark.asyncio
-    async def test_stream_chunk_with_none_delta_handled(self) -> None:
+    async def test_stream_chunk_with_none_delta_handled(
+        self, nim_chat: NimChat
+    ) -> None:
         """Chunk with choice.delta=None is handled defensively."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk = _make_chunk()
@@ -1958,24 +1742,19 @@ class TestStreamChunkEdgeCases:
         finish_chunk = _make_chunk(finish_reason="stop")
         stream_mock = AsyncStreamMock([none_delta_chunk, finish_chunk])
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            events = await _collect_stream(provider, request)
+        create.return_value = stream_mock
+        events = await _collect_stream(provider, request)
 
         event_text = "".join(events)
         assert "message_start" in event_text
         assert "message_stop" in event_text
 
     @pytest.mark.asyncio
-    async def test_stream_generator_cleanup_on_exception(self) -> None:
+    async def test_stream_generator_cleanup_on_exception(
+        self, nim_chat: NimChat
+    ) -> None:
         """When stream raises mid-iteration, message_stop still emitted."""
-        provider = _make_provider()
+        provider, create = nim_chat
         request = _make_request()
 
         chunk1 = _make_chunk(content="Partial")
@@ -1983,40 +1762,23 @@ class TestStreamChunkEdgeCases:
             [chunk1], error=ConnectionResetError("Connection reset")
         )
 
-        with (
-            patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                return_value=stream_mock,
-            ),
-        ):
-            error = await _collect_stream_error(provider, request)
+        create.return_value = stream_mock
+        error = await _collect_stream_error(provider, request)
 
         assert "Connection reset" in error.message
 
 
 @pytest.mark.asyncio
-async def test_openai_compat_stream_ends_with_contract_when_tool_name_never_arrives() -> (
-    None
-):
+async def test_openai_compat_stream_ends_with_contract_when_tool_name_never_arrives(
+    nim_chat: NimChat,
+) -> None:
     """Nameless / incomplete tool-call buffer must not break Anthropic stream contract."""
-    provider = _make_provider()
+    provider, create = nim_chat
     request = _make_request()
-    tc0 = SimpleNamespace(
-        index=0,
-        id="call_inc",
-        function=SimpleNamespace(name=None, arguments="{}"),
+    stream_mock = AsyncStreamMock(
+        [_make_tool_calls_chunk(name=None, arguments="{}", tool_id="call_inc")]
     )
-    stream_mock = AsyncStreamMock([_make_chunk(tool_calls=[tc0])])
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            return_value=stream_mock,
-        ),
-    ):
-        error = await _collect_stream_error(provider, request)
+    create.return_value = stream_mock
+    error = await _collect_stream_error(provider, request)
 
     assert "Provider stream ended without finish_reason." in error.message

@@ -2,16 +2,16 @@
 
 import asyncio
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
-from typing import override
+from typing import Never, override
 
 import httpx
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.async_iterators import AsyncCloseable
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import ReplayRecord, encode_replay
@@ -20,8 +20,14 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
 from free_claude_code.providers.history_replay import replay_origin
-from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
-from tests.providers.test_anthropic_provider import native_body, provider
+from tests.assertions import cancel_and_assert_cancelled
+from tests.provider_calls import provider_call
+from tests.providers.messages_support import Wire, messages_events, messages_sse
+from tests.providers.test_anthropic_provider import (
+    ANTHROPIC_ENDPOINT,
+    native_body,
+    provider,
+)
 from tests.wire_payload import decode_object, object_array, object_payload
 
 
@@ -29,18 +35,23 @@ async def collect(
     p: AnthropicProvider,
     body: JsonObject | None = None,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
     response_model: str | None = None,
     request_headers: Mapping[str, str] | None = None,
     reasoning_override: ReasoningPolicy | None = None,
-):
+) -> list[str]:
+    request = NativeMessagesRequest(
+        body if body is not None and len(body) > 0 else native_body()
+    )
     return [
         frame
         async for event in p.stream_native_messages(
-            NativeMessagesRequest(body or native_body()),
-            request_id=request_id,
-            response_model=response_model,
-            request_headers=request_headers,
+            request,
+            provider_call(
+                response_model if response_model not in (None, "") else request.model,
+                request_id=request_id,
+                request_headers=request_headers,
+            ),
             reasoning_override=reasoning_override,
         )
         for frame in event.frames
@@ -51,7 +62,7 @@ async def collect(
 async def test_native_omissions_helpers_controls_and_cookie_isolation() -> None:
     received = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(request)
         return httpx.Response(
             200,
@@ -122,7 +133,7 @@ async def test_native_omissions_helpers_controls_and_cookie_isolation() -> None:
     ],
 )
 async def test_helpers_cannot_override_transport_ownership(helper: JsonObject) -> None:
-    def handle(request: object):
+    def handle(request: object) -> Never:
         raise AssertionError("Invalid helpers reached upstream")
 
     p = provider(handle)
@@ -135,7 +146,7 @@ async def test_helpers_cannot_override_transport_ownership(helper: JsonObject) -
 
 @pytest.mark.asyncio
 async def test_hosted_tool_stream_preserves_signatures_usage_and_pause_turn() -> None:
-    events = _events(stop="pause_turn")
+    events = messages_events(stop="pause_turn")
     content_block: JsonObject = {
         "type": "server_tool_use",
         "id": "srv",
@@ -180,9 +191,9 @@ async def test_hosted_tool_stream_preserves_signatures_usage_and_pause_turn() ->
         },
         {"type": "content_block_stop", "index": 2},
     ]
-    wire = Wire([_sse(*events)])
+    wire = Wire([messages_sse(*events)])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
@@ -208,7 +219,7 @@ async def test_http_failure_status_evidence_and_bounded_recovery(
 ) -> None:
     wires = []
 
-    def handle(request: object):
+    def handle(request: object) -> httpx.Response:
         wire = Wire(
             [
                 json.dumps(
@@ -250,14 +261,14 @@ async def test_connection_recovery_before_output_closes_failed_response(
     first = Wire([httpx.ReadError("connection closed")])
     second = Wire(
         [
-            _sse(*_events())
+            messages_sse(*messages_events())
             if streaming
             else b'{"type":"message","content":[],"stop_reason":"end_turn"}'
         ]
     )
     wires = iter([first, second])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200,
             stream=next(wires),
@@ -268,7 +279,7 @@ async def test_connection_recovery_before_output_closes_failed_response(
 
     p = provider(callback)
     try:
-        assert await collect(p, native_body(streaming))
+        assert len(await collect(p, native_body(streaming))) > 0
         assert first.closed and second.closed
     finally:
         await p.cleanup()
@@ -282,13 +293,13 @@ async def test_connect_timeout_before_acceptance_uses_admission_retry(
     calls = 0
     success = Wire(
         [
-            _sse(*_events())
+            messages_sse(*messages_events())
             if streaming
             else b'{"type":"message","content":[],"stop_reason":"end_turn"}'
         ]
     )
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -303,7 +314,7 @@ async def test_connect_timeout_before_acceptance_uses_admission_retry(
 
     p = provider(handle)
     try:
-        assert await collect(p, native_body(streaming))
+        assert len(await collect(p, native_body(streaming))) > 0
         assert calls == 2
         assert success.closed
     finally:
@@ -316,17 +327,17 @@ async def test_leading_ping_does_not_accept_attempt_or_prevent_retry(
     failure: str,
 ) -> None:
     tail = {
-        "error": _sse({"type": "error", "error": {"type": "overloaded_error"}}),
+        "error": messages_sse({"type": "error", "error": {"type": "overloaded_error"}}),
         "connection": httpx.ReadError("connection lost"),
         "eof": b"",
     }[failure]
-    first = Wire([_sse({"type": "ping"}), tail])
-    events = _events()
+    first = Wire([messages_sse({"type": "ping"}), tail])
+    events = messages_events()
     events.insert(1, {"type": "ping", "extension": "preserve after start"})
-    second = Wire([_sse({"type": "ping"}, *events)])
+    second = Wire([messages_sse({"type": "ping"}, *events)])
     wires = iter([first, second])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=next(wires)
         )
@@ -350,16 +361,16 @@ async def test_leading_ping_does_not_accept_attempt_or_prevent_retry(
     [
         b"",
         b"event: content_block_delta\ndata: not-json\n\n",
-        _sse({"type": "message_start", "message": {}}),
+        messages_sse({"type": "message_start", "message": {}}),
     ],
 )
 async def test_malformed_or_incomplete_stream_after_output_never_replays(
     bad_tail: bytes,
 ) -> None:
     calls = []
-    wire = Wire([_sse(_events()[0]), bad_tail])
+    wire = Wire([messages_sse(messages_events()[0]), bad_tail])
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
@@ -367,7 +378,11 @@ async def test_malformed_or_incomplete_stream_after_output_never_replays(
 
     p = provider(handle)
     try:
-        stream = p.stream_native_messages(NativeMessagesRequest(native_body(True)))
+        stream = p.stream_native_messages(
+            NativeMessagesRequest(native_body(True)),
+            provider_call("claude-test"),
+            reasoning_override=None,
+        )
         assert "message_start" in "".join((await anext(stream)).frames)
         state = current_stream_delivery()
         assert state is not None
@@ -382,21 +397,25 @@ async def test_malformed_or_incomplete_stream_after_output_never_replays(
 
 @pytest.mark.asyncio
 async def test_early_consumer_exit_releases_admission_and_response() -> None:
-    wire = Wire([_sse(*_events())])
+    wire = Wire([messages_sse(*messages_events())])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
 
     p = provider(callback)
-    stream = p.stream_native_messages(NativeMessagesRequest(native_body(True)))
+    stream = p.stream_native_messages(
+        NativeMessagesRequest(native_body(True)),
+        provider_call("claude-test"),
+        reasoning_override=None,
+    )
     try:
         await anext(stream)
         assert isinstance(stream, AsyncCloseable)
         await stream.aclose()
         assert wire.closed
-        assert await collect(p, native_body(True))
+        assert len(await collect(p, native_body(True))) > 0
     finally:
         await p.cleanup()
 
@@ -410,16 +429,16 @@ async def test_cancelled_read_closes_response_without_retry(streaming: bool) -> 
 
     class BlockingWire(httpx.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             reading.set()
             await asyncio.Event().wait()
             yield b""
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.set()
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=BlockingWire()
@@ -429,9 +448,7 @@ async def test_cancelled_read_closes_response_without_retry(streaming: bool) -> 
     task = asyncio.create_task(collect(p, native_body(streaming)))
     try:
         await asyncio.wait_for(reading.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert closed.is_set()
         assert len(calls) == 1
     finally:
@@ -444,7 +461,7 @@ async def test_native_history_restores_matching_fcc_carriers_and_rejects_foreign
 ):
     received = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(decode_object(request.content))
         return httpx.Response(
             200, json={"stop_reason": "end_turn", "type": "message", "content": []}
@@ -456,7 +473,9 @@ async def test_native_history_restores_matching_fcc_carriers_and_rejects_foreign
         "thinking": "native",
         "signature": "original-signature",
     }
-    origin = replay_origin("anthropic", "messages", "claude-test", endpoint=p._snapshot)
+    origin = replay_origin(
+        "anthropic", "messages", "claude-test", endpoint=ANTHROPIC_ENDPOINT
+    )
     body = native_body()
     body["messages"] = [
         {

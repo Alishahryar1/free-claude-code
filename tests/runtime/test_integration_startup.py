@@ -4,7 +4,8 @@ import subprocess
 import threading
 from collections.abc import Sequence
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from typing import Never
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -13,8 +14,7 @@ from free_claude_code.api.app import create_app
 from free_claude_code.api.ports import ApiServices
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.readiness import InitializationWait
-from free_claude_code.config.api_keys import normalize_api_keys
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.paths import claude_desktop_disconnect_path
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.gateway_model_ids import desktop_model_id
@@ -29,12 +29,14 @@ from free_claude_code.harnesses import (
 from free_claude_code.harnesses import (
     jetbrains_acp_integration as jb,
 )
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import require_present
+from tests.assertions import background_task, cancel_and_assert_cancelled
 from tests.harnesses.test_integration_refresh import OLD_CLAUDE, OLD_CODEX, TOKEN
 from tests.harnesses.test_jetbrains_acp_integration import install, write
 from tests.web_tools_support import StubWebToolsClient
@@ -47,14 +49,14 @@ from tests.wire_payload import (
 
 
 @pytest.fixture
-def runtime():
-    settings = Settings().model_copy(
-        update={
-            "port": 8000,
-            "proxy_auth_token": TOKEN,
-            "messaging_platform": "none",
-            "model": "nvidia_nim/one",
-            "nvidia_nim_api_keys": normalize_api_keys("test"),
+def runtime() -> ApplicationRuntime:
+    settings = settings_from_env(
+        {
+            "PORT": 8000,
+            "ANTHROPIC_AUTH_TOKEN": TOKEN,
+            "MESSAGING_PLATFORM": "none",
+            "MODEL": "nvidia_nim/one",
+            "NVIDIA_NIM_API_KEY": "test",
         }
     )
     provider = MagicMock(spec=BaseProvider)
@@ -63,8 +65,12 @@ def runtime():
     )
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         if _id in {"lmstudio", "llamacpp", "ollama"}:
             raise ConnectionError("Local fixture is offline")
         return provider
@@ -84,12 +90,12 @@ def runtime():
     )
 
 
-def old_connections():
+def old_connections() -> tuple[Path, Path]:
     claude, codex = claude_integration.settings_path(), codex_integration.config_path()
     claude.parent.mkdir(parents=True)
     codex.parent.mkdir(parents=True)
-    claude.write_text(json.dumps(OLD_CLAUDE))
-    codex.write_text(OLD_CODEX)
+    _ = claude.write_text(json.dumps(OLD_CLAUDE))
+    _ = codex.write_text(OLD_CODEX)
     return claude, codex
 
 
@@ -97,7 +103,7 @@ def old_connections():
 async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    install(jb.registry_path(), jb.system_root())
+    _ = install(jb.registry_path(), jb.system_root())
 
     def run_probe(
         args: Sequence[str], **options: object
@@ -118,10 +124,8 @@ async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
     )
     try:
         await runtime.start()
-        await asyncio.wait_for(
-            require_present(runtime._integrations._jetbrains_update.task), 5
-        )
-        status = await runtime.jetbrains_acp_status()
+        await finish(runtime)
+        status = await runtime.integrations.jetbrains_acp_status()
         assert status["connected"] is True
         assert object_payload(status["update"])["changed"] is True
         entry = object_payload(
@@ -136,26 +140,20 @@ async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
             == "http://127.0.0.1:8000"
         )
         jb.registry_path().unlink()
-        await runtime.refresh_jetbrains_acp()
-        await asyncio.wait_for(
-            require_present(runtime._integrations._jetbrains_update.task), 5
-        )
-        status = await runtime.jetbrains_acp_status()
+        await runtime.integrations.refresh_jetbrains_acp()
+        await finish(runtime)
+        status = await runtime.integrations.jetbrains_acp_status()
         assert object_payload(status["update"])["state"] == "failed"
         assert status["connected"] is True
-        assert (await runtime.disconnect_jetbrains_acp())["connected"] is False
+        assert (await runtime.integrations.disconnect_jetbrains_acp())[
+            "connected"
+        ] is False
     finally:
         await runtime.close()
 
 
-async def finish(runtime: ApplicationRuntime):
-    await asyncio.wait_for(
-        asyncio.gather(
-            require_present(runtime._integrations._claude_update.task),
-            require_present(runtime._integrations._codex_update.task),
-        ),
-        5,
-    )
+async def finish(runtime: ApplicationRuntime) -> None:
+    await asyncio.wait_for(runtime.integrations.wait_background_tasks(), 5)
 
 
 @pytest.mark.asyncio
@@ -167,8 +165,8 @@ async def test_startup_refreshes_old_connections_and_status_is_read_only(
         await runtime.start()
         await finish(runtime)
         for status in (
-            await runtime.claude_vscode_status(),
-            await runtime.codex_integration_status(),
+            await runtime.integrations.claude_vscode_status(),
+            await runtime.integrations.codex_integration_status(),
         ):
             assert status["connected"] is True
             assert status["update"] == {
@@ -177,18 +175,20 @@ async def test_startup_refreshes_old_connections_and_status_is_read_only(
                 "message": None,
             }
         before = [p.stat().st_mtime_ns for p in (claude, codex)]
-        await runtime.claude_vscode_status()
-        await runtime.codex_integration_status()
+        await runtime.integrations.claude_vscode_status()
+        await runtime.integrations.codex_integration_status()
         assert [p.stat().st_mtime_ns for p in (claude, codex)] == before
         assert not claude_onboarding.state_path().exists()
-        await runtime.disconnect_claude_vscode()
+        await runtime.integrations.disconnect_claude_vscode()
         assert (
-            object_payload((await runtime.claude_vscode_status())["update"])["changed"]
+            object_payload(
+                (await runtime.integrations.claude_vscode_status())["update"]
+            )["changed"]
             is False
         )
-        await runtime.refresh_claude_vscode()
-        await require_present(runtime._integrations._claude_update.task)
-        assert (await runtime.claude_vscode_status())["connected"] is False
+        await runtime.integrations.refresh_claude_vscode()
+        await finish(runtime)
+        assert (await runtime.integrations.claude_vscode_status())["connected"] is False
     finally:
         await runtime.close()
 
@@ -198,13 +198,13 @@ async def test_startup_refreshes_old_connections_and_status_is_read_only(
 async def test_startup_preserves_global_onboarding(
     runtime: ApplicationRuntime, source: str
 ) -> None:
-    old_connections()
+    _ = old_connections()
     state = claude_onboarding.state_path()
-    state.write_text(source)
+    _ = state.write_text(source)
     try:
         await runtime.start()
         await finish(runtime)
-        assert (await runtime.claude_vscode_status())["connected"] is True
+        assert (await runtime.integrations.claude_vscode_status())["connected"] is True
         assert state.read_text() == source
     finally:
         await runtime.close()
@@ -214,11 +214,11 @@ async def test_startup_preserves_global_onboarding(
 async def test_codex_wait_does_not_delay_http_or_claude(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    old_connections()
+    _ = old_connections()
     entered, release = asyncio.Event(), asyncio.Event()
     wait_for_catalog = runtime.provider_manager.wait_for_catalog_file
 
-    async def held(wait: InitializationWait):
+    async def held(wait: InitializationWait) -> tuple[int, int]:
         assert wait.remaining is None
         entered.set()
         await release.wait()
@@ -227,15 +227,18 @@ async def test_codex_wait_does_not_delay_http_or_claude(
     monkeypatch.setattr(runtime.provider_manager, "wait_for_catalog_file", held)
     app = create_app(
         ApiServices(
-            runtime.provider_manager, runtime, runtime, web_tools=StubWebToolsClient()
+            runtime.provider_manager,
+            runtime,
+            runtime,
+            web_tools=StubWebToolsClient(),
+            integrations=runtime.integrations,
         )
     )
     try:
         await asyncio.wait_for(runtime.start(), 1)
+        claude_update = background_task("fcc-claude-vscode-update")
         await asyncio.wait_for(entered.wait(), 5)
-        await asyncio.wait_for(
-            require_present(runtime._integrations._claude_update.task), 5
-        )
+        await asyncio.wait_for(claude_update, 5)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
         ) as client:
@@ -243,7 +246,9 @@ async def test_codex_wait_does_not_delay_http_or_claude(
             status = response_object(await client.get("/admin/api/integrations/codex"))
             assert status["connected"] is None
             assert object_payload(status["update"])["state"] == "starting"
-            assert (await runtime.claude_vscode_status())["connected"] is True
+            assert (await runtime.integrations.claude_vscode_status())[
+                "connected"
+            ] is True
             assert (
                 object_payload(
                     object_payload(
@@ -258,7 +263,9 @@ async def test_codex_wait_does_not_delay_http_or_claude(
             )
         release.set()
         await finish(runtime)
-        assert (await runtime.codex_integration_status())["connected"] is True
+        assert (await runtime.integrations.codex_integration_status())[
+            "connected"
+        ] is True
     finally:
         release.set()
         await runtime.close()
@@ -274,7 +281,9 @@ async def test_unrecognized_codex_never_waits_for_catalog(
         await runtime.start()
         await finish(runtime)
         wait.assert_not_awaited()
-        assert (await runtime.codex_integration_status())["connected"] is False
+        assert (await runtime.integrations.codex_integration_status())[
+            "connected"
+        ] is False
         assert not codex_integration.config_path().exists()
         assert not claude_onboarding.state_path().exists()
     finally:
@@ -286,28 +295,36 @@ async def test_update_failure_is_isolated_and_retry_finishes(
     runtime: ApplicationRuntime,
 ) -> None:
     claude, _ = old_connections()
-    claude.write_text("{secret-invalid-json")
+    _ = claude.write_text("{secret-invalid-json")
     try:
         await runtime.start()
         await finish(runtime)
-        status = await runtime.claude_vscode_status()
+        status = await runtime.integrations.claude_vscode_status()
         assert object_payload(status["update"])["state"] == "failed"
         assert "secret" not in string_payload(
             object_payload(status["update"])["message"]
         )
-        assert (await runtime.codex_integration_status())["connected"] is True
-        claude.write_text(json.dumps(OLD_CLAUDE))
+        assert (await runtime.integrations.codex_integration_status())[
+            "connected"
+        ] is True
+        _ = claude.write_text(json.dumps(OLD_CLAUDE))
         assert (
-            object_payload((await runtime.claude_vscode_status())["update"])["state"]
+            object_payload(
+                (await runtime.integrations.claude_vscode_status())["update"]
+            )["state"]
             == "failed"
         )
         assert "CLAUDE_CODE_DISABLE_ADVISOR_TOOL" not in claude.read_text()
-        await runtime.refresh_claude_vscode()
-        task = runtime._integrations._claude_update.task
-        await runtime.refresh_claude_vscode()
-        assert runtime._integrations._claude_update.task is task
-        await asyncio.wait_for(require_present(task), 5)
-        assert (await runtime.claude_vscode_status())["connected"] is True
+        with patch.object(
+            claude_integration,
+            "refresh_connected",
+            wraps=claude_integration.refresh_connected,
+        ) as refresh:
+            await runtime.integrations.refresh_claude_vscode()
+            await runtime.integrations.refresh_claude_vscode()
+            await finish(runtime)
+            refresh.assert_called_once()
+        assert (await runtime.integrations.claude_vscode_status())["connected"] is True
     finally:
         await runtime.close()
 
@@ -319,7 +336,7 @@ async def test_shutdown_drains_integration_writer(
     entered, release = threading.Event(), threading.Event()
     write = claude_integration.refresh_connected
 
-    def held(path: Path, proxy_root_url: str, auth_token: str):
+    def held(path: Path, proxy_root_url: str, auth_token: str) -> bool:
         entered.set()
         assert release.wait(5)
         return write(path, proxy_root_url, auth_token)
@@ -350,9 +367,7 @@ async def test_unbounded_initialization_wait_remains_owned_on_cancel() -> None:
     observer = asyncio.create_task(wait.wait(work))
     try:
         await asyncio.sleep(0)
-        observer.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await observer
+        await cancel_and_assert_cancelled(observer)
         assert not work.done()
         release.set()
         assert await wait.wait(work)
@@ -366,11 +381,11 @@ async def test_unbounded_initialization_wait_remains_owned_on_cancel() -> None:
 async def test_codex_refresh_rechecks_catalog_generation_before_writing(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    old_connections()
+    _ = old_connections()
     original = runtime.provider_manager.wait_for_catalog_file
     calls = 0
 
-    async def replace_after_wait(wait: InitializationWait):
+    async def replace_after_wait(wait: InitializationWait) -> tuple[int, int]:
         nonlocal calls
         generation = await original(wait)
         calls += 1
@@ -386,7 +401,9 @@ async def test_codex_refresh_rechecks_catalog_generation_before_writing(
         await runtime.start()
         await finish(runtime)
         assert calls == 2
-        assert (await runtime.codex_integration_status())["connected"] is True
+        assert (await runtime.integrations.codex_integration_status())[
+            "connected"
+        ] is True
     finally:
         await runtime.close()
 
@@ -398,7 +415,11 @@ async def test_refresh_endpoint_is_local_only_and_does_not_connect(
 ) -> None:
     app = create_app(
         ApiServices(
-            runtime.provider_manager, runtime, runtime, web_tools=StubWebToolsClient()
+            runtime.provider_manager,
+            runtime,
+            runtime,
+            web_tools=StubWebToolsClient(),
+            integrations=runtime.integrations,
         )
     )
     try:
@@ -428,12 +449,15 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
     runtime: ApplicationRuntime,
 ) -> None:
     root = desktop.config_root()
-    desktop.configure(
-        root,
-        "http://localhost:9999",
-        "old-token",
-        True,
-        disconnect_path=claude_desktop_disconnect_path(),
+    assert (
+        desktop.configure(
+            root,
+            "http://localhost:9999",
+            "old-token",
+            True,
+            disconnect_path=claude_desktop_disconnect_path(),
+        )["connected"]
+        is True
     )
     profile = root / "configLibrary" / f"{desktop.FCC_ID}.json"
     config = decode_object(profile.read_text())
@@ -442,24 +466,26 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
         {"name": desktop_model_id("nvidia_nim/two"), "maxEffort": "high"},
     ]
     config["inferenceModels"] = models
-    profile.write_text(json.dumps(config))
+    _ = profile.write_text(json.dumps(config))
     try:
         await runtime.start()
-        await require_present(runtime._integrations._desktop_update.task)
+        await finish(runtime)
         refreshed = decode_object(profile.read_text())
         assert refreshed["inferenceModels"] == models
         assert refreshed["inferenceGatewayApiKey"] == TOKEN
         assert refreshed["inferenceGatewayBaseUrl"] == "http://127.0.0.1:8000"
-        result = await runtime.claude_desktop_status()
+        result = await runtime.integrations.claude_desktop_status()
         assert result["connected"] is True
         assert object_payload(result["update"])["changed"] is True
         before = {p: p.stat().st_mtime_ns for p in root.rglob("*.json")}
-        await runtime.claude_desktop_status()
+        await runtime.integrations.claude_desktop_status()
         assert before == {p: p.stat().st_mtime_ns for p in root.rglob("*.json")}
-        await runtime.disconnect_claude_desktop()
-        await runtime.refresh_claude_desktop()
-        await require_present(runtime._integrations._desktop_update.task)
-        assert (await runtime.claude_desktop_status())["connected"] is False
+        await runtime.integrations.disconnect_claude_desktop()
+        await runtime.integrations.refresh_claude_desktop()
+        await finish(runtime)
+        assert (await runtime.integrations.claude_desktop_status())[
+            "connected"
+        ] is False
     finally:
         await runtime.close()
 
@@ -468,19 +494,19 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
 async def test_desktop_failure_does_not_block_other_startup(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(*args: object, **kwargs: object):
+    def fail(*args: object, **kwargs: object) -> Never:
         raise ValueError("private-invalid-file")
 
     monkeypatch.setattr(desktop, "refresh_connected", fail)
     try:
         await runtime.start()
-        await require_present(runtime._integrations._desktop_update.task)
         await finish(runtime)
-        assert runtime._integrations._desktop_update.state == "failed"
-        assert "private-invalid-file" not in require_present(
-            runtime._integrations._desktop_update.message
-        )
-        assert runtime._integrations._claude_update.state == "ready"
-        assert runtime._integrations._codex_update.state == "ready"
+        updates = runtime.integrations.snapshot()
+        desktop_update = object_payload(updates["claude-desktop"])
+        assert desktop_update["state"] == "failed"
+        message = desktop_update["message"]
+        assert isinstance(message, str) and "private-invalid-file" not in message
+        assert object_payload(updates["claude-vscode"])["state"] == "ready"
+        assert object_payload(updates["codex"])["state"] == "ready"
     finally:
         await runtime.close()

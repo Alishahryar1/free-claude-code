@@ -9,7 +9,7 @@ from free_claude_code.core.anthropic.native import (
     NativeMessagesError,
     NativeMessagesOptions,
 )
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_lines
+from free_claude_code.core.anthropic.sse import parse_sse_lines
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
@@ -260,20 +260,20 @@ def test_parallel_tools_preserve_call_ids_namespace_and_emit_arguments_once() ->
 
 def test_signature_only_thinking_has_replay_without_invented_visible_text() -> None:
     stream = _stream()
-    _start(stream)
-    _feed(
+    _ = _start(stream)
+    _ = _feed(
         stream,
         "content_block_start",
         index=0,
         content_block={"type": "thinking", "thinking": ""},
     )
-    _feed(
+    _ = _feed(
         stream,
         "content_block_delta",
         index=0,
         delta={"type": "signature_delta", "signature": "opaque"},
     )
-    _feed(stream, "content_block_stop", index=0)
+    _ = _feed(stream, "content_block_stop", index=0)
     events = _end(stream)
     response = cast(Mapping[str, JsonValue], events[-1]["response"])
     item = cast(list[JsonObject], response["output"])[0]
@@ -286,14 +286,14 @@ def test_signature_only_thinking_has_replay_without_invented_visible_text() -> N
 
 def test_max_tokens_is_incomplete_and_success_waits_for_native_message_stop() -> None:
     stream = _stream()
-    _start(stream)
-    _feed(
+    _ = _start(stream)
+    _ = _feed(
         stream,
         "content_block_start",
         index=0,
         content_block={"type": "text", "text": "partial"},
     )
-    _feed(stream, "content_block_stop", index=0)
+    _ = _feed(stream, "content_block_stop", index=0)
     events = _end(stream, "max_tokens")
     assert events[-1]["type"] == "response.incomplete"
     assert cast(Mapping[str, JsonValue], events[-1]["response"])[
@@ -306,7 +306,7 @@ def test_invalid_final_usage_does_not_publish_stale_initial_counts(
     usage: JsonObject,
 ) -> None:
     stream = _stream()
-    _start(stream)
+    _ = _start(stream)
     events = _end(stream, usage=usage)
     assert cast(Mapping[str, JsonValue], events[-1]["response"])["usage"] is None
 
@@ -315,43 +315,37 @@ def test_failure_retains_partial_text_without_completing_partial_tool_arguments(
     None
 ):
     stream = _stream(tools=[{"type": "function", "name": "lookup"}])
-    _start(stream)
-    _feed(
+    _ = _start(stream)
+    _ = _feed(
         stream,
         "content_block_start",
         index=0,
         content_block={"type": "text", "text": "partial text"},
     )
-    _feed(
+    _ = _feed(
         stream,
         "content_block_start",
         index=1,
         content_block={"type": "tool_use", "id": "c", "name": "lookup", "input": {}},
     )
-    _feed(
+    _ = _feed(
         stream,
         "content_block_delta",
         index=1,
         delta={"type": "input_json_delta", "partial_json": '{"x":'},
     )
     failure = ExecutionFailure(FailureKind.TIMEOUT, 504, "timed out", False)
-    events = [
-        event.data
-        for event in parse_sse_lines(
-            "".join(stream.terminal_failure(failure)).splitlines()
-        )
-    ]
-    assert [event["type"] for event in events] == ["response.failed"]
-    output = object_payload(events[0]["response"])["output"]
+    failed = stream.failure_payload(failure)
+    assert failed["type"] == "response.failed"
+    output = object_payload(failed["response"])["output"]
     assert [object_payload(item)["status"] for item in array_payload(output)] == [
         "incomplete",
         "incomplete",
     ]
     assert object_array(object_array(output)[0]["content"])[0]["text"] == "partial text"
     assert object_array(output)[1]["arguments"] == ""
-    assert stream.terminal_failure(failure) == []
     with pytest.raises(NativeMessagesError, match="terminal"):
-        _feed(stream, "message_stop")
+        _ = _feed(stream, "message_stop")
 
 
 @pytest.mark.parametrize(
@@ -361,25 +355,23 @@ def test_malformed_custom_tool_wrapper_cannot_become_completed_output(
     arguments: str,
 ) -> None:
     stream = _stream(tools=[{"type": "custom", "name": "command"}])
-    _start(stream)
-    _feed(
+    _ = _start(stream)
+    _ = _feed(
         stream,
         "content_block_start",
         index=0,
         content_block={"type": "tool_use", "id": "c", "name": "command", "input": {}},
     )
-    _feed(
+    _ = _feed(
         stream,
         "content_block_delta",
         index=0,
         delta={"type": "input_json_delta", "partial_json": arguments},
     )
     with pytest.raises(NativeMessagesError, match="exactly one text"):
-        _feed(stream, "content_block_stop", index=0)
+        _ = _feed(stream, "content_block_stop", index=0)
     failure = ExecutionFailure(FailureKind.UPSTREAM, 502, "invalid tool", False)
-    failed = parse_sse_lines("".join(stream.terminal_failure(failure)).splitlines())[
-        -1
-    ].data
+    failed = stream.failure_payload(failure)
     output = object_payload(failed["response"])["output"]
     assert len(array_payload(output)) == 1
     assert (
@@ -390,7 +382,7 @@ def test_malformed_custom_tool_wrapper_cannot_become_completed_output(
 
 def test_terminal_usage_omits_missing_cache_and_provisional_thinking_details() -> None:
     stream = _stream()
-    _feed(
+    _ = _feed(
         stream,
         "message_start",
         message={
@@ -406,13 +398,13 @@ def test_terminal_usage_omits_missing_cache_and_provisional_thinking_details() -
             },
         },
     )
-    _feed(
+    _ = _feed(
         stream,
         "content_block_start",
         index=0,
         content_block={"type": "thinking", "thinking": "thought", "signature": "sig"},
     )
-    _feed(stream, "content_block_stop", index=0)
+    _ = _feed(stream, "content_block_stop", index=0)
     events = _end(stream)
     response = cast(Mapping[str, JsonValue], events[-1]["response"])
     assert response["usage"] == {

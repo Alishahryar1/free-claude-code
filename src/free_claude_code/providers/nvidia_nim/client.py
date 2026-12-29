@@ -3,21 +3,23 @@
 import json
 import re
 from collections.abc import Mapping
-from typing import Any, override
+from typing import override
 
 import openai
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import NVIDIA_NIM_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
     overloaded_provider_failure,
 )
+from free_claude_code.providers.failure_classification import error_mappings
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
@@ -47,6 +49,13 @@ from .tool_schema import (
 )
 
 _DEGRADED_FUNCTION_STATE = "degraded function cannot be invoked"
+_DEGRADED_FUNCTION_MESSAGE = (
+    "NVIDIA cannot run this model right now. Choose another model if this continues."
+)
+_MISSING_FUNCTION_STATE = "not found for account "
+_MISSING_FUNCTION_MESSAGE = (
+    "NVIDIA does not offer this model to your account. Choose another model."
+)
 _NEGATIVE_MAX_TOKENS_PATTERN = re.compile(
     r"\bmax_tokens must be at least 1,\s*got\s+-[1-9]\d*\b",
     re.IGNORECASE,
@@ -74,7 +83,7 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
         request: MessagesRequest,
         *,
         reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Internal helper for tests and shared building."""
         return build_nim_request_body(
             request,
@@ -84,21 +93,21 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
     @override
     def finalize_chat_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
         reasoning: ReasoningPolicy,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Apply NIM policy after either client-protocol translation."""
         apply_nim_request_options(body, reasoning)
         return body
 
     @override
-    def prepare_create_body(self, body: dict[str, Any]) -> dict[str, Any]:
+    def prepare_create_body(self, body: JsonObject) -> JsonObject:
         """Strip private request metadata before calling NVIDIA NIM."""
         return body_without_nim_tool_argument_aliases(body)
 
     @override
-    def tool_argument_aliases(self, body: dict[str, Any]) -> dict[str, dict[str, str]]:
+    def tool_argument_aliases(self, body: JsonObject) -> dict[str, dict[str, str]]:
         """Return NIM tool argument aliases captured while building this request."""
         return nim_tool_argument_aliases_from_body(body)
 
@@ -132,9 +141,7 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
         return Proposal(retry_body, "dropped reasoning_effort")
 
     @override
-    def retry_request_body(
-        self, error: Exception, body: dict[str, Any]
-    ) -> Proposal | None:
+    def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         """Retry once with a downgraded body when NIM rejects a known field."""
         if not _is_bad_request(error):
             return None
@@ -165,18 +172,24 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
 
     @override
     def failure_override(self, error: Exception) -> ExecutionFailure | None:
-        """Classify NVIDIA-specific 400/500 responses by their actual semantics."""
+        """Classify NVIDIA-specific responses by their actual semantics."""
+        if isinstance(error, openai.NotFoundError):
+            if any(_is_missing_function(body) for body in error_mappings(error.body)):
+                return ExecutionFailure(
+                    FailureKind.UPSTREAM, 404, _MISSING_FUNCTION_MESSAGE, False
+                )
+            return None
         if not isinstance(error, openai.BadRequestError | openai.InternalServerError):
             return None
         if error.status_code not in (400, 500):
             return None
-        bodies = _nim_error_bodies(error)
+        bodies = error_mappings(error.body)
         if any(_is_context_window_exhaustion(body) for body in bodies):
             return context_window_exceeded_provider_failure()
         if isinstance(error, openai.BadRequestError) and any(
             _is_degraded_function(body) for body in bodies
         ):
-            return overloaded_provider_failure()
+            return overloaded_provider_failure(_DEGRADED_FUNCTION_MESSAGE)
         return None
 
 
@@ -187,7 +200,7 @@ class NvidiaNimProvider(OpenAIChatProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ):
         super().__init__(
@@ -208,17 +221,11 @@ class NvidiaNimProvider(OpenAIChatProvider):
         )
 
 
-def _nim_error_bodies(error: Exception) -> tuple[Mapping[str, Any], ...]:
-    body = getattr(error, "body", None)
-    if not isinstance(body, Mapping):
-        return ()
-    nested = body.get("error")
-    if isinstance(nested, Mapping):
-        return body, nested
-    return (body,)
+def _nim_error_bodies(error: Exception) -> tuple[Mapping[object, object], ...]:
+    return error_mappings(getattr(error, "body", None))
 
 
-def _is_context_window_exhaustion(body: Mapping[str, Any]) -> bool:
+def _is_context_window_exhaustion(body: Mapping[object, object]) -> bool:
     message = body.get("message")
     return (
         body.get("param") == "max_tokens"
@@ -227,16 +234,16 @@ def _is_context_window_exhaustion(body: Mapping[str, Any]) -> bool:
     )
 
 
-def _is_degraded_function(body: Mapping[str, Any]) -> bool:
+def _is_degraded_function(body: Mapping[object, object]) -> bool:
     detail = body.get("detail")
     if not isinstance(detail, str):
         return False
     function_ref, separator, state = detail.lower().partition(": ")
     function_id = function_ref.removeprefix("function id ").strip(" '\"")
-    return bool(
-        separator
+    return (
+        separator != ""
         and function_ref.startswith("function id ")
-        and function_id
+        and function_id != ""
         and state.strip() == _DEGRADED_FUNCTION_STATE
     )
 
@@ -257,7 +264,7 @@ def _error_text(error: Exception) -> str:
 def _identifies_other_rejected_field(error: Exception, error_text: str) -> bool:
     for body in _nim_error_bodies(error):
         param = body.get("param")
-        if isinstance(param, str) and param and param != "reasoning_effort":
+        if isinstance(param, str) and param != "" and param != "reasoning_effort":
             return True
     return "chat_template" in error_text
 
@@ -279,7 +286,7 @@ def _is_nim_reasoning_rejection(
             raw_msg = body.get("message")
             message = raw_msg.lower() if isinstance(raw_msg, str) else ""
             return "must be one of" not in message
-        if isinstance(param, str) and param:
+        if isinstance(param, str) and param != "":
             return False
 
     text = error_text if error_text is not None else _error_text(error)
@@ -293,3 +300,13 @@ def _is_nim_reasoning_rejection(
         if isinstance(message, str) and message.strip().lower() == "invalid request":
             return True
     return False
+
+
+def _is_missing_function(body: Mapping[object, object]) -> bool:
+    detail = body.get("detail")
+    if not isinstance(detail, str):
+        return False
+    function_ref, _, state = detail.lower().partition(": ")
+    return function_ref.startswith("function ") and state.startswith(
+        _MISSING_FUNCTION_STATE
+    )

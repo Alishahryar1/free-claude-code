@@ -8,9 +8,10 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.groq import GroqProvider
 from tests.api.test_delivered_stream_recovery import text_events
+from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import make_provider_config
-from tests.providers.test_history_transports import _harness
 
 
 @pytest.mark.asyncio
@@ -24,12 +25,12 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
         jitter=0,
     )
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonObject | list[JsonObject]]:
         if bodies[-1]["model"] == "healthy":
             return 200, text_events("chat", "worked")
         return 503, {"type": "server_error", "message": "Unavailable"}
 
-    async with _harness(
+    async with history_harness(
         "chat",
         reply,
         chat_provider_factory=lambda: GroqProvider(
@@ -38,13 +39,14 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
         ),
     ) as (_, bodies, provider):
 
-        async def send(model: str, override: str, public_model: str):
+        async def send(model: str, override: str, public_model: str) -> list[str]:
             return [
                 frame
                 async for event in provider.stream_messages(
                     make_messages_request(model, extra_body={"model": override}),
-                    reasoning=ReasoningPolicy.provider_default(),
-                    response_model=public_model,
+                    provider_call(
+                        public_model, reasoning=ReasoningPolicy.provider_default()
+                    ),
                 )
                 for frame in event.frames
             ]
@@ -64,7 +66,7 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
 async def test_invalid_override_keeps_existing_upstream_rejection(
     invalid_model: JsonValue,
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (400, {"type": "invalid_request_error", "message": "Invalid model"}),
         chat_provider_factory=lambda: GroqProvider(
@@ -75,7 +77,7 @@ async def test_invalid_override_keeps_existing_upstream_rejection(
         with pytest.raises(ExecutionFailure, match="Invalid model"):
             async for _ in provider.stream_messages(
                 make_messages_request("target", extra_body={"model": invalid_model}),
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call("target", reasoning=ReasoningPolicy.provider_default()),
             ):
                 pass
         assert len(bodies) == 1 and bodies[0]["model"] == invalid_model

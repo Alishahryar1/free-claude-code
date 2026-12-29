@@ -36,7 +36,7 @@ async def stream_model_candidates(
         raise RuntimeError("Generation requires a response delivery context")
     continuation: ContinuationSeed | None = None
     for index, candidate in enumerate(candidates):
-        if index:
+        if index != 0:
             # A replacement can fail before its provider opens an attempt.
             delivery.begin_attempt()
         target = candidate.target
@@ -60,7 +60,7 @@ async def stream_model_candidates(
                 except ExecutionFailure as failure:
                     candidate_failure = failure
                     break
-                if not any(chunk.frames) and not chunk.completed_calls:
+                if not any(chunk.frames) and len(chunk.completed_calls) == 0:
                     await asyncio.sleep(0)
                     continue
                 if not candidate_committed:
@@ -78,7 +78,9 @@ async def stream_model_candidates(
         finally:
             if provider_stream is not None:
                 active_error = sys.exception()
-                preserved_error = active_error or candidate_failure
+                preserved_error = (
+                    active_error if active_error is not None else candidate_failure
+                )
                 await close_stream_input(
                     provider_stream,
                     owner="model_fallback",

@@ -37,14 +37,16 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_runtest_setup(item: pytest.Item) -> None:
     config = SmokeConfig.load()
     target_marks = list(item.iter_markers("smoke_target"))
-    if not target_marks:
+    if len(target_marks) == 0:
         return
     targets = []
     for mark in target_marks:
-        if mark.args:
+        if len(mark.args) > 0:
             target: object = mark.args[0]
             targets.append(str(target))
-    if targets and not any(config.target_enabled(target) for target in targets):
+    if len(targets) > 0 and not any(
+        config.target_enabled(target) for target in targets
+    ):
         pytest.skip(f"smoke target disabled: {', '.join(targets)}")
 
 
@@ -93,7 +95,7 @@ def provider_model_params(config: SmokeConfig) -> list[ParameterSet]:
         return [_disabled_provider_param("set FCC_LIVE_SMOKE=1 to run provider smoke")]
 
     models = config.provider_smoke_models()
-    if not models:
+    if len(models) == 0:
         return [_disabled_provider_param("missing_env: no configured provider smoke")]
 
     return [

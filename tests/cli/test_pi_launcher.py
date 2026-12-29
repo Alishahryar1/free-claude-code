@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from free_claude_code.cli.launchers import pi
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 def test_pi_registers_bundled_extension_without_a_python_catalog(
@@ -26,7 +26,7 @@ def test_missing_bundled_extension_prevents_launch(
 ) -> None:
     with patch.object(pi, "pi_extension_path", return_value=tmp_path / "absent.ts"):
         launch("pi", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_pi_install_hints_use_official_platform_installers() -> None:

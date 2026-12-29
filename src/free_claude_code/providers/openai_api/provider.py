@@ -1,25 +1,25 @@
 """OpenAI Platform provider using the shared Responses transport."""
 
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from typing import override
 
 import httpx2
 from openai import APIError, APIStatusError, AsyncOpenAI, DefaultAsyncHttpx2Client
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     ResponsesStreamFailure,
 )
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
@@ -41,7 +41,7 @@ def _sampling_retry_body(rejection: Rejection) -> Proposal | None:
     if isinstance(error, APIStatusError) and error.status_code != 400:
         return None
     detail = error.body
-    if not isinstance(detail, Mapping):
+    if not is_wire_mapping(detail):
         return None
     param = detail.get("param")
     if not isinstance(param, str) or param not in {"temperature", "top_p"}:
@@ -79,12 +79,12 @@ class OpenAIAPIProvider(BaseProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         super().__init__(config, history_cache=history_cache)
-        if not config.api_key:
+        if config.api_key in (None, ""):
             raise ValueError("OpenAI API requires an API key")
         timeout = httpx2.Timeout(
             config.http_read_timeout,
@@ -93,7 +93,7 @@ class OpenAIAPIProvider(BaseProvider):
         )
         if transport is not None:
             http_client = httpx2.AsyncClient(transport=transport, timeout=timeout)
-        elif config.proxy:
+        elif config.proxy not in (None, ""):
             http_client = DefaultAsyncHttpx2Client(proxy=config.proxy, timeout=timeout)
         else:
             http_client = None
@@ -128,88 +128,23 @@ class OpenAIAPIProvider(BaseProvider):
         return extract_openai_model_infos(payload, provider_name="OPENAI_API")
 
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._responses.stream_messages(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            model_info=model_info,
-            continuation=continuation,
-        )
+        return self._responses.stream_messages(request, call)
 
     @override
     def stream_chat(
-        self,
-        request: ChatRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: ChatRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._responses.stream_chat(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            continuation=continuation,
-        )
+        return self._responses.stream_chat(request, call)
 
     @override
     def stream_gemini(
-        self,
-        request: GeminiRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: GeminiRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._responses.stream_gemini(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            continuation=continuation,
-        )
+        return self._responses.stream_gemini(request, call)
 
     def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._responses.stream_responses(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            continuation=continuation,
-        )
+        return self._responses.stream_responses(request, call)

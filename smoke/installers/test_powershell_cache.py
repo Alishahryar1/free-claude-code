@@ -24,7 +24,7 @@ def test_powershell_module_cache_does_not_leak_into_working_directory(
         directory.mkdir()
 
     cache_value = os.environ.get("PSMODULEANALYSISCACHEPATH")
-    if cache_value:
+    if cache_value not in (None, ""):
         assert Path(cache_value).is_absolute()
         assert Path(cache_value).is_relative_to(tmp_path)
     leaked_cache = (
@@ -34,7 +34,7 @@ def test_powershell_module_cache_does_not_leak_into_working_directory(
         / "PowerShell"
         / "ModuleAnalysisCache"
     )
-    watched_cache = Path(cache_value) if cache_value else leaked_cache
+    watched_cache = Path(cache_value) if cache_value not in (None, "") else leaked_cache
     result = subprocess.run(
         [
             shell,
@@ -65,6 +65,8 @@ while (-not (Test-Path -LiteralPath $env:FCC_TEST_WATCHED_CACHE) -and [DateTime]
 
     assert result.returncode == 0, result.stderr
     assert not (working_directory / "Microsoft").exists(), "PowerShell leaked its cache"
-    assert cache_value, "PowerShell test processes need an isolated cache path"
+    assert cache_value not in (None, ""), (
+        "PowerShell test processes need an isolated cache path"
+    )
     assert watched_cache.is_file(), "PowerShell did not exercise its cache writer"
     assert watched_cache.stat().st_size > 0

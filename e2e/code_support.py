@@ -1,7 +1,8 @@
 """Explicit barriers for Code browser tests, on the application's own loop."""
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from free_claude_code.application.code_sessions.models import (
 )
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from free_claude_code.runtime.sqlite_database import SQLiteDatabase
-from tests.code_sessions_support import FakeHarness
+from tests.code_sessions_support import FakeConnection, FakeHarness
 
 
 class CodeControl:
@@ -21,10 +22,8 @@ class CodeControl:
         self.harness = FakeHarness()
         self.folder_picker = FolderPickerControl()
         self.database = SQLiteDatabase(directory / "fcc.db", directory / "code.lock")
-        self.service = CodeService(
-            SQLiteCodeStore(self.database),
-            self.harness,
-        )
+        self.store = SQLiteCodeStore(self.database)
+        self.service = CodeService(self.store, self.harness)
         self.loop: asyncio.AbstractEventLoop | None = None
 
     def run[T](self, work: Awaitable[T]) -> T:
@@ -37,26 +36,30 @@ class CodeControl:
             timeout=10
         )
 
-    def connection(self):
-        self.run(self.harness.started.wait())
+    def connection(self) -> FakeConnection:
+        _ = self.run(self.harness.started.wait())
         return self.harness.connections[-1]
 
-    async def hold_send(self):
-        self.admission = asyncio.Event()
-        original = self.service._store.admit_run
+    @contextmanager
+    def hold_send(self) -> Generator[asyncio.Event]:
+        """Hold sends at admission. The yielded event is set once one arrives."""
+        assert self.loop is not None
+        arrived = asyncio.Event()
+        admission = asyncio.Event()
+        original = self.store.admit_run
 
         async def admit(
             session: CodeSession, run: CodeRun, item: CodeItem, expected_revision: int
-        ):
-            await self.admission.wait()
+        ) -> tuple[CodeSession, CodeRun]:
+            arrived.set()
+            await admission.wait()
             return await original(session, run, item, expected_revision)
 
-        self.admission_patch = patch.object(self.service._store, "admit_run", admit)
-        self.admission_patch.start()
-
-    async def release_send(self):
-        self.admission.set()
-        self.admission_patch.stop()
+        with patch.object(self.store, "admit_run", admit):
+            try:
+                yield arrived
+            finally:
+                _ = self.loop.call_soon_threadsafe(admission.set)
 
 
 type FolderSelection = tuple[str | None, asyncio.Future[str | None], asyncio.Event]
@@ -77,14 +80,14 @@ class FolderPickerControl:
             await asyncio.wait((result, stopped), return_when=asyncio.FIRST_COMPLETED)
             return None if stop.is_set() else result.result()
         finally:
-            stopped.cancel()
+            _ = stopped.cancel()
             await asyncio.gather(stopped, return_exceptions=True)
             closed.set()
 
-    async def finish(self, call: FolderSelection, path: str | None):
+    async def finish(self, call: FolderSelection, path: str | None) -> None:
         call[1].set_result(path)
         await call[2].wait()
 
-    async def fail(self, call: FolderSelection):
+    async def fail(self, call: FolderSelection) -> None:
         call[1].set_exception(RuntimeError("No desktop available"))
         await call[2].wait()

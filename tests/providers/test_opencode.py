@@ -2,14 +2,14 @@
 
 import asyncio
 import json
-from collections.abc import Callable
 from copy import deepcopy
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import httpx2
 import pytest
 from jsonschema import Draft202012Validator
+from jsonschema.protocols import Validator
 from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -24,20 +24,17 @@ from free_claude_code.application.routing import (
 )
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import ReplayOrigin, prepare_history
-from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.json_types import load_json_value
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningCapability,
 )
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.opencode import (
     OpenCodeProvider,
@@ -49,15 +46,24 @@ from free_claude_code.providers.opencode.catalog import (
     OpenCodeUpstreamTransport,
     parse_open_code_catalog,
 )
-from tests.api.test_response_streams import _serve
-from tests.api.test_tool_call_buffer import _response
+from tests.api.asgi_support import serve_response
+from tests.api.tool_streams import stream_response
+from tests.provider_calls import provider_call
+from tests.providers.opencode_support import (
+    catalog_client,
+    catalog_payload,
+    chat_event_stream,
+    opencode_config,
+    opencode_with_transports,
+    responses_event_stream,
+)
 from tests.providers.support import (
     capture_openai_chat_wire_body,
     immediate_admission,
-    make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     without_empty_reasoning,
 )
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -66,44 +72,6 @@ from tests.wire_payload import (
     object_payload,
     string_payload,
 )
-
-
-def _config():
-    return make_provider_config(
-        api_key="test_opencode_key",
-        base_url="https://opencode.ai/zen/v1",
-    )
-
-
-def _catalog_payload(
-    models: dict[str, object] | None = None,
-    *,
-    provider_package: str | None = "@ai-sdk/openai-compatible",
-    provider_key: str = "opencode",
-) -> dict[str, object]:
-    provider: dict[str, object] = {
-        "models": models
-        or {
-            "chat-selector": {
-                "id": "chat-upstream",
-                "reasoning": False,
-            },
-            "responses-selector": {
-                "id": "responses-upstream",
-                "provider": {"npm": "@ai-sdk/openai"},
-                "reasoning": True,
-            },
-        }
-    }
-    if provider_package is not None:
-        provider["npm"] = provider_package
-    return {provider_key: provider}
-
-
-def _catalog_client(
-    handler: Callable[[httpx.Request], httpx.Response],
-) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
 def _request(model: str, **overrides: object) -> MessagesRequest:
@@ -129,174 +97,13 @@ def _responses_request(
     return OpenAIResponsesRequest.model_validate(payload)
 
 
-def _responses_event_stream(text: str) -> str:
-    completed_response: dict[str, object] = {
-        "id": "resp_1",
-        "object": "response",
-        "created_at": 1,
-        "status": "completed",
-        "background": False,
-        "billing": {"payer": "developer"},
-        "error": None,
-        "incomplete_details": None,
-        "instructions": None,
-        "max_output_tokens": 128,
-        "max_tool_calls": None,
-        "model": "responses-upstream",
-        "output": [],
-        "parallel_tool_calls": True,
-        "previous_response_id": None,
-        "prompt_cache_key": None,
-        "prompt_cache_retention": None,
-        "reasoning": {"effort": None, "summary": None},
-        "safety_identifier": None,
-        "service_tier": "default",
-        "store": False,
-        "temperature": 1.0,
-        "text": {"format": {"type": "text"}, "verbosity": "medium"},
-        "tool_choice": "auto",
-        "tools": [],
-        "top_logprobs": 0,
-        "top_p": 1.0,
-        "truncation": "disabled",
-        "usage": {
-            "input_tokens": 2,
-            "input_tokens_details": {"cached_tokens": 0},
-            "output_tokens": 1,
-            "output_tokens_details": {"reasoning_tokens": 0},
-            "total_tokens": 3,
-        },
-        "user": None,
-    }
-    events: tuple[dict[str, object], ...] = (
-        {
-            "type": "response.created",
-            "sequence_number": 0,
-            "response": {
-                **completed_response,
-                "status": "in_progress",
-                "output": [],
-                "usage": None,
-            },
-        },
-        {
-            "type": "response.output_text.delta",
-            "sequence_number": 1,
-            "item_id": "item_text",
-            "output_index": 0,
-            "content_index": 0,
-            "delta": text,
-            "logprobs": [],
-        },
-        {
-            "type": "response.completed",
-            "sequence_number": 2,
-            "response": completed_response,
-        },
-    )
-    return "".join(f"data: {json.dumps(event)}\n\n" for event in events)
-
-
-def _chat_event_stream(text: str) -> str:
-    chunks: tuple[JsonObject, ...] = (
-        {
-            "id": "chatcmpl_1",
-            "object": "chat.completion.chunk",
-            "created": 1,
-            "model": "chat-upstream",
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": {"role": "assistant", "content": text},
-                    "finish_reason": None,
-                }
-            ],
-        },
-        {
-            "id": "chatcmpl_1",
-            "object": "chat.completion.chunk",
-            "created": 1,
-            "model": "chat-upstream",
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": {},
-                    "finish_reason": "stop",
-                }
-            ],
-            "usage": {
-                "prompt_tokens": 2,
-                "completion_tokens": 1,
-                "total_tokens": 3,
-            },
-        },
-    )
-    return "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + (
-        "data: [DONE]\n\n"
-    )
-
-
-def _provider_with_wire_transports(
-    payload: dict[str, object],
-    *,
-    generation_response: Callable[[httpx2.Request], httpx2.Response] | None = None,
-    max_attempts: int = 5,
-) -> tuple[OpenCodeProvider, list[httpx2.Request], list[httpx.Request]]:
-    generation_requests: list[httpx2.Request] = []
-    catalog_requests: list[httpx.Request] = []
-
-    def generation_handler(request: httpx2.Request) -> httpx2.Response:
-        generation_requests.append(request)
-        if generation_response is not None:
-            return generation_response(request)
-        if request.url.path.endswith("/responses"):
-            body = _responses_event_stream("responses-ok")
-        elif request.url.path.endswith("/chat/completions"):
-            body = _chat_event_stream("chat-ok")
-        else:
-            raise AssertionError(f"unexpected generation path {request.url.path}")
-        return httpx2.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            text=body,
-        )
-
-    def catalog_handler(request: httpx.Request) -> httpx.Response:
-        catalog_requests.append(request)
-        return httpx.Response(200, json=payload)
-
-    generation_client = AsyncOpenAI(
-        api_key="test_opencode_key",
-        base_url="https://opencode.ai/zen/v1",
-        max_retries=0,
-        http_client=httpx2.AsyncClient(
-            transport=httpx2.MockTransport(generation_handler)
-        ),
-    )
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        return_value=generation_client,
-    ):
-        provider = create_opencode_provider(
-            "opencode_zen",
-            _config(),
-            immediate_admission(
-                provider_name="opencode_zen",
-                max_attempts=max_attempts,
-            ),
-            catalog_client=_catalog_client(catalog_handler),
-        )
-    return provider, generation_requests, catalog_requests
-
-
 async def _collect(provider: OpenCodeProvider, model: str, **overrides: object) -> str:
     return "".join(
         [
             frame
             async for chunk in provider.stream_messages(
                 _request(model, **overrides),
-                input_tokens=2,
-                request_id="req_opencode",
+                provider_call(model, request_id="req_opencode", input_tokens=2),
             )
             for frame in chunk.frames
         ]
@@ -313,8 +120,9 @@ async def _collect_responses(
             frame
             async for chunk in provider.stream_responses(
                 _responses_request(model, **overrides),
-                input_tokens=2,
-                request_id="req_opencode_responses",
+                provider_call(
+                    model, request_id="req_opencode_responses", input_tokens=2
+                ),
             )
             for frame in chunk.frames
         ]
@@ -331,10 +139,10 @@ def test_client_identifies_as_first_party_opencode_user_agent(
         ) as mock_openai,
         patch("httpx.AsyncClient"),
     ):
-        create_opencode_provider(
-            provider_id,
-            _config(),
-            immediate_admission(provider_name=provider_id),
+        _ = create_opencode_provider(
+            opencode_config(),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
         )
 
     assert mock_openai.call_args.kwargs["default_headers"] == {"User-Agent": "opencode"}
@@ -342,7 +150,7 @@ def test_client_identifies_as_first_party_opencode_user_agent(
 
 def test_catalog_resolves_package_precedence_status_alias_and_reasoning() -> None:
     snapshot = parse_open_code_catalog(
-        _catalog_payload(
+        catalog_payload(
             {
                 "provider-default": {
                     "id": "provider-default",
@@ -422,7 +230,7 @@ def test_catalog_resolves_package_precedence_status_alias_and_reasoning() -> Non
 
 def test_catalog_defaults_missing_package_to_chat_completions() -> None:
     snapshot = parse_open_code_catalog(
-        _catalog_payload(
+        catalog_payload(
             {"defaulted": {"id": "upstream"}},
             provider_package=None,
         ),
@@ -437,7 +245,7 @@ def test_catalog_defaults_missing_package_to_chat_completions() -> None:
 
 def test_catalog_token_limits_degrade_independently_without_rejecting_model() -> None:
     snapshot = parse_open_code_catalog(
-        _catalog_payload(
+        catalog_payload(
             {
                 "partial": {
                     "id": "upstream",
@@ -462,15 +270,15 @@ def test_catalog_token_limits_degrade_independently_without_rejecting_model() ->
     [
         ({}, "provider section"),
         ({"opencode": {"models": []}}, "models object"),
-        (_catalog_payload({" ": {"id": "x"}}), "model selector"),
-        (_catalog_payload({"x": {"id": " "}}), "model 'x' id"),
-        (_catalog_payload({"x": {"id": "x", "status": "future"}}), "status"),
+        (catalog_payload({" ": {"id": "x"}}), "model selector"),
+        (catalog_payload({"x": {"id": " "}}), "model 'x' id"),
+        (catalog_payload({"x": {"id": "x", "status": "future"}}), "status"),
         (
-            _catalog_payload({"x": {"id": "x", "provider": {"npm": " "}}}),
+            catalog_payload({"x": {"id": "x", "provider": {"npm": " "}}}),
             "provider npm",
         ),
         (
-            _catalog_payload({"x": {"id": "x", "status": "deprecated"}}),
+            catalog_payload({"x": {"id": "x", "status": "deprecated"}}),
             "no active or beta models",
         ),
     ],
@@ -480,7 +288,7 @@ def test_catalog_rejects_malformed_route_critical_data(
     match: str,
 ) -> None:
     with pytest.raises(ModelListResponseError, match=match):
-        parse_open_code_catalog(
+        _ = parse_open_code_catalog(
             payload,
             provider_key="opencode",
             provider_name="OPENCODE_ZEN",
@@ -489,7 +297,7 @@ def test_catalog_rejects_malformed_route_critical_data(
 
 def test_catalog_degrades_malformed_optional_capabilities_to_unknown() -> None:
     snapshot = parse_open_code_catalog(
-        _catalog_payload(
+        catalog_payload(
             {
                 "x": {
                     "id": "x",
@@ -507,8 +315,8 @@ def test_catalog_degrades_malformed_optional_capabilities_to_unknown() -> None:
 
 def test_catalog_rejects_duplicate_normalized_selectors() -> None:
     with pytest.raises(ModelListResponseError, match="duplicate normalized"):
-        parse_open_code_catalog(
-            _catalog_payload(
+        _ = parse_open_code_catalog(
+            catalog_payload(
                 {
                     "same": {"id": "first"},
                     " same ": {"id": "second"},
@@ -520,20 +328,22 @@ def test_catalog_rejects_duplicate_normalized_selectors() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key() -> None:
+async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key(
+    traces: list[TraceFields],
+) -> None:
     requests: list[httpx.Request] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         await asyncio.sleep(0)
-        return httpx.Response(200, json=_catalog_payload())
+        return httpx.Response(200, json=catalog_payload())
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     catalog = OpenCodeCatalog(
-        _config(),
+        opencode_config(),
         provider_key="opencode",
         provider_name="OPENCODE_ZEN",
-        admission=immediate_admission(provider_name="opencode_zen"),
+        admission=immediate_admission(provider_name="opencode_zen").for_key(2),
         client=client,
     )
     try:
@@ -547,6 +357,8 @@ async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key() -> None:
     assert requests[0].headers["user-agent"] == "opencode"
     assert "authorization" not in requests[0].headers
     assert "test_opencode_key" not in repr(requests[0].headers)
+    for event in ("provider.attempt.started", "provider.attempt.resolved"):
+        assert [row["api_key_number"] for row in traces if row["event"] == event] == [2]
 
 
 @pytest.mark.asyncio
@@ -554,20 +366,20 @@ async def test_refresh_atomically_replaces_snapshot_and_retains_last_good_on_err
     None
 ):
     payloads: list[object] = [
-        _catalog_payload({"first": {"id": "first-upstream"}}),
-        _catalog_payload({"second": {"id": "second-upstream"}}),
-        _catalog_payload({"broken": {"id": ""}}),
+        catalog_payload({"first": {"id": "first-upstream"}}),
+        catalog_payload({"second": {"id": "second-upstream"}}),
+        catalog_payload({"broken": {"id": ""}}),
     ]
 
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=payloads.pop(0))
 
     catalog = OpenCodeCatalog(
-        _config(),
+        opencode_config(),
         provider_key="opencode",
         provider_name="OPENCODE_ZEN",
         admission=immediate_admission(provider_name="opencode_zen"),
-        client=_catalog_client(handler),
+        client=catalog_client(handler),
     )
     try:
         first = await catalog.refresh()
@@ -593,14 +405,14 @@ async def test_cold_catalog_failure_is_canonical_and_never_guesses_transport() -
         return httpx.Response(503, json={"error": "busy"})
 
     catalog = OpenCodeCatalog(
-        _config(),
+        opencode_config(),
         provider_key="opencode",
         provider_name="OPENCODE_ZEN",
         admission=immediate_admission(
             provider_name="opencode_zen",
             max_attempts=2,
         ),
-        client=_catalog_client(handler),
+        client=catalog_client(handler),
     )
     try:
         with pytest.raises(ExecutionFailure) as exc_info:
@@ -615,8 +427,8 @@ async def test_cold_catalog_failure_is_canonical_and_never_guesses_transport() -
 
 @pytest.mark.asyncio
 async def test_direct_inference_routes_responses_without_prior_model_listing() -> None:
-    provider, generation_requests, catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         body = await _collect(provider, "responses-selector")
@@ -638,8 +450,8 @@ async def test_direct_inference_routes_responses_without_prior_model_listing() -
 async def test_chat_catalog_route_uses_existing_chat_transport_and_upstream_id() -> (
     None
 ):
-    provider, generation_requests, _catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, _catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         body = await _collect(provider, "chat-selector")
@@ -658,8 +470,8 @@ async def test_chat_catalog_route_uses_existing_chat_transport_and_upstream_id()
 
 @pytest.mark.asyncio
 async def test_responses_ingress_uses_catalog_responses_transport_natively() -> None:
-    provider, generation_requests, catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         body = await _collect_responses(provider, "responses-selector")
@@ -732,18 +544,20 @@ async def test_responses_tool_search_accepts_optional_codex_arguments() -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_responses_event_stream("hello"),
+            text=responses_event_stream("hello"),
         )
 
-    provider, wire_requests, _ = _provider_with_wire_transports(
-        _catalog_payload(), generation_response=upstream
+    provider, wire_requests, _ = opencode_with_transports(
+        catalog_payload(), generation_response=upstream
     )
     try:
         await provider.list_model_infos()
         body = "".join(
             [
                 frame
-                async for chunk in provider.stream_responses(request)
+                async for chunk in provider.stream_responses(
+                    request, provider_call(request.model)
+                )
                 for frame in chunk.frames
             ]
         )
@@ -753,7 +567,7 @@ async def test_responses_tool_search_accepts_optional_codex_arguments() -> None:
     assert len(wire_requests) == 1
     assert "hello" in body
     forwarded = decode_object(wire_requests[0].content)["tools"]
-    validator = Draft202012Validator(
+    validator: Validator = Draft202012Validator(
         object_payload(object_array(forwarded)[0]["parameters"])
     )
     assert validator.is_valid({"query": "files", "limit": None})
@@ -800,7 +614,7 @@ async def test_codex_custom_tool_round_trip_uses_opencode_function_tools() -> No
             )
         packets = [
             load_json_value(line[6:])
-            for line in _responses_event_stream("done").splitlines()
+            for line in responses_event_stream("done").splitlines()
             if line.startswith("data: ")
         ]
         item = {
@@ -850,8 +664,8 @@ async def test_codex_custom_tool_round_trip_uses_opencode_function_tools() -> No
             ),
         )
 
-    provider, wire_requests, _ = _provider_with_wire_transports(
-        _catalog_payload(), generation_response=upstream
+    provider, wire_requests, _ = opencode_with_transports(
+        catalog_payload(), generation_response=upstream
     )
     try:
         output = await _collect_responses(provider, "responses-selector", tools=tools)
@@ -915,8 +729,8 @@ async def test_codex_custom_tool_round_trip_uses_opencode_function_tools() -> No
 
 @pytest.mark.asyncio
 async def test_responses_ingress_uses_catalog_chat_transport_directly() -> None:
-    provider, generation_requests, catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         body = await _collect_responses(provider, "chat-selector")
@@ -1011,11 +825,11 @@ async def test_discovered_custom_tools_survive_sdk_calls_and_replay(
             return httpx2.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                text=_responses_event_stream("done"),
+                text=responses_event_stream("done"),
             )
         packets = [
             load_json_value(line[6:])
-            for line in _responses_event_stream("done").splitlines()
+            for line in responses_event_stream("done").splitlines()
             if line.startswith("data: ")
         ]
         call = {
@@ -1053,8 +867,8 @@ async def test_discovered_custom_tools_survive_sdk_calls_and_replay(
             ),
         )
 
-    provider, requests, _ = _provider_with_wire_transports(
-        _catalog_payload(), generation_response=upstream
+    provider, requests, _ = opencode_with_transports(
+        catalog_payload(), generation_response=upstream
     )
     try:
         response = await _collect_responses(
@@ -1144,9 +958,9 @@ async def test_candidate_fallback_resolves_each_opencode_transport(
                 )
             return httpx2.Response(503, json={"error": "temporary overload"})
         if request.url.path == "/zen/v1/responses":
-            body = _responses_event_stream(fallback_text)
+            body = responses_event_stream(fallback_text)
         elif request.url.path == "/zen/v1/chat/completions":
-            body = _chat_event_stream(fallback_text)
+            body = chat_event_stream(fallback_text)
         else:
             raise AssertionError(f"unexpected generation path {request.url.path}")
         return httpx2.Response(
@@ -1155,8 +969,8 @@ async def test_candidate_fallback_resolves_each_opencode_transport(
             text=body,
         )
 
-    provider, generation_requests, catalog_requests = _provider_with_wire_transports(
-        _catalog_payload(),
+    provider, generation_requests, catalog_requests = opencode_with_transports(
+        catalog_payload(),
         generation_response=generation_response,
         max_attempts=2,
     )
@@ -1180,7 +994,7 @@ async def test_candidate_fallback_resolves_each_opencode_transport(
         reasoning_preference=ReasoningPreference.INHERIT,
     )
 
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> OpenCodeProvider:
         return provider
 
     executor = ProviderExecutor(
@@ -1209,8 +1023,8 @@ async def test_candidate_fallback_resolves_each_opencode_transport(
                 request_id="req_opencode_cross_transport_messages",
             )
         if midstream:
-            response = await _response(wire_api, stream)
-            messages = await _serve(response)
+            response = await stream_response(wire_api, stream)
+            messages = await serve_response(response)
             body = b"".join(message.get("body", b"") for message in messages).decode()
         else:
             body = "".join([frame async for chunk in stream for frame in chunk.frames])
@@ -1254,8 +1068,8 @@ async def test_candidate_fallback_resolves_each_opencode_transport(
 
 @pytest.mark.asyncio
 async def test_unknown_model_rejects_before_either_generation_endpoint() -> None:
-    provider, generation_requests, catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         with pytest.raises(InvalidRequestError, match="does not advertise"):
@@ -1269,8 +1083,8 @@ async def test_unknown_model_rejects_before_either_generation_endpoint() -> None
 
 @pytest.mark.asyncio
 async def test_model_listing_and_dispatch_use_same_snapshot() -> None:
-    provider, generation_requests, catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         infos = await provider.list_model_infos()
@@ -1295,8 +1109,8 @@ async def test_model_listing_and_dispatch_use_same_snapshot() -> None:
 
 @pytest.mark.asyncio
 async def test_cold_route_specific_conversion_failure_precedes_generation() -> None:
-    provider, generation_requests, _catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, _catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         with pytest.raises(InvalidRequestError, match="stop_sequences"):
@@ -1313,8 +1127,8 @@ async def test_cold_route_specific_conversion_failure_precedes_generation() -> N
 
 @pytest.mark.asyncio
 async def test_warm_startup_rejects_unknown_and_route_specific_fields() -> None:
-    provider, generation_requests, _catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
+    provider, generation_requests, _catalog_requests = opencode_with_transports(
+        catalog_payload()
     )
     try:
         await provider.list_model_infos()
@@ -1329,16 +1143,21 @@ async def test_warm_startup_rejects_unknown_and_route_specific_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cleanup_attempts_both_owned_clients_when_generation_close_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    provider, _generation_requests, _catalog_requests = _provider_with_wire_transports(
-        _catalog_payload()
-    )
+async def test_cleanup_closes_catalog_when_generation_close_fails() -> None:
     generation_close = AsyncMock(side_effect=RuntimeError("generation close failed"))
     catalog_close = AsyncMock()
-    monkeypatch.setattr(provider._client, "close", generation_close)
-    monkeypatch.setattr(provider._catalog._client, "aclose", catalog_close)
+    generation = MagicMock(spec=AsyncOpenAI, close=generation_close)
+    catalog = MagicMock(spec=httpx.AsyncClient, aclose=catalog_close)
+    with patch(
+        "free_claude_code.providers.opencode.provider.create_chat_client",
+        return_value=generation,
+    ):
+        provider = create_opencode_provider(
+            opencode_config(),
+            provider_id="opencode_zen",
+            admission=immediate_admission(),
+            catalog_client=catalog,
+        )
 
     with pytest.raises(RuntimeError, match="generation close failed"):
         await provider.cleanup()
@@ -1356,9 +1175,9 @@ def test_build_request_body_replays_tool_reasoning_natively(
         patch("httpx.AsyncClient"),
     ):
         provider = create_opencode_provider(
-            provider_id,
-            _config(),
-            immediate_admission(provider_name=provider_id),
+            opencode_config(),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
         )
     request = MessagesRequest.model_validate(
         {
@@ -1395,7 +1214,7 @@ def test_build_request_body_replays_tool_reasoning_natively(
         }
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assistant = array_payload(body["messages"])[0]
     assert object_payload(assistant)["content"] == ""
@@ -1424,9 +1243,9 @@ async def test_tool_only_history_sends_empty_reasoning_content_on_wire(
         patch("httpx.AsyncClient"),
     ):
         provider = create_opencode_provider(
-            provider_id,
-            _config(),
-            immediate_admission(provider_name=provider_id),
+            opencode_config(),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
         )
     request = MessagesRequest.model_validate(
         {
@@ -1457,11 +1276,11 @@ async def test_tool_only_history_sends_empty_reasoning_content_on_wire(
         }
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
     wire = await capture_openai_chat_wire_body(
         prepare_history(
             body,
-            ReplayOrigin(provider._opencode_profile.provider_name, "chat", "", "", "m"),
+            ReplayOrigin(provider_id.upper(), "chat", "", "", "m"),
         )
     )
 

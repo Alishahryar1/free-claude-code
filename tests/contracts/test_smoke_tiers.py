@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent
+from free_claude_code.core.anthropic.sse import SSEEvent
 from smoke.lib.e2e import assert_native_thinking_stream
 from smoke.lib.outcomes import classify_outcome, is_upstream_unavailable_text
 from smoke.lib.report_summary import format_summary, summarize_reports
@@ -21,7 +21,7 @@ def test_smoke_report_summary_counts_regression_classes(tmp_path: Path) -> None:
             {"classification": "upstream_unavailable"},
         ]
     }
-    (tmp_path / "report-one.json").write_text(json.dumps(report), encoding="utf-8")
+    _ = (tmp_path / "report-one.json").write_text(json.dumps(report), encoding="utf-8")
 
     summary = summarize_reports(tmp_path)
 

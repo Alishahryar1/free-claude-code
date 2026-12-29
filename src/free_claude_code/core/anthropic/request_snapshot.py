@@ -1,6 +1,6 @@
 """Trace-safe snapshots of Anthropic protocol requests."""
 
-from free_claude_code.core.trace import sanitize_trace_value
+from free_claude_code.core.trace import sanitize_trace_fields
 
 from .models import MessagesRequest, NativeTokenCountRequest, TokenCountRequest
 
@@ -29,5 +29,4 @@ def anthropic_request_snapshot(
         )
         if key in data and data[key] is not None
     }
-    sanitized = sanitize_trace_value(snapshot)
-    return sanitized if isinstance(sanitized, dict) else {}
+    return sanitize_trace_fields(snapshot)

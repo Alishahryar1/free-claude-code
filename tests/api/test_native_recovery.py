@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import override
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from starlette.types import Message
 
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
@@ -21,11 +22,11 @@ from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
 )
+from tests.api.asgi_support import http_scope
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_native_token_count import count_body
-from tests.api.test_request_lifetime import _http_scope
+from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.support import without_empty_reasoning
-from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import decode_object, object_payload
 
@@ -40,7 +41,7 @@ async def test_native_fallback_tries_other_model_during_primary_cooldown(
 ) -> None:
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         model = decode_object(request.content)["model"]
         calls.append(model)
         if model == "primary":
@@ -60,7 +61,7 @@ async def test_native_fallback_tries_other_model_during_primary_cooldown(
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                content=_sse(*_events()),
+                content=messages_sse(*messages_events()),
             )
         return httpx.Response(
             200,
@@ -72,13 +73,13 @@ async def test_native_fallback_tries_other_model_during_primary_cooldown(
             },
         )
 
-    upstream = provider(handle)
-    upstream._admission = ProviderAdmissionController(
+    controller = ProviderAdmissionController(
         provider_name="native-recovery-test",
         rate_limit=1_000_000,
         max_attempts=max_attempts,
         jitter=0,
     )
+    upstream = provider(handle, admission=controller)
     app = create_test_app(
         Settings(
             MODEL="anthropic/primary",
@@ -112,11 +113,11 @@ def test_only_leading_pings_then_all_candidates_fail_returns_json_error() -> Non
     calls = []
     wires = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(decode_object(request.content)["model"])
         wire = Wire(
             [
-                _sse(
+                messages_sse(
                     {"type": "ping"},
                     {
                         "type": "error",
@@ -147,7 +148,7 @@ def test_only_leading_pings_then_all_candidates_fail_returns_json_error() -> Non
     assert "upstream-evidence" in response.text
     assert calls == ["primary", "primary", "backup", "backup"]
     assert all(wire.closed for wire in wires)
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 @pytest.mark.asyncio
@@ -162,20 +163,20 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         closed = False
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             entered.set()
-            yield _sse({"type": "ping"})
+            yield messages_sse({"type": "ping"})
             if disconnect:
                 await asyncio.Event().wait()
             raise httpx.ReadTimeout("No message started")
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             self.closed = True
 
     wires = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         wire = Pings()
         wires.append(wire)
@@ -183,8 +184,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
 
-    p = provider(handle)
-    p._admission = ProviderAdmissionController(
+    controller = ProviderAdmissionController(
         provider_name="native-recovery-test",
         rate_limit=1_000_000,
         rate_window=1.0,
@@ -194,6 +194,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         max_delay=0.0,
         jitter=0.0,
     )
+    p = provider(handle, admission=controller)
     app = create_test_app(
         Settings(
             MODEL="anthropic/primary",
@@ -205,12 +206,12 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
     try:
         if disconnect:
             body = json.dumps(native_body(True)).encode()
-            scope = _http_scope()
+            scope = http_scope()
             scope["headers"] = [(b"content-type", b"application/json")]
             sent = []
             pending = True
 
-            async def receive():
+            async def receive() -> Message:
                 nonlocal pending
                 if pending:
                     pending = False
@@ -218,7 +219,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
                 await entered.wait()
                 return {"type": "http.disconnect"}
 
-            async def send(message: Message):
+            async def send(message: Message) -> None:
                 sent.append(message)
 
             await asyncio.wait_for(app(scope, receive, send), 2)
@@ -237,12 +238,12 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         assert len(calls) == (1 if disconnect else 4)
         assert len(wires) == len(calls)
         assert all(wire.closed for wire in wires)
-        assert manager._current.active_leases == 0
+        assert manager.active_leases_by_generation() == {}
         # With concurrency one, a new operation can finish only if the old permit was released.
         with bind_stream_delivery(StreamDeliveryState()):
-            execution = p._admission.start_execution()
+            execution = controller.start_execution()
 
-        async def next_call():
+        async def next_call() -> str:
             return "released"
 
         assert (
@@ -265,17 +266,19 @@ def test_count_generate_and_continue_native_tool_history_with_recovery() -> None
         "tool_use_id": "srvtoolu_new",
         "content": {"payload": "hosted tool response " * 30},
     }
-    events = _events(stop="pause_turn")
+    events = messages_events(stop="pause_turn")
     events[1]["content_block"] = result_block
     del events[2]
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         sent.append(body)
         if len(sent) == 1:
-            wire = Wire([_sse({"type": "ping"}), httpx.ReadError("retry before start")])
-        elif body.get("stream"):
-            wire = Wire([_sse({"type": "ping"}, *events)])
+            wire = Wire(
+                [messages_sse({"type": "ping"}), httpx.ReadError("retry before start")]
+            )
+        elif body.get("stream") is True:
+            wire = Wire([messages_sse({"type": "ping"}, *events)])
         else:
             return httpx.Response(
                 200,
@@ -340,4 +343,4 @@ def test_count_generate_and_continue_native_tool_history_with_recovery() -> None
         {**body, "model": "primary"},
         {**continuation, "model": "primary"},
     ]
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}

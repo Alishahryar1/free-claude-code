@@ -4,17 +4,18 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import Never
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from aiohttp.web import AppRunner
+from aiohttp.web import AppRunner, TCPSite
 
 from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
 )
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.providers.openai_codex import auth as openai_auth
 from free_claude_code.providers.openai_codex import login as openai_login
 from free_claude_code.providers.openai_codex.auth import (
@@ -22,6 +23,7 @@ from free_claude_code.providers.openai_codex.auth import (
     OpenAIReconnectRequired,
 )
 from free_claude_code.providers.openai_codex.login import BrowserAuthorization
+from tests.providers.support import wait_for_login
 from tests.wire_payload import decode_object, object_payload
 
 
@@ -62,17 +64,19 @@ def test_saved_connection_inspection_has_no_client_or_write_side_effects(
     path = tmp_path / "openai.json"
     monkeypatch.setattr(openai_auth, "openai_auth_path", lambda: path)
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("saved inspection must not construct an HTTP client")
 
     monkeypatch.setattr(openai_auth.httpx, "AsyncClient", forbidden)
     assert openai_auth.saved_connection_state() == "disconnected"
     assert not path.exists()
-    path.write_text(json.dumps(_credential_document(expires_at=1)), encoding="utf-8")
+    _ = path.write_text(
+        json.dumps(_credential_document(expires_at=1)), encoding="utf-8"
+    )
     before = path.read_bytes()
     assert openai_auth.saved_connection_state() == "connected"
     assert path.read_bytes() == before
-    path.write_text('{"private":"not credentials"}', encoding="utf-8")
+    _ = path.write_text('{"private":"not credentials"}', encoding="utf-8")
     assert openai_auth.saved_connection_state() == "unavailable"
 
 
@@ -82,7 +86,7 @@ async def test_auth_manager_refreshes_atomically_without_exposing_tokens(
 ) -> None:
     credential_path = tmp_path / "auth" / "openai.json"
     credential_path.parent.mkdir()
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=1)),
         encoding="utf-8",
     )
@@ -134,7 +138,7 @@ async def test_refresh_is_deduplicated_across_auth_managers(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=1)),
         encoding="utf-8",
     )
@@ -173,7 +177,7 @@ async def test_permanent_refresh_failure_requires_reconnect_and_deletes_file(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=1)),
         encoding="utf-8",
     )
@@ -208,7 +212,7 @@ async def test_proactive_transient_refresh_failure_preserves_unauthorized_recove
 ) -> None:
     credential_path = tmp_path / "openai.json"
     document = _credential_document(expires_at=1)
-    credential_path.write_text(json.dumps(document), encoding="utf-8")
+    _ = credential_path.write_text(json.dumps(document), encoding="utf-8")
     current_access = _jwt({"exp": 1})
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -236,7 +240,7 @@ async def test_unauthorized_recovery_retries_one_transient_refresh(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=4_000_000_000)),
         encoding="utf-8",
     )
@@ -276,7 +280,7 @@ async def test_disconnect_revokes_refresh_token_and_always_deletes_credentials(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=4_000_000_000)),
         encoding="utf-8",
     )
@@ -315,7 +319,7 @@ async def test_browser_authorization_validates_state_and_returns_pkce_grant(
     callback_hosts: list[str] = []
     tcp_site = openai_login.web.TCPSite
 
-    def recording_site(runner: AppRunner, host: str, port: int):
+    def recording_site(runner: AppRunner, host: str, port: int) -> TCPSite:
         callback_hosts.append(host)
         return tcp_site(runner, host, port)
 
@@ -341,9 +345,9 @@ async def test_browser_authorization_validates_state_and_returns_pkce_grant(
     assert response.status_code == 200
     assert grant.code == "authorization_code"
     assert grant.redirect_uri == redirect_uri
-    assert grant.code_verifier
+    assert grant.code_verifier != ""
     assert urlparse(redirect_uri).hostname == "localhost"
-    assert callback_hosts and set(callback_hosts) == {"localhost"}
+    assert len(callback_hosts) > 0 and set(callback_hosts) == {"localhost"}
     assert query["code_challenge_method"] == ["S256"]
     assert query["originator"] == ["codex_cli_rs"]
     assert "window.close()" in response.text
@@ -363,7 +367,7 @@ async def test_auth_manager_rejects_invalid_credential_schema_without_crashing(
     document: object,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(json.dumps(document), encoding="utf-8")
+    _ = credential_path.write_text(json.dumps(document), encoding="utf-8")
     client = httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: pytest.fail(f"unexpected request: {request.url}")
@@ -386,12 +390,22 @@ async def test_auth_manager_rejects_invalid_credential_schema_without_crashing(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {
+            "email": "device@example.com",
+            "https://api.openai.com/profile": {"email": "other@example.com"},
+        },
+        {"https://api.openai.com/profile": {"email": "device@example.com"}},
+    ],
+)
 async def test_device_login_persists_account_and_reports_only_safe_state(
-    tmp_path: Path,
+    tmp_path: Path, claims: JsonObject
 ) -> None:
     id_token = _jwt(
         {
-            "email": "device@example.com",
+            **claims,
             "https://api.openai.com/auth": {
                 "chatgpt_account_id": "account_device",
             },
@@ -445,9 +459,7 @@ async def test_device_login_persists_account_and_reports_only_safe_state(
         pending = await manager.start_login(ConnectedAccountLoginMode.DEVICE)
         assert pending.state == "connecting"
         assert pending.user_code == "ABCD-EFGH"
-        login = manager._login_task
-        assert login is not None
-        await asyncio.wait_for(login, timeout=5)
+        await wait_for_login(manager)
         status = manager.status()
 
         assert status.state == "connected"
@@ -477,9 +489,15 @@ async def test_close_waits_for_pending_login_resource_cleanup(
 
         def __init__(self) -> None:
             self.closed = False
+            self.waiting = asyncio.Event()
+            self.finished = asyncio.Event()
 
-        async def wait(self):
-            await asyncio.Event().wait()
+        async def wait(self) -> None:
+            self.waiting.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.finished.set()
 
         async def close(self) -> None:
             self.closed = True
@@ -502,12 +520,10 @@ async def test_close_waits_for_pending_login_resource_cleanup(
     )
 
     await manager.start_login(ConnectedAccountLoginMode.BROWSER)
-    task = manager._login_task
-    assert task is not None
-
+    await asyncio.wait_for(browser.waiting.wait(), 2)
     await manager.close()
 
-    assert task.done()
+    assert browser.finished.is_set()
     assert browser.closed is True
     with pytest.raises(OpenAIReconnectRequired, match="shutting down"):
         await manager.access()

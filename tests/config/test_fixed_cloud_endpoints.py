@@ -45,7 +45,7 @@ def test_admin_exposes_only_resource_region_and_local_base_urls() -> None:
         object_payload(field)["key"]
         for field in array_payload(response_object(response)["fields"])
     }
-    assert not keys.intersection(
+    assert keys.isdisjoint(
         {
             "TOKENROUTER_BASE_URL",
             "NARAROUTE_BASE_URL",

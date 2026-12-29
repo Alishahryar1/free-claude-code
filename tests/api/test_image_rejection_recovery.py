@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
@@ -129,7 +130,9 @@ def sent_parts(request: httpx2.Request) -> list[JsonObject]:
     ]
 
 
-def nim_app(reply: Callable[[httpx2.Request], httpx2.Response]):
+def nim_app(
+    reply: Callable[[httpx2.Request], httpx2.Response],
+) -> tuple[NvidiaNimProvider, FastAPI]:
     client = AsyncOpenAI(
         api_key="upstream-key",
         base_url=NVIDIA_NIM_DEFAULT_BASE,
@@ -164,7 +167,9 @@ def note_sent(request: httpx2.Request) -> bool:
     return {"type": "text", "text": NOTE} in sent_parts(request)
 
 
-def text_only_upstream(requests: list[httpx2.Request], *, in_stream: bool):
+def text_only_upstream(
+    requests: list[httpx2.Request], *, in_stream: bool
+) -> Callable[[httpx2.Request], httpx2.Response]:
     def reply(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if image_sent(request):

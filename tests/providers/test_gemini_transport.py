@@ -1,7 +1,7 @@
 """Direct Gemini ingress through the real upstream transport adapters."""
 
 import json
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import httpx
@@ -9,12 +9,9 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from free_claude_code.application.response_collection import collected_frames
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.gemini.replay import decode_bundle
-from free_claude_code.core.gemini.response import GeminiResponseAccumulator
 from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.reasoning import ReasoningPolicy
@@ -22,7 +19,6 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
-from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     OpenAIChatTransport,
@@ -30,29 +26,27 @@ from free_claude_code.providers.openai_chat import (
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
-from tests.providers.support import immediate_admission
-from tests.providers.test_anthropic_messages_transport import (
+from tests.provider_calls import provider_call
+from tests.providers.chat_support import make_chat_transport
+from tests.providers.gemini_support import (
+    chat_response,
+    collect,
+    gemini_content,
+    gemini_parts,
+    gemini_request,
+    gemini_thought_text,
+    vertex_behavior,
+)
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import (
     Endpoint,
+    messages_events,
+    messages_sse,
+    messages_transport,
 )
-from tests.providers.test_anthropic_messages_transport import (
-    _events as messages_events,
-)
-from tests.providers.test_anthropic_messages_transport import (
-    _sse as messages_sse,
-)
-from tests.providers.test_anthropic_messages_transport import (
-    _transport as messages_transport,
-)
-from tests.providers.test_history_transports import _events_for, _harness
+from tests.providers.responses_support import responses_sse, responses_transport
+from tests.providers.support import immediate_admission
 from tests.providers.test_native_tool_arguments import tool_events
-from tests.providers.test_openai_chat_transport import _transport
-from tests.providers.test_openai_responses_transport import (
-    _sse as responses_sse,
-)
-from tests.providers.test_openai_responses_transport import (
-    _transport as responses_transport,
-)
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -60,46 +54,6 @@ from tests.wire_payload import (
     object_payload,
     string_payload,
 )
-
-
-def gemini_request(**values: object):
-    return GeminiRequest.model_validate(
-        {"model": "model", "contents": [{"parts": [{"text": "hello"}]}], **values}
-    )
-
-
-def chat_response(
-    deltas: list[JsonObject],
-    *,
-    finish: str | None = "stop",
-    usage: JsonObject | None = None,
-):
-    chunks: list[JsonObject] = [
-        {
-            "id": "upstream",
-            "object": "chat.completion.chunk",
-            "created": 1,
-            "model": "model",
-            "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-        }
-        for delta in deltas
-    ]
-    chunks.append(
-        {
-            "id": "upstream",
-            "object": "chat.completion.chunk",
-            "created": 1,
-            "model": "model",
-            "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
-            **({"usage": usage} if usage is not None else {}),
-        }
-    )
-    return httpx2.Response(
-        200,
-        headers={"content-type": "text/event-stream"},
-        text="".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
-        + "data: [DONE]\n\n",
-    )
 
 
 def gemini_stream(
@@ -114,40 +68,22 @@ def gemini_stream(
     if isinstance(transport, AnthropicMessagesTransport):
         return transport.stream_gemini(
             request,
+            provider_call("public", request_id=request_id, reasoning=reasoning),
             endpoint_context=Endpoint(),
-            request_id=request_id,
-            response_model="public",
-            reasoning=reasoning,
         )
     return transport.stream_gemini(
         request,
-        input_tokens=0,
-        request_id=request_id,
-        response_model="public",
-        reasoning=reasoning,
+        provider_call(
+            "public", request_id=request_id, reasoning=reasoning, input_tokens=0
+        ),
     )
-
-
-async def collect_frames(stream: AsyncIterable[str | bytes | memoryview]):
-    aggregate = GeminiResponseAccumulator()
-    chunks: list[str] = []
-    async for frame in stream:
-        assert isinstance(frame, str)
-        chunks.append(frame)
-    for event in parse_sse_text("".join(chunks)):
-        aggregate.feed(event.data)
-    return aggregate.result(), chunks
-
-
-async def collect(stream: AsyncIterator[StreamOutput]):
-    return await collect_frames(collected_frames(stream, protocol="gemini"))
 
 
 @pytest.mark.asyncio
 async def test_chat_gemini_stream_preserves_text_identity_and_reported_usage() -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response(
             [{"content": "hello "}, {"content": "world"}],
@@ -166,10 +102,12 @@ async def test_chat_gemini_stream_preserves_text_identity_and_reported_usage() -
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         value, chunks = await collect(
-            _transport(client).stream_gemini(gemini_request(), response_model="public")
+            make_chat_transport(client).stream_gemini(
+                gemini_request(), provider_call("public")
+            )
         )
     assert value["modelVersion"] == "public"
-    assert value["candidates"][0]["content"]["parts"] == [{"text": "hello world"}]
+    assert gemini_parts(value) == [{"text": "hello world"}]
     assert value["usageMetadata"] == {
         "promptTokenCount": 4,
         "candidatesTokenCount": 5,
@@ -187,7 +125,7 @@ async def test_chat_gemini_stream_preserves_text_identity_and_reported_usage() -
 async def test_chat_gemini_never_releases_invalid_executable_arguments(
     arguments: str,
 ) -> None:
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {
@@ -212,7 +150,9 @@ async def test_chat_gemini_never_releases_invalid_executable_arguments(
     ) as client:
         request = gemini_request(tools=[{"functionDeclarations": [{"name": "read"}]}])
         with pytest.raises(ExecutionFailure):
-            async for chunk in _transport(client).stream_gemini(request):
+            async for chunk in make_chat_transport(client).stream_gemini(
+                request, provider_call(request.model)
+            ):
                 assert "functionCall" not in "".join(chunk.frames)
 
 
@@ -220,7 +160,7 @@ async def test_chat_gemini_never_releases_invalid_executable_arguments(
 async def test_messages_gemini_text_and_native_thinking_replay() -> None:
     sent = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         sent.append(decode_object(request.content))
         events = messages_events()
         events[1:1] = [
@@ -250,13 +190,13 @@ async def test_messages_gemini_text_and_native_thinking_replay() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
         value, _ = await collect(
             messages_transport(client).stream_gemini(
-                gemini_request(), endpoint_context=Endpoint(), response_model="public"
+                gemini_request(), provider_call("public"), endpoint_context=Endpoint()
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert parts[0] == {"text": "hello"}
     assert not any(part.get("thought") for part in parts)
-    bundle = decode_bundle(parts[-1]["thoughtSignature"])
+    bundle = decode_bundle(string_payload(parts[-1]["thoughtSignature"]))
     assert bundle is not None
     assert bundle.records[0].native == {
         "type": "thinking",
@@ -292,7 +232,7 @@ async def test_responses_gemini_text_complete_call_and_late_reasoning_replay() -
         "arguments": '{"path":"a"}',
     }
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return httpx2.Response(
             200,
@@ -335,18 +275,20 @@ async def test_responses_gemini_text_complete_call_and_late_reasoning_replay() -
         value, _ = await collect(
             responses_transport(client).stream_gemini(
                 request,
-                input_tokens=20,
-                request_id="test",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="test",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=20,
+                ),
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert [part for part in parts if "text" in part] == [{"text": "answer"}]
     assert [part["functionCall"] for part in parts if "functionCall" in part] == [
         {"id": "call-one", "name": "read", "args": {"path": "a"}}
     ]
-    bundle = decode_bundle(parts[-1]["thoughtSignature"])
+    bundle = decode_bundle(string_payload(parts[-1]["thoughtSignature"]))
     assert bundle is not None and bundle.records[0].native == reasoning
     assert "usageMetadata" not in value
     assert object_array(sent[0]["input"])[0]["role"] == "user"
@@ -376,7 +318,7 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
         "id": "rs_ordinary",
         "summary": [{"type": "summary_text", "text": "Independent"}],
     }
-    response = deepcopy(object_payload(_events_for("responses")[-1]["response"]))
+    response = deepcopy(object_payload(events_for("responses")[-1]["response"]))
     response.update(output=[first, ordinary, second], usage=None)
     if terminal == "response.incomplete":
         response.update(
@@ -391,16 +333,22 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
             {"type": "response.output_item.done", "output_index": 0, "item": first}
         )
     events.append({"type": terminal, "response": response})
-    async with _harness("responses", lambda _: (200, events)) as (_, bodies, adapter):
+    async with history_harness("responses", lambda _: (200, events)) as (
+        _,
+        bodies,
+        adapter,
+    ):
 
-        async def send(request: GeminiRequest):
+        async def send(request: GeminiRequest) -> tuple[JsonObject, list[str]]:
             return await collect(
                 adapter.stream_gemini(
                     request,
-                    input_tokens=0,
-                    request_id="ordered-replay",
-                    response_model="public",
-                    reasoning=ReasoningPolicy.provider_default(),
+                    provider_call(
+                        "public",
+                        request_id="ordered-replay",
+                        reasoning=ReasoningPolicy.provider_default(),
+                        input_tokens=0,
+                    ),
                 )
             )
 
@@ -409,13 +357,15 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
                 generationConfig={"thinkingConfig": {"includeThoughts": visible}}
             )
         )
-        content = value["candidates"][0]["content"]
-        bundle = decode_bundle(content["parts"][-1]["thoughtSignature"])
+        content = gemini_content(value)
+        bundle = decode_bundle(
+            string_payload(gemini_parts(value)[-1]["thoughtSignature"])
+        )
         assert bundle is not None
         assert [record.native for record in bundle.records] == [first, second]
         if visible:
             assert (
-                "".join(p.get("text", "") for p in content["parts"] if p.get("thought"))
+                gemini_thought_text(object_array(content["parts"]))
                 == "BetaIndependentAlpha"
             )
             assert bundle.protected_echo == ((1, 0, 4), (0, 15, 20))
@@ -428,13 +378,13 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
     native = [
         item
         for item in object_array(bodies[-1]["input"])
-        if item.get("encrypted_content")
+        if bool(item.get("encrypted_content"))
     ]
     assert native == [first, second]
     unsigned = [
         item
         for item in object_array(bodies[-1]["input"])
-        if item.get("type") == "reasoning" and not item.get("encrypted_content")
+        if item.get("type") == "reasoning" and not bool(item.get("encrypted_content"))
     ]
     assert "".join(
         text for item in unsigned for text, _ in readable_reasoning(item)
@@ -463,7 +413,7 @@ async def test_responses_gemini_usage_accounts_for_terminal_only_reasoning(
     }
     if kind == "protected":
         item["encrypted_content"] = "cipher"
-    response = deepcopy(object_payload(_events_for("responses")[-1]["response"]))
+    response = deepcopy(object_payload(events_for("responses")[-1]["response"]))
     response.update(
         output=[] if kind == "none" else [item],
         usage={"input_tokens": 10, "output_tokens": 20, "total_tokens": 30},
@@ -472,7 +422,7 @@ async def test_responses_gemini_usage_accounts_for_terminal_only_reasoning(
         object_payload(response["usage"])["output_tokens_details"] = {
             "reasoning_tokens": breakdown
         }
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda _: (200, [{"type": "response.completed", "response": response}]),
     ) as (_, _, adapter):
@@ -481,10 +431,12 @@ async def test_responses_gemini_usage_accounts_for_terminal_only_reasoning(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
                 ),
-                input_tokens=0,
-                request_id="terminal-usage",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="terminal-usage",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             )
         )
     assert value["usageMetadata"] == {
@@ -503,7 +455,7 @@ async def test_google_replay_survives_client_replacement_and_preserves_edited_ar
     sent = []
     opaque = {"google": {"thought_signature": "native-signed-bytes"}}
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         if len(sent) > 1:
             return chat_response([{"content": "continued"}])
@@ -529,7 +481,7 @@ async def test_google_replay_survives_client_replacement_and_preserves_edited_ar
             )
         return chat_response([{"content": "answer", "extra_content": opaque}])
 
-    async def execute(request: GeminiRequest, key: str):
+    async def execute(request: GeminiRequest, key: str) -> JsonObject:
         async with AsyncOpenAI(
             api_key=key,
             base_url="https://provider.invalid/v1",
@@ -539,27 +491,32 @@ async def test_google_replay_survives_client_replacement_and_preserves_edited_ar
             transport = OpenAIChatTransport(
                 client=client,
                 admission=immediate_admission(),
-                behavior=GoogleChatBehavior(GOOGLE_PROFILE),
+                behavior=vertex_behavior(),
                 read_timeout_s=2,
                 log_raw_sse_events=False,
                 log_api_error_tracebacks=False,
             )
-            return (await collect(transport.stream_gemini(request)))[0]
+            return (
+                await collect(
+                    transport.stream_gemini(request, provider_call(request.model))
+                )
+            )[0]
 
     tools = [{"functionDeclarations": [{"name": "read"}]}]
     value = await execute(gemini_request(tools=tools), "first-account")
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     # Real clients relocate a late signature to an earlier content part.
     signature = parts.pop()["thoughtSignature"]
     parts[0]["thoughtSignature"] = signature
     if tool_call:
-        parts[0]["functionCall"]["args"] = {"path": "edited"}
+        call = object_payload(parts[0]["functionCall"])
+        call["args"] = {"path": "edited"}
         followup = {
             "role": "model",
             "parts": [
                 {
                     "functionResponse": {
-                        "id": parts[0]["functionCall"]["id"],
+                        "id": call["id"],
                         "name": "read",
                         "response": {"output": "result"},
                     }
@@ -630,7 +587,7 @@ async def test_fragmented_tools_require_object_json_without_schema_coercion(
         ]
     )
     chunks = []
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments)), max_attempts=1
     ) as (_, bodies, transport):
         stream = gemini_stream(transport, request, request_id="fragmented")
@@ -638,7 +595,7 @@ async def test_fragmented_tools_require_object_json_without_schema_coercion(
             result, chunks = await collect(stream)
             calls = [
                 part["functionCall"]
-                for part in result["candidates"][0]["content"]["parts"]
+                for part in gemini_parts(result)
                 if "functionCall" in part
             ]
             assert calls == [
@@ -659,7 +616,7 @@ async def test_fragmented_tools_require_object_json_without_schema_coercion(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])
 async def test_unknown_upstream_function_is_rejected(protocol: str) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, "{}")), max_attempts=1
     ) as (_, bodies, transport):
         with pytest.raises(ExecutionFailure, match="undeclared"):

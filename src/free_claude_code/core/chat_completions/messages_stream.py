@@ -3,9 +3,17 @@
 from collections.abc import Mapping
 from uuid import uuid4
 
+from free_claude_code.core.text import text_or
+
 from ..anthropic.native_stream import NativeMessagesStreamState
 from ..history_replay import ReplayOrigin, ReplayRecord, encode_replay
-from ..json_types import JsonObject, JsonValue, json_object, json_text
+from ..json_types import (
+    JsonObject,
+    JsonValue,
+    json_object,
+    json_object_or_empty,
+    json_text,
+)
 from .response import ChatOutput, chat_failure
 
 
@@ -45,30 +53,30 @@ class ChatMessagesStream:
         if event_type == "message_start":
             if self._output.include_usage:
                 message = json_object(data["message"])
-                self._usage.update(json_object(message.get("usage") or {}))
+                self._usage.update(json_object_or_empty(message.get("usage")))
             return self._output.start()
         if event_type == "message_delta":
             if self._output.include_usage:
-                self._usage.update(json_object(data.get("usage") or {}))
+                self._usage.update(json_object_or_empty(data.get("usage")))
         elif event_type == "content_block_start":
             content = json_object(data["content_block"])
             kind = json_text(content["type"])
             if kind not in {"text", "thinking", "redacted_thinking", "tool_use"}:
                 raise chat_failure(f"Chat cannot represent Messages block {kind}")
             if kind == "text":
-                if content.get("citations"):
+                if bool(content.get("citations")):
                     raise chat_failure(
                         "Chat cannot represent native Messages citations"
                     )
                 return (
                     self._output.text(json_text(content["text"]))
-                    if json_text(content["text"])
+                    if json_text(content["text"]) != ""
                     else []
                 )
             if (
                 kind == "thinking"
                 and self._include_thoughts
-                and json_text(content["thinking"])
+                and json_text(content["thinking"]) != ""
             ):
                 return self._output.thought(
                     json_text(content["thinking"]), source=f"rs_{data['index']}"
@@ -85,6 +93,14 @@ class ChatMessagesStream:
                 raise chat_failure("Chat cannot represent native Messages citations")
         if block is not None:
             if block.body["type"] in {"thinking", "redacted_thinking"}:
+                # Unsigned thinking with no other fields was already streamed and
+                # has no state to replay.
+                if not bool(block.body.get("signature")) and set(block.body) <= {
+                    "type",
+                    "thinking",
+                    "signature",
+                }:
+                    return []
                 return self._output.replay(
                     encode_replay(ReplayRecord(self._origin, block.body)),
                     source=f"rs_{data['index']}",
@@ -108,7 +124,7 @@ class ChatMessagesStream:
                 "tool_use": "tool_calls",
                 "max_tokens": "length",
                 "refusal": "content_filter",
-            }.get(self._state.stop_reason or "")
+            }.get(text_or(self._state.stop_reason, ""))
             if reason is None:
                 raise chat_failure(
                     f"Chat cannot represent Messages stop reason {self._state.stop_reason}"

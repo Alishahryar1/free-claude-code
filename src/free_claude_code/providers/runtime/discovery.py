@@ -34,12 +34,13 @@ def safe_discovery_failure_message(value: object) -> str:
     if isinstance(value, str) and (
         value in _FAILURE_MESSAGES.values()
         or re.fullmatch(r"The model-list request returned HTTP [1-5][0-9]{2}\.", value)
+        is not None
     ):
         return value
     return _FAILURE_MESSAGES["unknown"]
 
 
-def _provider_query_failure_reason(exc: BaseException) -> str:
+def provider_query_failure_reason(exc: BaseException) -> str:
     """Classify the transport cause without copying upstream text or URLs."""
     import openai
 
@@ -56,7 +57,11 @@ def _provider_query_failure_reason(exc: BaseException) -> str:
         else:
             # HTTPCore hides transport context with `raise exc from None`.
             # It still carries the DNS/TLS cause needed for this classification.
-            current = current.__cause__ or current.__context__
+            current = (
+                current.__cause__
+                if current.__cause__ is not None
+                else current.__context__
+            )
     # The SDK often wraps a more useful transport or OS error.
     for error in reversed(chain):
         if isinstance(error, (httpx.ProxyError, httpx2.ProxyError)):
@@ -143,9 +148,8 @@ def is_optional_local_provider(settings: Settings, provider_id: str) -> bool:
         descriptor is not None
         and descriptor.local
         and provider_id not in referenced_provider_ids(settings)
-        # Validation retains explicitly supplied fields, even default-valued URLs.
-        and descriptor.base_url_attr not in settings.model_fields_set
-        and not (descriptor.proxy_attr and getattr(settings, descriptor.proxy_attr))
+        and settings.providers[provider_id].base_url is None
+        and settings.providers[provider_id].proxy is None
     )
 
 

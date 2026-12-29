@@ -1,10 +1,6 @@
 import pytest
 
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin, decode_replay
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses.provider_stream import (
@@ -12,10 +8,11 @@ from free_claude_code.core.openai_responses.provider_stream import (
     ResponsesStreamFailure,
 )
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
+from tests.stream_contracts import assert_anthropic_stream_contract, thinking_content
 from tests.wire_payload import object_payload, string_payload
 
 
-def _terminal_usage(usage: dict[str, object]) -> JsonObject:
+def _terminal_usage(usage: JsonObject) -> JsonObject:
     stream = ResponsesProviderStream(
         origin=ReplayOrigin("test", "responses", "", "", "m"),
         message_id="msg_test",
@@ -241,8 +238,8 @@ def test_responses_provider_stream_preserves_reasoning_tools_usage_and_ids() -> 
     ],
 )
 def test_responses_provider_stream_preserves_trustworthy_cache_partitions(
-    details: dict[str, object],
-    expected: dict[str, object],
+    details: JsonObject,
+    expected: JsonObject,
 ) -> None:
     assert (
         _terminal_usage(
@@ -312,7 +309,7 @@ def test_responses_provider_stream_surfaces_failed_event() -> None:
     )
 
     with pytest.raises(ResponsesStreamFailure, match="capacity") as exc_info:
-        stream.feed(
+        _ = stream.feed(
             "response.failed",
             {
                 "response": {

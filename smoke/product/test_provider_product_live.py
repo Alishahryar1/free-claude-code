@@ -1,17 +1,14 @@
 import time
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
 
 import httpx
 import pytest
 
 from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config.reasoning import ReasoningPreference
-from free_claude_code.core.anthropic.stream_contracts import (
-    SSEEvent,
-    parse_sse_lines,
-)
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_lines
 from free_claude_code.core.history_replay import decode_replay, is_replay
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from smoke.lib.config import ProviderModel, SmokeConfig
 from smoke.lib.e2e import (
     ConversationDriver,
@@ -20,6 +17,7 @@ from smoke.lib.e2e import (
     assert_native_thinking_stream,
     assert_product_stream,
     echo_tool_schema,
+    server_for_provider,
     tool_use_blocks,
 )
 from smoke.lib.http import collect_message_stream, conversation_headers
@@ -28,14 +26,19 @@ from smoke.lib.skips import (
     skip_if_upstream_unavailable_events,
     skip_if_upstream_unavailable_exception,
 )
-from tests.wire_payload import object_array, object_payload, response_object
+from tests.wire_payload import (
+    object_array,
+    object_payload,
+    response_object,
+    string_payload,
+)
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("providers")]
 
 
 def test_provider_matrix_presence_e2e(smoke_config: SmokeConfig) -> None:
     models = ProviderMatrixDriver(smoke_config).provider_smoke_models()
-    assert models or smoke_config.provider_matrix == frozenset()
+    assert len(models) > 0 or smoke_config.provider_matrix == frozenset()
 
 
 def test_model_mapping_matrix_e2e(smoke_config: SmokeConfig) -> None:
@@ -49,8 +52,8 @@ def test_model_mapping_matrix_e2e(smoke_config: SmokeConfig) -> None:
         "MODEL_HAIKU",
     }
     for model in models:
-        assert model.provider
-        assert model.model_name
+        assert model.provider != ""
+        assert model.model_name != ""
 
 
 def test_provider_text_multiturn_e2e(
@@ -141,7 +144,7 @@ def test_mistral_native_reasoning_model_e2e(smoke_config: SmokeConfig) -> None:
         "thinking": {"type": "adaptive"},
     }
     try:
-        with _server_for_provider(
+        with server_for_provider(
             smoke_config, provider_model, "mistral-native-reasoning"
         ) as server:
             events = collect_message_stream(server, payload, smoke_config)
@@ -242,8 +245,8 @@ def test_provider_error_e2e(smoke_config: SmokeConfig) -> None:
     assert response.headers["x-should-retry"] == "false"
     payload = response_object(response)
     assert payload["type"] == "error"
-    assert object_payload(payload["error"])["type"]
-    assert object_payload(payload["error"])["message"]
+    assert string_payload(object_payload(payload["error"])["type"]) != ""
+    assert string_payload(object_payload(payload["error"])["message"]) != ""
     assert payload["request_id"] == response.headers["request-id"]
 
 
@@ -252,7 +255,7 @@ def test_provider_codex_responses_text_e2e(
 ) -> None:
     try:
         with (
-            _server_for_provider(
+            server_for_provider(
                 smoke_config, provider_model, "codex-responses"
             ) as server,
             httpx.stream(
@@ -287,7 +290,7 @@ def test_openrouter_native_e2e(smoke_config: SmokeConfig) -> None:
         for model in ProviderMatrixDriver(smoke_config).provider_smoke_models()
         if model.provider == "open_router"
     ]
-    if not models:
+    if len(models) == 0:
         pytest.skip("missing_env: open_router is not configured")
 
     provider_model = models[0]
@@ -335,12 +338,10 @@ def _assert_provider_product_stream(events: list[SSEEvent]) -> None:
     assert_product_stream(events)
 
 
-def _tool_use_blocks_or_skip(
-    events: list[SSEEvent], message: str
-) -> list[dict[str, Any]]:
+def _tool_use_blocks_or_skip(events: list[SSEEvent], message: str) -> list[JsonObject]:
     skip_if_upstream_unavailable_events(events)
     blocks = tool_use_blocks(events)
-    assert blocks, message
+    assert len(blocks) > 0, message
     return blocks
 
 
@@ -356,7 +357,7 @@ def _provider_smoke_reasoning_enabled(smoke_config: SmokeConfig) -> bool:
 def _scenario_text_multiturn(
     smoke_config: SmokeConfig, provider_model: ProviderModel
 ) -> None:
-    with _server_for_provider(smoke_config, provider_model, "text") as server:
+    with server_for_provider(smoke_config, provider_model, "text") as server:
         driver = ConversationDriver(server, smoke_config)
         first = driver.ask("Reply with one short sentence.", max_tokens=4096)
         second = driver.ask("Reply with a different short sentence.", max_tokens=4096)
@@ -373,7 +374,7 @@ def _scenario_adaptive_thinking_history(
         "messages": [{"role": "user", "content": "Reply with one short sentence."}],
         "thinking": {"type": "adaptive", "budget_tokens": 1024},
     }
-    with _server_for_provider(smoke_config, provider_model, "adaptive") as server:
+    with server_for_provider(smoke_config, provider_model, "adaptive") as server:
         driver = ConversationDriver(server, smoke_config)
         first = driver.stream(payload)
         second = driver.stream(
@@ -428,7 +429,7 @@ def _scenario_interleaved_history(
         "tools": [echo_tool_schema()],
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(smoke_config, provider_model, "interleaved") as server:
+    with server_for_provider(smoke_config, provider_model, "interleaved") as server:
         turn = ConversationDriver(server, smoke_config).stream(payload)
     _assert_provider_product_stream(turn.events)
 
@@ -474,7 +475,7 @@ def _scenario_tool_use_then_text_in_history(
         ],
         "tools": [echo_tool_schema()],
     }
-    with _server_for_provider(smoke_config, provider_model, "tool-206") as server:
+    with server_for_provider(smoke_config, provider_model, "tool-206") as server:
         turn = ConversationDriver(server, smoke_config).stream(payload)
     _assert_provider_product_stream(turn.events)
 
@@ -492,7 +493,7 @@ def _scenario_tool_result_continuation(
         "tool_choice": {"type": "tool", "name": "echo_smoke"},
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(smoke_config, provider_model, "tool") as server:
+    with server_for_provider(smoke_config, provider_model, "tool") as server:
         driver = ConversationDriver(server, smoke_config)
         first = driver.stream(first_payload)
         tool_uses = _tool_use_blocks_or_skip(
@@ -536,7 +537,7 @@ def _scenario_tool_history_resume(
         "tool_choice": {"type": "tool", "name": "echo_smoke"},
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(
+    with server_for_provider(
         smoke_config, provider_model, "tool-history-resume"
     ) as server:
         driver = ConversationDriver(server, smoke_config)
@@ -586,7 +587,7 @@ def _scenario_gemini_thought_signature_tool_continuation(
         "tool_choice": {"type": "tool", "name": "echo_smoke"},
         "thinking": {"type": "adaptive", "budget_tokens": 1024},
     }
-    with _server_for_provider(
+    with server_for_provider(
         smoke_config, provider_model, "gemini-signature"
     ) as server:
         driver = ConversationDriver(server, smoke_config)
@@ -664,7 +665,7 @@ def _scenario_reasoning_tool_continuation(
         "tools": [echo_tool_schema()],
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(smoke_config, provider_model, "reasoning-tool") as server:
+    with server_for_provider(smoke_config, provider_model, "reasoning-tool") as server:
         turn = ConversationDriver(server, smoke_config).stream(payload)
     _assert_provider_product_stream(turn.events)
 
@@ -673,7 +674,7 @@ def _scenario_disconnect(
     smoke_config: SmokeConfig, provider_model: ProviderModel
 ) -> None:
     headers = conversation_headers()
-    with _server_for_provider(smoke_config, provider_model, "disconnect") as server:
+    with server_for_provider(smoke_config, provider_model, "disconnect") as server:
         with httpx.stream(
             "POST",
             f"{server.base_url}/v1/messages",
@@ -696,30 +697,10 @@ def _scenario_disconnect(
     _assert_provider_product_stream(followup.events)
 
 
-def _server_for_provider(
-    smoke_config: SmokeConfig, provider_model: ProviderModel, name: str
-):
-    return SmokeServerDriver(
-        smoke_config,
-        name=f"product-provider-{provider_model.provider}-{name}",
-        env_overrides={
-            "MODEL": provider_model.full_model,
-            "MESSAGING_PLATFORM": "none",
-            "MODEL_FALLBACKS": "",
-            "REASONING_POLICY": "client",
-            **{f"MODEL_{tier}": "" for tier in ("FABLE", "OPUS", "SONNET", "HAIKU")},
-            **{
-                f"REASONING_{tier}": "inherit"
-                for tier in ("FABLE", "OPUS", "SONNET", "HAIKU")
-            },
-        },
-    ).run()
-
-
 def _openai_auth_headers(smoke_config: SmokeConfig) -> dict[str, str]:
     headers = {"content-type": "application/json"}
     token = smoke_config.settings.proxy_auth_token
-    if token:
+    if token != "":
         headers["authorization"] = f"Bearer {token}"
     return conversation_headers(headers)
 
@@ -737,8 +718,8 @@ def _mistral_cached_reads_with_retry(
     server: RunningServer,
     smoke_config: SmokeConfig,
     headers: dict[str, str],
-    first_payload: dict[str, Any],
-    second_payload: dict[str, Any],
+    first_payload: Mapping[str, JsonValue],
+    second_payload: Mapping[str, JsonValue],
     *,
     read_pauses_s: tuple[float, ...] = (3, 3, 5, 8, 13, 21),
 ) -> int:

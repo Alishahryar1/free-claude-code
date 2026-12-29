@@ -1,6 +1,5 @@
 """Native Messages HTTP execution with one admitted recovery budget."""
 
-import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
@@ -12,6 +11,7 @@ import httpx
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.native import (
     NativeMessagesError,
@@ -44,26 +44,17 @@ from free_claude_code.core.openai_responses import (
     build_responses_messages_request,
 )
 from free_claude_code.core.reasoning import (
-    DEFAULT_REASONING_POLICY,
     ReasoningControl,
     ReasoningPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
-    ProviderExecution,
-    ProviderOperationKind,
-)
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
     FailureReporting,
     TransportAttempt,
     run_attempts,
-)
-from free_claude_code.providers.continuation import (
-    ContinuationRequest,
 )
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
@@ -167,7 +158,7 @@ class AnthropicMessagesTransport:
         self,
         *,
         client: httpx.AsyncClient,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         provider_name: str,
         replay_scope: str,
@@ -211,7 +202,9 @@ class AnthropicMessagesTransport:
                 preserve_native_controls=preserve_native_controls,
                 thinking=request.thinking,
                 output_effort=request.output_config.get("effort")
-                if request.output_config
+                if (
+                    request.output_config is not None and len(request.output_config) > 0
+                )
                 else None,
             )
             return build_native_messages_request(request, options=options)
@@ -232,7 +225,7 @@ class AnthropicMessagesTransport:
                 reasoning=reasoning,
                 capabilities=capabilities,
                 output_effort=request.reasoning.get("effort")
-                if request.reasoning
+                if (request.reasoning is not None and len(request.reasoning) > 0)
                 else None,
             )
             return build_responses_messages_request(request, options=options)
@@ -242,22 +235,19 @@ class AnthropicMessagesTransport:
     def stream_messages(
         self,
         request: MessagesRequest,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
         preserve_native_controls: bool = False,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
-        capabilities = self._effective_capabilities(model_info)
+        reasoning = call.reasoning
+        capabilities = self._effective_capabilities(call.model_info)
         if preserve_native_controls:
             reasoning = ReasoningPolicy.provider_default()
         prepared_request, wire_reasoning = prepare_messages_reasoning(
             request,
             reasoning,
-            model_info=model_info,
+            model_info=call.model_info,
             can_disable=True,
             normal_max_tokens=DEFAULT_MESSAGES_OUTPUT_TOKENS,
         )
@@ -277,58 +267,50 @@ class AnthropicMessagesTransport:
         )
         return self._stream(
             prepared.body,
+            call,
             reasoning_correction=correction,
             betas=prepared.betas,
             endpoint_context=endpoint_context,
-            request_id=request_id,
-            response_model=response_model or request.model,
             presenter_factory=lambda origin: NativeMessagesRelay(
-                public_model=response_model or request.model
+                public_model=call.response_model
             ),
-            continuation=continuation,
         )
 
     def forward_messages(
         self,
         body: JsonObject,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
         headers: Mapping[str, str],
-        public_model: str,
-        request_id: str | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         """Send a client's own Messages request and relay the upstream's answer."""
         return self._stream(
             body,
+            call,
             betas=(),
             endpoint_context=endpoint_context,
-            request_id=request_id,
-            response_model=public_model,
-            presenter_factory=lambda origin: NativeMessagesPassthrough(public_model),
-            continuation=continuation,
+            presenter_factory=lambda origin: NativeMessagesPassthrough(
+                call.response_model
+            ),
             forwarding=_Forwarding(
-                headers, public_model, body.get("stream", False) is True
+                headers, call.response_model, body.get("stream", False) is True
             ),
         )
 
     def stream_gemini(
         self,
         request: GeminiRequest,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         try:
             options = resolve_messages_options(
                 model=request.model,
                 max_tokens=request.generation_config.max_output_tokens,
-                reasoning=reasoning,
-                capabilities=self._effective_capabilities(model_info),
+                reasoning=call.reasoning,
+                capabilities=self._effective_capabilities(call.model_info),
             )
             prepared = build_gemini_messages_request(request, options)
         except ValueError as error:
@@ -336,14 +318,12 @@ class AnthropicMessagesTransport:
         response_id = f"fcc_{uuid.uuid4().hex}"
         return self._stream(
             prepared.body,
+            call,
             betas=(),
             endpoint_context=endpoint_context,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            continuation=continuation,
             presenter_factory=lambda origin: GeminiMessagesStream(
                 response_id=response_id,
-                model=response_model or request.model,
+                model=call.response_model,
                 include_thoughts=request.include_thoughts,
                 origin=origin,
                 tool_names=prepared.tool_names,
@@ -355,32 +335,29 @@ class AnthropicMessagesTransport:
     def stream_chat(
         self,
         request: ChatRequest,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        input_tokens: int = 0,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
         try:
             translated = MessagesRequest.model_validate(chat_messages_body(request))
             prepared = self._messages_body(
-                translated, reasoning, self._effective_capabilities(model_info), False
+                translated,
+                reasoning,
+                self._effective_capabilities(call.model_info),
+                False,
             )
             reserved = request.reserved_tool_ids()
         except ValueError as error:
             raise InvalidRequestError(str(error)) from error
         return self._stream(
             prepared.body,
+            call,
             betas=prepared.betas,
             endpoint_context=endpoint_context,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            continuation=continuation,
             presenter_factory=lambda origin: ChatMessagesStream(
-                model=response_model or request.model,
+                model=call.response_model,
                 origin=origin,
                 reserved_tool_ids=reserved,
                 include_usage=request.include_usage,
@@ -391,115 +368,62 @@ class AnthropicMessagesTransport:
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         prepared = self._responses_body(
-            request, reasoning, self._effective_capabilities(model_info)
+            request, call.reasoning, self._effective_capabilities(call.model_info)
         )
         return self._stream(
             prepared.body,
+            call,
             betas=(),
             endpoint_context=endpoint_context,
-            request_id=request_id,
-            response_model=response_model or request.model,
             presenter_factory=lambda origin: AnthropicToResponsesStream(
                 request,
-                public_model=response_model or request.model,
+                public_model=call.response_model,
                 tool_identities=prepared.tool_identities,
             ),
-            continuation=continuation,
         )
 
-    async def _stream(
+    def _stream(
         self,
         body: JsonObject,
+        call: ProviderCall,
         *,
         betas: tuple[str, ...],
         endpoint_context: EndpointContext,
-        request_id: str | None,
-        response_model: str,
         presenter_factory: Callable[[ReplayOrigin], _Presenter],
         reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
-        forwarding: _Forwarding | None = None,
-    ) -> AsyncIterator[StreamOutput]:
-        execution = self._admission.start_execution(
-            request_id=request_id, model=str(body["model"])
-        )
-        run = self._run(
-            body,
-            reasoning_correction=reasoning_correction,
-            betas=betas,
-            endpoint_context=endpoint_context,
-            execution=execution,
-            response_model=response_model,
-            presenter_factory=presenter_factory,
-            continuation=continuation,
-            forwarding=forwarding,
-        )
-        try:
-            async for event in run:
-                yield event
-        except asyncio.CancelledError, GeneratorExit:
-            raise
-        except Exception as error:
-            execution.fail(error)
-            raise
-        else:
-            execution.succeed()
-        finally:
-            await maybe_await_aclose(run)
-            execution.abandon()
-
-    def _run(
-        self,
-        body: JsonObject,
-        *,
-        betas: tuple[str, ...],
-        endpoint_context: EndpointContext,
-        execution: ProviderExecution,
-        response_model: str,
-        presenter_factory: Callable[[ReplayOrigin], _Presenter],
-        reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
         forwarding: _Forwarding | None = None,
     ) -> AsyncIterator[StreamOutput]:
         native = forwarding is not None
         endpoint = RequestEndpoint(endpoint_context)
-        continuation_request = ContinuationRequest("messages")
-        operation_kind = ProviderOperationKind.GENERATION
-        if continuation is not None:
-            body = continuation_request.build(body, continuation)
-            operation_kind = ProviderOperationKind.CONTINUATION
         return run_attempts(
             AttemptPlan(
                 body=body,
-                operation_kind=operation_kind,
-                execution=execution,
-                continuation=continuation_request,
+                admission=self._admission,
+                request_id=call.request_id,
+                continuation=call.continuation,
                 corrector=partial(
                     RequestCorrector, "messages", reasoning=reasoning_correction
                 ),
                 start=partial(
                     _MessagesAttempt,
-                    transport=self,
+                    client=self._client,
+                    replay_scope=self._replay_scope,
                     endpoint=endpoint,
                     presenter_factory=presenter_factory,
                     betas=betas,
                     forwarding=forwarding,
                 ),
-                reporting=FailureReporting(
-                    read_timeout_s=self._read_timeout_s, upstream_evidence=native
-                ),
+                history_cache=self._history_cache,
+                read_timeout_s=self._read_timeout_s,
+                reporting=FailureReporting(upstream_evidence=native),
                 provider_name=self._provider_name,
                 transport="messages",
-                gateway_model=response_model,
+                gateway_model=call.response_model,
                 # Forwarding reports an authentication rejection instead of resending.
                 refreshable=None if native else endpoint,
             )
@@ -513,14 +437,16 @@ class _MessagesAttempt(TransportAttempt):
         self,
         context: AttemptContext,
         *,
-        transport: AnthropicMessagesTransport,
+        client: httpx.AsyncClient,
+        replay_scope: str,
         endpoint: RequestEndpoint,
         presenter_factory: Callable[[ReplayOrigin], _Presenter],
         betas: tuple[str, ...],
         forwarding: _Forwarding | None,
     ) -> None:
         super().__init__(context)
-        self._transport = transport
+        self._client = client
+        self._replay_scope = replay_scope
         self._endpoint = endpoint
         self._presenter_factory = presenter_factory
         self._betas = betas
@@ -537,12 +463,11 @@ class _MessagesAttempt(TransportAttempt):
 
     @override
     async def prepare(self) -> None:
-        transport = self._transport
         forwarding = self._forwarding
         endpoint = await self._endpoint.resolve()
         self.body = resolve_history_overrides(self.body)
         origin = replay_origin(
-            transport._replay_scope,
+            self._replay_scope,
             "messages",
             str(self.body["model"]),
             endpoint=endpoint,
@@ -550,7 +475,6 @@ class _MessagesAttempt(TransportAttempt):
         self.sent_body = self.context.history.prepare(
             self.body,
             origin,
-            transport._history_cache,
             continuation=self.context.continuing,
         )
         self._presenter = self._presenter_factory(origin)
@@ -560,16 +484,16 @@ class _MessagesAttempt(TransportAttempt):
         headers.update(endpoint.headers)
         if forwarding is not None:
             headers.update(forwarding.headers)
-        if endpoint.api_key and not any(
+        if endpoint.api_key not in (None, "") and not any(
             key.lower() in {"authorization", "x-api-key"} for key in headers
         ):
             headers["x-api-key"] = endpoint.api_key
-        if self._betas:
+        if len(self._betas) > 0:
             existing = headers.pop("anthropic-beta", "")
             headers["anthropic-beta"] = ",".join(
                 dict.fromkeys([*filter(None, existing.split(",")), *self._betas])
             )
-        self._request = transport._client.build_request(
+        self._request = self._client.build_request(
             "POST",
             f"{endpoint.base_url.rstrip('/')}/messages",
             json=self.sent_body,
@@ -583,9 +507,7 @@ class _MessagesAttempt(TransportAttempt):
         forwarding = self._forwarding
         history = self.context.history
         attempt = scope.attempt
-        response = scope.retain(
-            await self._transport._client.send(self._request, stream=True)
-        )
+        response = scope.retain(await self._client.send(self._request, stream=True))
         if not response.is_success:
             raise await messages_status_error(response)
         if forwarding is not None and not forwarding.streaming:
@@ -601,9 +523,7 @@ class _MessagesAttempt(TransportAttempt):
             raise RetryableProviderProtocolError(
                 "Messages upstream did not return an SSE stream."
             )
-        upstream = messages_events(
-            response, read_timeout_s=self._transport._read_timeout_s
-        )
+        upstream = messages_events(response, read_timeout_s=self.context.read_timeout_s)
         try:
             async for event_type, payload in upstream:
                 self._stopped |= is_messages_stop(event_type, payload)
@@ -617,8 +537,8 @@ class _MessagesAttempt(TransportAttempt):
                 if not attempt.accepted:
                     await attempt.accept()
                 for group in self._tool_buffer.feed(event_type, payload):
-                    if frames := _present(presenter, group):
-                        yield completed_output(frames)
+                    if (packet := _present(presenter, group)) is not None:
+                        yield packet
                 if presenter.completed:
                     break
         finally:
@@ -639,8 +559,8 @@ class _MessagesAttempt(TransportAttempt):
         if self._presenter is None:
             return
         for group in self._tool_buffer.abandon():
-            if frames := _present(self._presenter, group):
-                yield completed_output(frames)
+            if (packet := _present(self._presenter, group)) is not None:
+                yield packet
 
     @override
     def failure_payload(
@@ -659,9 +579,16 @@ class _MessagesAttempt(TransportAttempt):
 
 def _present(
     presenter: _Presenter, group: Iterable[tuple[str, Mapping[str, JsonValue]]]
-) -> list[str]:
+) -> StreamOutput | None:
     frames: list[str] = []
     for kind, value in group:
         output = presenter.feed(kind, value)
-        frames.extend((output,) if isinstance(output, str) else output or ())
-    return frames
+        if isinstance(output, str):
+            frames.append(output)
+        elif output is not None:
+            frames.extend(output)
+    if len(frames) == 0:
+        return None
+    return completed_output(
+        frames, translated_chat=isinstance(presenter, ChatMessagesStream)
+    )

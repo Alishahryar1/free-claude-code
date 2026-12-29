@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from free_claude_code.application.errors import InvalidRequestError
-from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import MessagesRequest
@@ -18,7 +18,6 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from tests.api.support import create_test_app
 
 
@@ -179,7 +178,7 @@ def _responses_payload(
         "object": "response",
         "model": model,
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "usage": None,
     }
@@ -207,24 +206,17 @@ class ControlledFallbackProvider:
         self.close_calls = 0
 
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens, request_id
+        pass
         if self._validation_error is not None:
             raise self._validation_error
         self.stream_models.append(request.model)
         self.requests.append(request.model_copy(deep=True))
-        self.reasoning_policies.append(reasoning)
-        public_model = response_model or request.model
+        self.reasoning_policies.append(call.reasoning)
+        public_model = (
+            call.response_model if call.response_model != "" else request.model
+        )
         self.response_models.append(public_model)
         try:
             for chunk in self._chunks_before_failure:
@@ -238,30 +230,23 @@ class ControlledFallbackProvider:
             self.close_calls += 1
 
     async def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens, request_id
+        pass
         if self._validation_error is not None:
             raise self._validation_error
         self.stream_models.append(request.model)
         self.requests.append(request.model_copy(deep=True))
-        self.reasoning_policies.append(reasoning)
-        public_model = response_model or request.model
+        self.reasoning_policies.append(call.reasoning)
+        public_model = (
+            call.response_model if call.response_model != "" else request.model
+        )
         self.response_models.append(public_model)
         try:
             for chunk in self._responses_chunks_before_failure:
                 yield StreamOutput((chunk,))
             if self._failure is not None:
-                if self._responses_chunks_before_failure:
+                if len(self._responses_chunks_before_failure) > 0:
                     yield StreamOutput(
                         (responses_failure_event(self._failure, model=public_model),)
                     )
@@ -284,7 +269,8 @@ def fallback_client(
 ) -> Generator[TestClient]:
     app = create_test_app(
         settings
-        or Settings(
+        if settings is not None
+        else Settings(
             model="nvidia_nim/primary-model",
             model_fallbacks=(ModelFallback(model="groq/fallback-model"),),
         )
@@ -297,9 +283,11 @@ def fallback_client(
         lease: object,
     ) -> ControlledFallbackProvider:
         del lease
-        return {"nvidia_nim": primary, "groq": fallback, **(extra_providers or {})}[
-            provider_id
-        ]
+        return {
+            "nvidia_nim": primary,
+            "groq": fallback,
+            **(extra_providers if extra_providers is not None else {}),
+        }[provider_id]
 
     with (
         patch(

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 from types import MappingProxyType
 from typing import cast, override
 from urllib.parse import quote
@@ -10,6 +11,7 @@ import httpx
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest, ThinkingConfig
 from free_claude_code.core.anthropic.native import NativeMessagesError
 from free_claude_code.core.anthropic.passthrough import (
@@ -21,11 +23,11 @@ from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.history_replay import HistoryReplayError
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.anthropic_messages.discovery import list_messages_models
@@ -49,7 +51,7 @@ from .models import AnthropicModelRecord, model_record
 
 
 async def _omit_cookies(request: httpx.Request) -> None:
-    request.headers.pop("cookie", None)
+    _ = request.headers.pop("cookie", None)
 
 
 def _apply_native_reasoning(
@@ -81,22 +83,22 @@ def _apply_native_reasoning(
         else None,
     )
     body["max_tokens"] = options.max_tokens
-    thinking = dict(raw_thinking or {})
+    thinking = dict(raw_thinking) if raw_thinking is not None else {}
     for key in ("type", "enabled", "budget_tokens", "display"):
-        thinking.pop(key, None)
-    thinking.update(options.thinking or {})
-    if thinking:
+        _ = thinking.pop(key, None)
+    thinking.update(options.thinking if options.thinking is not None else {})
+    if len(thinking) > 0:
         body["thinking"] = thinking
     else:
-        body.pop("thinking", None)
-    output = dict(raw_output or {})
-    output.pop("effort", None)
+        _ = body.pop("thinking", None)
+    output = dict(raw_output) if raw_output is not None else {}
+    _ = output.pop("effort", None)
     if options.output_effort is not None:
         output["effort"] = options.output_effort
-    if output:
+    if len(output) > 0:
         body["output_config"] = output
     else:
-        body.pop("output_config", None)
+        _ = body.pop("output_config", None)
 
 
 class AnthropicProvider(BaseProvider):
@@ -104,7 +106,7 @@ class AnthropicProvider(BaseProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         workspace_id: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
@@ -114,7 +116,9 @@ class AnthropicProvider(BaseProvider):
         self._snapshot = HttpEndpoint(
             base_url=config.base_url,
             api_key=config.api_key,
-            headers=MappingProxyType(api_headers(config.api_key or "", workspace_id)),
+            headers=MappingProxyType(
+                api_headers(text_or(config.api_key, ""), workspace_id)
+            ),
         )
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(
@@ -163,8 +167,7 @@ class AnthropicProvider(BaseProvider):
                     + quote(model, safe=""),
                     headers=self._snapshot.headers,
                 )
-                response.raise_for_status()
-                return response.json()
+                return response.raise_for_status().json()
 
             try:
                 item = await self._admission.start_execution(model=None).run_call(
@@ -204,14 +207,11 @@ class AnthropicProvider(BaseProvider):
     def stream_native_messages(
         self,
         request: NativeMessagesRequest,
+        call: ProviderCall,
         *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        request_headers: Mapping[str, str] | None = None,
-        reasoning_override: ReasoningPolicy | None = None,
-        continuation: ContinuationSeed | None = None,
+        reasoning_override: ReasoningPolicy | None,
     ) -> AsyncIterator[StreamOutput]:
-        body, headers = native_request(request.body, request_headers)
+        body, headers = native_request(request.body, call.request_headers)
         try:
             body = restore_native_history(
                 body,
@@ -224,12 +224,7 @@ class AnthropicProvider(BaseProvider):
 
         def open_stream() -> AsyncIterator[StreamOutput]:
             return self._transport().forward_messages(
-                body,
-                endpoint_context=self._snapshot,
-                headers=headers,
-                public_model=response_model or request.model,
-                request_id=request_id,
-                continuation=continuation,
+                body, call, endpoint_context=self._snapshot, headers=headers
             )
 
         if reasoning_override is None:
@@ -258,24 +253,13 @@ class AnthropicProvider(BaseProvider):
     async def stream_messages(
         self,
         request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         record = await self.model_record(request.model)
         stream = self._transport(record).stream_messages(
             request,
+            replace(call, model_info=record.info),
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            model_info=record.info,
-            continuation=continuation,
         )
         try:
             async for event in stream:
@@ -287,24 +271,13 @@ class AnthropicProvider(BaseProvider):
     async def stream_chat(
         self,
         request: ChatRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         record = await self.model_record(request.model)
         stream = self._transport(record).stream_chat(
             request,
+            replace(call, model_info=record.info),
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            model_info=record.info,
-            continuation=continuation,
         )
         try:
             async for event in stream:
@@ -316,24 +289,13 @@ class AnthropicProvider(BaseProvider):
     async def stream_gemini(
         self,
         request: GeminiRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         record = await self.model_record(request.model)
         stream = self._transport(record).stream_gemini(
             request,
+            replace(call, model_info=record.info),
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            model_info=record.info,
-            continuation=continuation,
         )
         try:
             async for event in stream:
@@ -344,24 +306,13 @@ class AnthropicProvider(BaseProvider):
     async def stream_responses(
         self,
         request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         record = await self.model_record(request.model)
         stream = self._transport(record).stream_responses(
             request,
+            replace(call, model_info=record.info),
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            model_info=record.info,
-            continuation=continuation,
         )
         try:
             async for event in stream:

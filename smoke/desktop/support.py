@@ -14,7 +14,7 @@ from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import decode_object, int_payload
 
 
-def pid_alive(pid: int):
+def pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -22,7 +22,7 @@ def pid_alive(pid: int):
     return True
 
 
-def wait_exit(pid: int):
+def wait_exit(pid: int) -> None:
     deadline = time.monotonic() + 10
     while pid_alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -41,17 +41,17 @@ def wait_report(
         if output.exists():
             report = decode_object(output.read_text())
             assert "error" not in report, report.get("error")
-            if predicate(report):
+            if bool(predicate(report)):
                 return report
         # Launch Services can stop tracking the old shell wrapper after exec.
         assert process.poll() is None or (
-            report.get("pid") and pid_alive(int_payload(report["pid"]))
+            bool(report.get("pid")) and pid_alive(int_payload(report["pid"]))
         ), f"Launcher exited before observation: {report}"
         time.sleep(0.1)
     raise AssertionError(f"Native observation timed out: {report}")
 
 
-def capture(output: Path):
+def capture(output: Path) -> None:
     result = subprocess.run(
         ["/usr/sbin/screencapture", "-x", str(output.with_suffix(".png"))],
         capture_output=True,
@@ -59,7 +59,7 @@ def capture(output: Path):
         timeout=10,
         check=False,
     )
-    output.with_suffix(".capture.json").write_text(
+    _ = output.with_suffix(".capture.json").write_text(
         json.dumps(
             {
                 "returncode": result.returncode,
@@ -69,7 +69,7 @@ def capture(output: Path):
     )
 
 
-def process_paths():
+def process_paths() -> dict[int, str]:
     rows = subprocess.check_output(["/bin/ps", "-axo", "pid=,comm="], text=True)
     result = {}
     for row in rows.splitlines():
@@ -78,7 +78,7 @@ def process_paths():
     return result
 
 
-def bundle_pids(app: Path):
+def bundle_pids(app: Path) -> set[int]:
     return {
         pid
         for pid, executable in process_paths().items()
@@ -108,7 +108,7 @@ def launched(
     for key, value in (env | {"FCC_MACOS_PROBE_OUTPUT": str(output)}).items():
         command.extend(["--env", f"{key}={value}"])
     command.extend(["--stderr", str(output.with_suffix(".stderr.log")), str(app)])
-    if args:
+    if len(args) > 0:
         command.extend(["--args", *args])
     with subprocess.Popen(
         command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
@@ -127,7 +127,7 @@ def launched(
                     if (
                         isinstance(pid, int)
                         and executable == report.get("process_executable")
-                        and executable
+                        and executable not in (None, "")
                         and Path(executable).is_relative_to(Path(env["HOME"]).parent)
                     ):
                         owned.add(pid)
@@ -136,7 +136,7 @@ def launched(
                         if sys.platform == "darwin":
                             os.kill(pid, signal.SIGKILL)
                 try:
-                    process.wait(timeout=10)
+                    _ = process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait()
+                    _ = process.wait()

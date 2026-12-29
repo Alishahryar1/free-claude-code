@@ -19,7 +19,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.paths import github_copilot_auth_path
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 
 from .broker import CopilotBroker, CopilotLease
@@ -38,7 +38,7 @@ LoginFlow = Callable[[Callable[[DeviceChallenge], None]], Awaitable[None]]
 
 
 async def _create_sdk_runtime() -> CopilotRuntime:
-    def load():
+    def load() -> type[CopilotRuntime]:
         from .sdk import SdkRuntime
 
         return SdkRuntime
@@ -95,7 +95,9 @@ class CopilotAuthManager:
         login_flow: LoginFlow = device_login,
         login_timeout_s: float = LOGIN_TIMEOUT_SECONDS,
     ) -> None:
-        self._state_path = state_path or github_copilot_auth_path()
+        self._state_path = (
+            state_path if state_path is not None else github_copilot_auth_path()
+        )
         self._runtime_factory = runtime_factory
         self._login_flow = login_flow
         self._login_timeout_s = login_timeout_s
@@ -135,7 +137,7 @@ class CopilotAuthManager:
             ConnectedAccountState.CONNECTING
             if connecting
             else ConnectedAccountState.ERROR
-            if self._last_error
+            if self._last_error not in (None, "")
             else ConnectedAccountState.CONNECTED
             if self.is_connected()
             else ConnectedAccountState.DISCONNECTED
@@ -153,10 +155,14 @@ class CopilotAuthManager:
             default_login_mode=ConnectedAccountLoginMode.DEVICE,
             attempt_id=self._attempt_id if connecting else None,
             mode=ConnectedAccountLoginMode.DEVICE if connecting else None,
-            verification_url=challenge.verification_url if challenge else None,
-            user_code=challenge.user_code if challenge else None,
+            verification_url=challenge.verification_url
+            if challenge is not None
+            else None,
+            user_code=challenge.user_code if challenge is not None else None,
             expires_at=self._expires_at if connecting else None,
-            model_count=len(self._broker.current_models) if self._broker else 0,
+            model_count=len(self._broker.current_models)
+            if self._broker is not None
+            else 0,
             message=self._last_error,
         )
 
@@ -322,7 +328,7 @@ class CopilotAuthManager:
             self._last_error = "FCC could not save the disconnected state. Check state-directory permissions and retry Disconnect."
             return False
         finally:
-            self._schedule_cleanup()
+            _ = self._schedule_cleanup()
         return True
 
     async def _cancel_login(self) -> None:
@@ -331,7 +337,7 @@ class CopilotAuthManager:
         self._challenge = None
         self._expires_at = None
         if task is not None:
-            task.cancel()
+            _ = task.cancel()
             # The login owns its cleanup; cancellation waits for that finally block.
             await drain_owned(asyncio.create_task(_settle(task)))
         self._login_task = None
@@ -400,8 +406,6 @@ class CopilotAuthManager:
                 self._enabled = True
                 self._broker = broker
                 self._last_error = None
-        except asyncio.CancelledError:
-            raise
         except Exception as error:
             if self._attempt_id == attempt and not self._closed:
                 self._last_error = (
@@ -431,7 +435,7 @@ class CopilotAuthManager:
 
     def _read_state(self) -> None:
         try:
-            payload: object = json.loads(self._state_path.read_text(encoding="utf-8"))
+            payload = load_json_value(self._state_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return
         if not isinstance(payload, dict) or payload.get("schema_version") != 1:
@@ -452,9 +456,9 @@ class CopilotAuthManager:
             host, login = identity.get("host"), identity.get("login")
             if (
                 not isinstance(host, str)
-                or not host
+                or host == ""
                 or not isinstance(login, str)
-                or not login
+                or login == ""
             ):
                 raise ValueError("Invalid Copilot identity")
             self._identity = CopilotIdentity(host, login)
@@ -469,7 +473,7 @@ class CopilotAuthManager:
             "enabled": enabled,
             "revision": revision,
             "identity": {"host": identity.host, "login": identity.login}
-            if identity
+            if identity is not None
             else None,
         }
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -499,4 +503,4 @@ async def _settle(task: asyncio.Task[None]) -> None:
 
 def _retrieve_failure(task: asyncio.Task[None]) -> None:
     if not task.cancelled():
-        task.exception()
+        _ = task.exception()

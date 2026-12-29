@@ -1,11 +1,12 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
-from typing import Any, Protocol, override
+from typing import Protocol, override
 
 import pytest
 import pytest_asyncio
 
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.models import MessageScope
 from free_claude_code.messaging.platforms.ports import MessagingStartupNotice
 from free_claude_code.messaging.trees import MessageState, TreeIdentity
@@ -29,8 +30,8 @@ async def test_messaging_fake_full_flow_e2e(
     )
     assert node is not None
     assert node.state == MessageState.COMPLETED
-    assert driver.platform.sent
-    assert driver.platform.edits
+    assert len(driver.platform.sent) > 0
+    assert len(driver.platform.edits) > 0
     edit_text = "\n".join(edit["text"] for edit in driver.platform.edits)
     assert "Fake platform answer" in edit_text
     assert "Read" in edit_text
@@ -41,7 +42,7 @@ async def test_messaging_fake_full_flow_e2e(
 async def test_messaging_subagent_control_e2e(
     driver_factory: DriverFactory, platform_name: str, tmp_path: Path
 ) -> None:
-    task_events = [
+    task_events: list[JsonObject] = [
         {"type": "session_info", "session_id": "sess_task"},
         {
             "type": "assistant",
@@ -229,7 +230,7 @@ async def test_messaging_active_stop_uses_status_only_e2e(
             prompt: str,
             session_id: str | None = None,
             fork_session: bool = False,
-        ):
+        ) -> AsyncGenerator[JsonObject]:
             self.calls.append(
                 {
                     "prompt": prompt,
@@ -250,10 +251,16 @@ async def test_messaging_active_stop_uses_status_only_e2e(
             finally:
                 self.is_busy = False
 
-    async def controlled_session(session_id: str | None = None):
+    async def controlled_session(
+        session_id: str | None = None,
+    ) -> tuple[FakeCLISession, str, bool]:
         session = GatedActiveSession([])
         driver.cli_manager.sessions.append(session)
-        return session, session_id or "pending_0", session_id is None
+        return (
+            session,
+            session_id if session_id not in (None, "") else "pending_0",
+            session_id is None,
+        )
 
     monkeypatch.setattr(
         driver.cli_manager,
@@ -278,7 +285,7 @@ async def test_messaging_active_stop_uses_status_only_e2e(
         for edit in driver.platform.edits
         if edit["message_id"] == status_id and "Stopped" in edit["text"]
     ]
-    assert stopped_edits
+    assert len(stopped_edits) > 0
     assert "partial answer" in stopped_edits[-1]["text"]
 
 
@@ -324,7 +331,7 @@ async def test_messaging_queued_scoped_cancel_e2e(
             prompt: str,
             session_id: str | None = None,
             fork_session: bool = False,
-        ):
+        ) -> AsyncGenerator[JsonObject]:
             self.calls.append(
                 {
                     "prompt": prompt,
@@ -342,12 +349,18 @@ async def test_messaging_queued_scoped_cancel_e2e(
             finally:
                 self.is_busy = False
 
-    async def controlled_session(session_id: str | None = None):
+    async def controlled_session(
+        session_id: str | None = None,
+    ) -> tuple[FakeCLISession, str, bool]:
         index = len(driver.cli_manager.sessions)
         events = default_cli_events(f"sess_{index}")
         session = GatedRootSession(events) if index == 0 else FakeCLISession(events)
         driver.cli_manager.sessions.append(session)
-        return session, session_id or f"pending_{index}", session_id is None
+        return (
+            session,
+            session_id if session_id not in (None, "") else f"pending_{index}",
+            session_id is None,
+        )
 
     monkeypatch.setattr(
         driver.cli_manager,
@@ -421,9 +434,14 @@ async def test_restart_restore_and_session_persistence_e2e(
     root = await first.send("persist me", message_id="root_1")
 
     saved_before = await first.session_store.load_conversation_snapshot()
-    assert saved_before.trees
-    assert await first.session_store.get_tracked_message_ids_for_chat(
-        "telegram", "chat_1"
+    assert len(saved_before.trees) > 0
+    assert (
+        len(
+            await first.session_store.get_tracked_message_ids_for_chat(
+                "telegram", "chat_1"
+            )
+        )
+        > 0
     )
     await first.close()
 
@@ -431,7 +449,7 @@ async def test_restart_restore_and_session_persistence_e2e(
     restored.platform.continue_message_sequence_after(first.platform)
     await restored.workflow.restore()
     saved = await restored.session_store.load_conversation_snapshot()
-    assert saved.trees
+    assert len(saved.trees) > 0
     identity = TreeIdentity(scope=root.scope, root_id=root.message_id)
     assert saved.get_tree(identity) is not None
 
@@ -510,7 +528,7 @@ class DriverFactory(Protocol):
         self,
         platform_name: str,
         tmp_path: Path,
-        event_batches: list[list[dict[str, Any]]] | None = None,
+        event_batches: list[list[JsonObject]] | None = None,
     ) -> FakePlatformDriver: ...
 
 
@@ -521,7 +539,7 @@ async def driver_factory() -> AsyncIterator[DriverFactory]:
     async def create(
         platform_name: str,
         tmp_path: Path,
-        event_batches: list[list[dict[str, Any]]] | None = None,
+        event_batches: list[list[JsonObject]] | None = None,
     ) -> FakePlatformDriver:
         driver = FakePlatformDriver(platform_name, tmp_path, event_batches)
         await driver.start()

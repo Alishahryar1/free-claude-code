@@ -1,5 +1,7 @@
 """Block finalization for OpenAI Responses streams."""
 
+from free_claude_code.core.json_types import JsonObject
+
 from ..items import encrypted_reasoning_item, message_item, reasoning_item
 from ..tools import (
     custom_tool_input_text_from_arguments,
@@ -56,16 +58,14 @@ class ResponseBlockCompleter:
         self._ledger.commit_output(state.output_index, item)
         chunks: list[str] = []
         text = "".join(state.text_parts)
-        if text:
-            self._ledger.add_reasoning_text(text)
+        if text != "":
             chunks.append(
                 self._events.reasoning_text_done(
                     state.item_id, state.output_index, text
                 )
             )
-        if state.summary_parts:
+        if len(state.summary_parts) > 0:
             summary = "".join(state.summary_parts)
-            self._ledger.add_reasoning_text(summary)
             chunks.extend(
                 [
                     self._events.reasoning_summary_text(
@@ -85,7 +85,7 @@ class ResponseBlockCompleter:
         arguments = state.arguments
         item = tool_item(state, status="completed", arguments=arguments)
         chunks: list[str] = []
-        if arguments:
+        if arguments != "":
             chunks.append(
                 self._events.function_call_arguments_delta(
                     state.item_id, state.output_index, arguments
@@ -107,7 +107,7 @@ class ResponseBlockCompleter:
         item = tool_item(state, status="completed", input_text=input_text)
         self._ledger.commit_output(state.output_index, item)
         chunks: list[str] = []
-        if input_text:
+        if input_text != "":
             chunks.append(
                 self._events.custom_tool_call_input_delta(
                     state.item_id, state.output_index, input_text
@@ -130,9 +130,9 @@ def tool_item(
     status: str,
     arguments: str = "",
     input_text: str = "",
-) -> dict[str, object]:
+) -> JsonObject:
     if state.kind == "custom":
-        item: dict[str, object] = {
+        item: JsonObject = {
             "id": state.item_id,
             "type": "custom_tool_call",
             "status": status,
@@ -149,30 +149,26 @@ def tool_item(
             "name": state.name,
             "arguments": arguments,
         }
-    if state.namespace:
+    if state.namespace not in (None, ""):
         item["namespace"] = state.namespace
     return item
 
 
-def reasoning_output_item(
-    state: ReasoningBlockState, *, status: str
-) -> dict[str, object]:
+def reasoning_output_item(state: ReasoningBlockState, *, status: str) -> JsonObject:
     if state.encrypted_content is not None:
         item = encrypted_reasoning_item(state.item_id, state.encrypted_content, status)
-        if state.text_parts:
+        if len(state.text_parts) > 0:
             item["content"] = [
                 {"type": "reasoning_text", "text": "".join(state.text_parts)}
             ]
     else:
         item = reasoning_item(state.item_id, "".join(state.text_parts), status)
-    if state.summary_parts:
+    if len(state.summary_parts) > 0:
         item["summary"] = [
             {"type": "summary_text", "text": "".join(state.summary_parts)}
         ]
     return item
 
 
-def _reasoning_output_item(
-    state: ReasoningBlockState, *, status: str
-) -> dict[str, object]:
+def _reasoning_output_item(state: ReasoningBlockState, *, status: str) -> JsonObject:
     return reasoning_output_item(state, status=status)

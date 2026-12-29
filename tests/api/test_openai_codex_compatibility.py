@@ -5,11 +5,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.openai_codex.auth import (
     OpenAIAccess,
@@ -18,6 +14,7 @@ from free_claude_code.providers.openai_codex.auth import (
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
 from tests.api.support import create_test_app
 from tests.providers.support import make_provider_config
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     decode_object,
     object_payload,

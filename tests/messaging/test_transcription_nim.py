@@ -13,6 +13,7 @@ from free_claude_code.providers.nvidia_nim.voice import (
     _NIM_ASR_MODEL_MAP,
     NvidiaNimTranscriber,
 )
+from tests.assertions import cancel_pending
 
 _RECOGNITION_CONFIG = object()
 
@@ -34,9 +35,10 @@ def _fake_riva_client(
             )
         ]
     )
-    asr_service = MagicMock()
-    asr_service.offline_recognize.return_value = response
-    auth = MagicMock()
+    recognize = MagicMock(return_value=response)
+    close_channel = MagicMock()
+    auth = SimpleNamespace(channel=SimpleNamespace(close=close_channel))
+    asr_service = SimpleNamespace(offline_recognize=recognize)
 
     client = _RivaClient(
         Auth=MagicMock(return_value=auth),
@@ -44,7 +46,7 @@ def _fake_riva_client(
         RecognitionConfig=MagicMock(return_value=_RECOGNITION_CONFIG),
     )
     riva = SimpleNamespace(__path__=[], client=client)
-    return riva, client, asr_service, auth
+    return riva, client, recognize, close_channel
 
 
 @pytest.mark.asyncio
@@ -52,12 +54,12 @@ async def test_nvidia_nim_transcriber_calls_riva_with_owned_configuration(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio bytes")
+    _ = wav.write_bytes(b"audio bytes")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key=" test-nim-key ",
     )
-    riva, client, asr_service, auth = _fake_riva_client(" hello from NIM ")
+    riva, client, recognize, close_channel = _fake_riva_client(" hello from NIM ")
 
     with patch.dict(
         "sys.modules",
@@ -79,11 +81,11 @@ async def test_nvidia_nim_transcriber_calls_riva_with_owned_configuration(
         max_alternatives=1,
         verbatim_transcripts=True,
     )
-    asr_service.offline_recognize.assert_called_once_with(
+    recognize.assert_called_once_with(
         b"audio bytes",
         _RECOGNITION_CONFIG,
     )
-    auth.channel.close.assert_called_once_with()
+    close_channel.assert_called_once_with()
 
 
 @pytest.mark.asyncio
@@ -91,13 +93,13 @@ async def test_nvidia_nim_transcriber_closes_channel_when_recognition_fails(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio bytes")
+    _ = wav.write_bytes(b"audio bytes")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="test-nim-key",
     )
-    riva, client, asr_service, auth = _fake_riva_client("")
-    asr_service.offline_recognize.side_effect = RuntimeError("recognition failed")
+    riva, client, recognize, close_channel = _fake_riva_client("")
+    recognize.side_effect = RuntimeError("recognition failed")
 
     with (
         patch.dict(
@@ -108,7 +110,7 @@ async def test_nvidia_nim_transcriber_closes_channel_when_recognition_fails(
     ):
         await transcriber.transcribe(wav)
 
-    auth.channel.close.assert_called_once_with()
+    close_channel.assert_called_once_with()
 
 
 @pytest.mark.asyncio
@@ -116,7 +118,7 @@ async def test_nvidia_nim_transcriber_validates_key_and_model_before_import(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
 
     with pytest.raises(ValueError, match="non-empty"):
         await NvidiaNimTranscriber(
@@ -134,7 +136,7 @@ async def test_nvidia_nim_transcriber_validates_key_and_model_before_import(
 @pytest.mark.asyncio
 async def test_nvidia_nim_transcriber_close_is_terminal(tmp_path: Path) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="key",
@@ -152,7 +154,7 @@ async def test_nvidia_nim_transcriber_close_waits_for_active_work(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="secret-key",
@@ -196,7 +198,7 @@ async def test_cancelled_nim_transcription_keeps_key_until_thread_exits(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="secret-key",
@@ -222,7 +224,7 @@ async def test_cancelled_nim_transcription_keeps_key_until_thread_exits(
         transcribe_task = asyncio.create_task(transcriber.transcribe(wav))
         try:
             assert await asyncio.to_thread(started.wait, 2)
-            transcribe_task.cancel()
+            cancel_pending(transcribe_task)
             await asyncio.sleep(0)
             close_task = asyncio.create_task(transcriber.close())
             await asyncio.sleep(0)
@@ -246,7 +248,7 @@ async def test_cancelled_nim_transcription_keeps_key_until_thread_exits(
 
 def test_nim_asr_model_map_entries_are_real_function_ids() -> None:
     for function_id, language_code in _NIM_ASR_MODEL_MAP.values():
-        assert function_id
+        assert function_id != ""
         assert function_id.strip().lower() != "none"
         parts = function_id.split("-")
         assert len(parts) == 5

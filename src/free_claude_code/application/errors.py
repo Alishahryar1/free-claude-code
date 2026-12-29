@@ -1,6 +1,7 @@
 """Deterministic application and readiness errors."""
 
 from collections.abc import Iterable
+from typing import ClassVar
 
 from free_claude_code.core.failures import FailureKind
 
@@ -8,8 +9,8 @@ from free_claude_code.core.failures import FailureKind
 class ApplicationError(Exception):
     """Base for request/readiness failures, not finalized upstream failures."""
 
-    kind: FailureKind
-    status_code: int
+    kind: ClassVar[FailureKind]
+    status_code: ClassVar[int]
 
     def __init__(self, message: str, *, error_code: str | None = None) -> None:
         super().__init__(message)

@@ -110,12 +110,10 @@ def test_openai_api_key_card_is_independent_of_chatgpt_connection() -> None:
     )
 
 
-def test_every_catalog_configuration_attribute_has_an_admin_field() -> None:
+def test_every_catalog_configuration_env_has_an_admin_field() -> None:
     for descriptor in PROVIDER_CATALOG.values():
-        for settings_attr in descriptor.configuration_attrs():
-            assert any(
-                field.settings_attr == settings_attr for field in FIELD_BY_KEY.values()
-            ), settings_attr
+        for key in descriptor.configuration_envs():
+            assert key in FIELD_BY_KEY, key
 
 
 def test_provider_modals_include_optional_settings_and_shared_credentials() -> None:

@@ -1,46 +1,64 @@
 """Tests for Hugging Face Inference Providers."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import HUGGINGFACE_DEFAULT_BASE
 from free_claude_code.core.anthropic import ReasoningReplayMode
+from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
-from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.reasoning import (
+    DEFAULT_REASONING_POLICY,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_chat_client_created,
+    assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("openai/gpt-oss-120b:fastest", **overrides)
 
 
 @pytest.fixture
-def huggingface_config():
+def huggingface_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_hf_key",
         base_url=HUGGINGFACE_DEFAULT_BASE,
     )
 
 
-@pytest.fixture
-def huggingface_provider(huggingface_config: ProviderConfig):
+def _make_provider(huggingface_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "huggingface", huggingface_config, admission=immediate_admission()
     )
+
+
+@pytest.fixture
+def huggingface_provider(huggingface_config: ProviderConfig) -> OpenAIChatProvider:
+    return _make_provider(huggingface_config)
 
 
 def test_default_base_url_constant() -> None:
@@ -51,60 +69,45 @@ def test_init_uses_default_base_url_and_api_key(
     huggingface_config: ProviderConfig,
 ) -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = profiled_provider(
             "huggingface", huggingface_config, admission=immediate_admission()
         )
 
-    assert provider._api_key == "test_hf_key"
-    assert provider._base_url == HUGGINGFACE_DEFAULT_BASE
-    mock_openai.assert_called_once()
+    assert_chat_client_created(
+        provider, mock_openai, api_key="test_hf_key", base_url=HUGGINGFACE_DEFAULT_BASE
+    )
 
 
 def test_init_strips_trailing_slash(huggingface_config: ProviderConfig) -> None:
     config = replace(huggingface_config, base_url=f"{HUGGINGFACE_DEFAULT_BASE}/")
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = profiled_provider(
-            "huggingface", config, admission=immediate_admission()
-        )
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
+        _ = profiled_provider("huggingface", config, admission=immediate_admission())
 
-    assert provider._base_url == HUGGINGFACE_DEFAULT_BASE
+    assert sdk.call_args.kwargs["base_url"] == HUGGINGFACE_DEFAULT_BASE
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_extracts_exact_input_modalities(
-    monkeypatch: pytest.MonkeyPatch,
     huggingface_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        huggingface_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                data=[
-                    {
-                        "id": "vision-model",
-                        "architecture": {
-                            "input_modalities": ["text", "image", "audio"]
-                        },
-                        "providers": [
-                            {"status": "live", "context_length": 131072},
-                            {"status": "live", "context_length": 131072},
-                            {"status": "staging", "context_length": 999999},
-                        ],
-                    },
-                    {
-                        "id": "unknown-model",
-                        "architecture": {"input_modalities": ["image"]},
-                    },
-                ]
-            )
-        ),
-    )
-
-    assert await huggingface_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "vision-model",
+                "architecture": {"input_modalities": ["text", "image", "audio"]},
+                "providers": [
+                    {"status": "live", "context_length": 131072},
+                    {"status": "live", "context_length": 131072},
+                    {"status": "staging", "context_length": 999999},
+                ],
+            },
+            {"id": "unknown-model", "architecture": {"input_modalities": ["image"]}},
+        ]
+    }
+    assert await list_standard_models(huggingface_provider, payload) == frozenset(
         {
             ProviderModelInfo(
                 "vision-model",
@@ -133,19 +136,10 @@ async def test_model_catalog_extracts_exact_input_modalities(
     ],
 )
 async def test_model_catalog_requires_consensus_across_live_huggingface_routes(
-    monkeypatch: pytest.MonkeyPatch,
-    huggingface_provider: OpenAIChatProvider,
-    providers: list[dict[str, object]],
+    huggingface_provider: OpenAIChatProvider, providers: list[JsonObject]
 ) -> None:
-    monkeypatch.setattr(
-        huggingface_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value=SimpleNamespace(data=[{"id": "model", "providers": providers}])
-        ),
-    )
-
-    assert await huggingface_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {"data": [{"id": "model", "providers": providers}]}
+    assert await list_standard_models(huggingface_provider, payload) == frozenset(
         {ProviderModelInfo("model")}
     )
 
@@ -162,7 +156,9 @@ def test_build_request_body_keeps_max_tokens(
             "max_tokens": 42,
         }
 
-        body = huggingface_provider._chat._build_request_body(make_request())
+        body = messages_chat_body(
+            huggingface_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+        )
 
     mock_convert.assert_called_once()
     assert (
@@ -180,7 +176,9 @@ def test_build_request_body_preserves_caller_extra_body(
     extra_body = {"provider": "auto", "routing": {"bill_to": "my-org"}}
     req = make_request(extra_body=extra_body)
 
-    body = huggingface_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        huggingface_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["extra_body"] == extra_body
     assert body["extra_body"] is not extra_body
@@ -198,10 +196,7 @@ def test_build_request_body_preserves_caller_extra_body(
 def test_build_request_body_leaves_reasoning_control_to_selected_upstream(
     huggingface_provider: OpenAIChatProvider, reasoning: ReasoningPolicy
 ) -> None:
-    body = huggingface_provider._chat._build_request_body(
-        make_request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(huggingface_provider, make_request(), reasoning=reasoning)
 
     assert "reasoning_effort" not in body
     assert "reasoning" not in body
@@ -225,7 +220,9 @@ def test_build_request_body_keeps_prior_thinking_in_native_field(
         ],
     )
 
-    body = huggingface_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        huggingface_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["messages"] == [
         {
@@ -255,7 +252,9 @@ def test_build_request_body_keeps_top_level_reasoning_in_native_field(
         ],
     )
 
-    body = huggingface_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        huggingface_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["messages"] == [
         {
@@ -268,7 +267,7 @@ def test_build_request_body_keeps_top_level_reasoning_in_native_field(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(huggingface_provider: OpenAIChatProvider) -> None:
+async def test_stream_messages_text(huggingface_config: ProviderConfig) -> None:
     mock_chunk = MagicMock()
     mock_chunk.choices = [
         MagicMock(
@@ -282,17 +281,20 @@ async def test_stream_messages_text(huggingface_provider: OpenAIChatProvider) ->
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        huggingface_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, huggingface_config) as (
+        huggingface_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
             frame
-            async for event in huggingface_provider.stream_messages(make_request())
+            async for event in huggingface_provider.stream_messages(
+                make_request(), provider_call("openai/gpt-oss-120b:fastest")
+            )
             for frame in event.frames
         ]
 
@@ -304,7 +306,7 @@ async def test_stream_messages_text(huggingface_provider: OpenAIChatProvider) ->
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_content(
-    huggingface_provider: OpenAIChatProvider,
+    huggingface_config: ProviderConfig,
 ) -> None:
     mock_chunk = MagicMock()
     mock_chunk.choices = [
@@ -319,17 +321,20 @@ async def test_stream_messages_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        huggingface_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, huggingface_config) as (
+        huggingface_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
             frame
-            async for event in huggingface_provider.stream_messages(make_request())
+            async for event in huggingface_provider.stream_messages(
+                make_request(), provider_call("openai/gpt-oss-120b:fastest")
+            )
             for frame in event.frames
         ]
 
@@ -341,8 +346,4 @@ async def test_stream_messages_reasoning_content(
 
 @pytest.mark.asyncio
 async def test_cleanup(huggingface_provider: OpenAIChatProvider) -> None:
-    huggingface_provider._client = AsyncMock()
-
-    await huggingface_provider.cleanup()
-
-    huggingface_provider._client.close.assert_called_once()
+    await assert_cleanup_closes_client(huggingface_provider)

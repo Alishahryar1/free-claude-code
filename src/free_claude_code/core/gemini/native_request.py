@@ -29,9 +29,12 @@ from ..json_types import (
     JsonValue,
     json_array,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     json_text,
 )
+from ..openai_request_hints import OPENAI_REQUEST_HINTS
 from ..openai_responses import OpenAIResponsesRequest
 from ..reasoning import ReasoningControl, ReasoningPolicy
 from .errors import GeminiConversionError
@@ -86,17 +89,21 @@ def _text_parts(value: JsonValue, *, responses: bool = False) -> list[JsonObject
 
 
 def _append(contents: list[JsonObject], role: str, parts: list[JsonObject]) -> None:
-    if not parts:
+    if len(parts) == 0:
         return
-    if contents and contents[-1]["role"] == role:
+    if len(contents) > 0 and contents[-1]["role"] == role:
         json_array(contents[-1]["parts"]).extend(parts)
     else:
         contents.append({"role": role, "parts": parts})
 
 
 def _reasoning(item: Mapping[str, JsonValue]) -> list[JsonObject]:
-    carrier = item.get("encrypted_content") or item.get("signature") or item.get("data")
-    if carrier:
+    carrier = item.get("encrypted_content")
+    if not bool(carrier):
+        carrier = item.get("signature")
+    if not bool(carrier):
+        carrier = item.get("data")
+    if bool(carrier):
         if not is_replay(carrier):
             # Foreign provider native state is never a Google thought signature.
             raise GeminiConversionError(
@@ -130,10 +137,10 @@ def apply_reasoning(
     if not native:
         thinking["includeThoughts"] = policy.output_enabled
     if policy.control is ReasoningControl.OFF:
-        thinking.pop("thinkingLevel", None)
+        _ = thinking.pop("thinkingLevel", None)
         thinking.update(thinkingBudget=0, includeThoughts=False)
     elif (budget := policy.numeric_budget_tokens) is not None:
-        thinking.pop("thinkingLevel", None)
+        _ = thinking.pop("thinkingLevel", None)
         thinking["thinkingBudget"] = budget
 
 
@@ -189,7 +196,7 @@ def _function_result(
     text = "\n".join(json_text(part["text"]) for part in parts if "text" in part)
     result: JsonObject = {"id": call_id, "name": name, "response": {"output": text}}
     images = [part for part in parts if "inlineData" in part]
-    if images:
+    if len(images) > 0:
         result["parts"] = images
     return {"functionResponse": result}
 
@@ -218,6 +225,18 @@ def chat_to_gemini(
     contents: list[JsonObject] = []
     system: list[JsonObject] = []
     calls: dict[str, str] = {}
+    results: dict[str, JsonObject] = {}
+
+    def flush_results() -> None:
+        if len(results) == 0:
+            return
+        # Signed Gemini calls can lack IDs. Restore call order before replay
+        # removes the temporary Chat IDs that pair each result with its call.
+        _append(contents, "user", [results[key] for key in calls if key in results])
+        for key in results:
+            del calls[key]
+        results.clear()
+
     for message in json_objects(body["messages"]):
         validate_message_fields(message)
         role = json_text(message["role"])
@@ -229,32 +248,35 @@ def chat_to_gemini(
             continue
         if role == "tool":
             call_id = message.get("tool_call_id")
-            if not isinstance(call_id, str) or call_id not in calls:
+            if (
+                not isinstance(call_id, str)
+                or call_id not in calls
+                or call_id in results
+            ):
                 raise GeminiConversionError("Orphaned tool response")
-            _append(
-                contents,
-                "user",
-                [_function_result(call_id, calls.pop(call_id), message.get("content"))],
+            results[call_id] = _function_result(
+                call_id, calls[call_id], message.get("content")
             )
             continue
+        flush_results()
         parts = []
         if role == "assistant":
             reasoning = {
                 key: value for key, value in message.items() if key != "content"
             }
             parts.extend(_reasoning(reasoning))
-            for detail in json_objects(message.get("reasoning_details") or []):
+            for detail in json_objects_or_empty(message.get("reasoning_details")):
                 if detail.get("type") == "reasoning.encrypted":
                     parts.extend(_reasoning(detail))
                 elif detail.get("type") not in (
                     "reasoning.text",
                     "reasoning.summary",
-                ) or detail.get("signature"):
+                ) or bool(detail.get("signature")):
                     raise GeminiConversionError(
                         "Unsupported protected reasoning detail"
                     )
         parts.extend(_text_parts(message.get("content")))
-        if message.get("refusal"):
+        if bool(message.get("refusal")):
             parts.append({"text": message["refusal"]})
         for call in function_calls(message):
             name = json_text(json_object(call["function"])["name"])
@@ -272,7 +294,8 @@ def chat_to_gemini(
                 }
             )
         _append(contents, "model" if role == "assistant" else "user", parts)
-    if calls and not allow_pending_calls:
+    flush_results()
+    if len(calls) > 0 and not allow_pending_calls:
         raise GeminiConversionError("Unresolved tool calls in history")
     config: JsonObject = {}
     for source, target in {
@@ -284,31 +307,31 @@ def chat_to_gemini(
     }.items():
         if body.get(source) is not None:
             config[target] = body[source]
-    if limit := body.get("max_completion_tokens") or body.get("max_tokens"):
+    if (limit := request.output_token_limit) is not None:
         config["maxOutputTokens"] = limit
     if body.get("stop") is not None:
         config["stopSequences"] = (
             [body["stop"]] if isinstance(body["stop"], str) else body["stop"]
         )
-    if fmt := body.get("response_format"):
+    if bool(fmt := body.get("response_format")):
         _format(config, fmt)
     result: JsonObject = {
         "model": request.model,
         "contents": contents,
         "generationConfig": config,
     }
-    if system:
+    if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
     declarations = []
-    for tool in json_objects(body.get("tools") or []):
+    for tool in json_objects_or_empty(body.get("tools")):
         if tool.get("type") != "function":
             raise GeminiConversionError("Native Gemini supports function tools only")
         function = json_object(tool["function"])
-        if function.get("strict"):
+        if bool(function.get("strict")):
             raise GeminiConversionError(
                 "Native Gemini cannot enforce strict function tools"
             )
-        if set(function) - {"name", "description", "parameters", "strict"}:
+        if not {"name", "description", "parameters", "strict"}.issuperset(function):
             raise GeminiConversionError("Unsupported function declaration fields")
         declarations.append(
             {
@@ -321,7 +344,7 @@ def chat_to_gemini(
                 ),
             }
         )
-    if declarations:
+    if len(declarations) > 0:
         result["tools"] = [{"functionDeclarations": declarations}]
     if (choice := body.get("tool_choice")) is not None:
         result["toolConfig"] = _tool_config(choice)
@@ -336,17 +359,19 @@ def messages_to_gemini(
     request: MessagesRequest, *, allow_pending_calls: bool = False
 ) -> JsonObject:
     body = dump_messages_request(request)
-    unsupported = set(request.model_extra or {})
-    unsupported.update(key for key in ("mcp_servers", "extra_body") if body.get(key))
+    unsupported = set(request.model_extra) if request.model_extra is not None else set()
+    unsupported.update(
+        key for key in ("mcp_servers", "extra_body") if bool(body.get(key))
+    )
     if not is_noop_context_management(request.context_management):
         unsupported.add("context_management")
-    if unsupported:
+    if len(unsupported) > 0:
         raise GeminiConversionError(
             f"Native Gemini cannot represent Messages fields: {sorted(unsupported)}"
         )
     contents: list[JsonObject] = []
     system: list[JsonObject] = []
-    if body.get("system"):
+    if bool(body.get("system")):
         system = [{"text": part["text"]} for part in content_parts(body["system"])]
     calls: dict[str, str] = {}
     result_parts: list[JsonObject] | None = None
@@ -354,7 +379,7 @@ def messages_to_gemini(
     for message in restore_web_search_history(json_objects(body["messages"])):
         role = json_text(message["role"])
         parts: list[JsonObject] = []
-        if message.get("reasoning_content"):
+        if bool(message.get("reasoning_content")):
             parts.append({"text": message["reasoning_content"], "thought": True})
         for block in resolve_messages_replay(content_parts(message.get("content"))):
             if not isinstance(block, dict):
@@ -367,7 +392,7 @@ def messages_to_gemini(
             elif kind in ("thinking", "redacted_thinking"):
                 parts.extend(_reasoning(block))
             elif kind == "tool_use":
-                if block.get("extra_content"):
+                if bool(block.get("extra_content")):
                     raise GeminiConversionError(
                         "Saved compatibility tool metadata cannot be replayed on native Gemini; start a fresh conversation"
                     )
@@ -386,7 +411,7 @@ def messages_to_gemini(
                 call_id = str(block["tool_use_id"])
                 if call_id not in calls:
                     raise GeminiConversionError("Orphaned tool result")
-                if parts:
+                if len(parts) > 0:
                     raise GeminiConversionError(
                         "Tool results must precede other user content"
                     )
@@ -416,7 +441,9 @@ def messages_to_gemini(
                 result: JsonObject = {
                     "id": call_id,
                     "name": calls.pop(call_id),
-                    "response": {"error" if block.get("is_error") else "output": text},
+                    "response": {
+                        "error" if bool(block.get("is_error")) else "output": text
+                    },
                 }
                 images = [
                     _image(portable_anthropic_image_url(part["source"]))
@@ -427,7 +454,7 @@ def messages_to_gemini(
                     part.get("type") not in ("image", "text") for part in output_parts
                 ):
                     raise GeminiConversionError("Unsupported tool result content")
-                if images:
+                if len(images) > 0:
                     result["parts"] = images
                 result_parts.append({"functionResponse": result})
             else:
@@ -438,8 +465,8 @@ def messages_to_gemini(
                     json_text(json_object(part["functionResponse"])["id"])
                 ]
             )
-        if parts:
-            if role == "user" and calls:
+        if len(parts) > 0:
+            if role == "user" and len(calls) > 0:
                 raise GeminiConversionError(
                     "Unresolved tool calls before user follow-up"
                 )
@@ -447,9 +474,9 @@ def messages_to_gemini(
             contents.append(
                 {"role": "model" if role == "assistant" else "user", "parts": parts}
             )
-        if not calls:
+        if len(calls) == 0:
             result_parts = None
-    if calls and not allow_pending_calls:
+    if len(calls) > 0 and not allow_pending_calls:
         raise GeminiConversionError("Unresolved tool calls in history")
     config: JsonObject = {}
     for source, target in {
@@ -461,22 +488,22 @@ def messages_to_gemini(
     }.items():
         if body.get(source) is not None:
             config[target] = body[source]
-    output = json_object(body.get("output_config") or {})
-    if set(output) - {"effort", "format"}:
+    output = json_object_or_empty(body.get("output_config"))
+    if not {"effort", "format"}.issuperset(output):
         raise GeminiConversionError("Unsupported Messages output_config")
-    if fmt := output.get("format"):
+    if bool(fmt := output.get("format")):
         _format(config, fmt)
     result: JsonObject = {
         "model": request.model,
         "contents": contents,
         "generationConfig": config,
     }
-    if system:
+    if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
-    if body.get("tools"):
+    if bool(body.get("tools")):
         declarations = []
         for tool in json_objects(body["tools"]):
-            if tool.get("strict"):
+            if bool(tool.get("strict")):
                 raise GeminiConversionError(
                     "Native Gemini cannot enforce strict function tools"
                 )
@@ -492,15 +519,15 @@ def messages_to_gemini(
                     ),
                     **(
                         {"description": tool["description"]}
-                        if tool.get("description")
+                        if bool(tool.get("description"))
                         else {}
                     ),
                 }
             )
         result["tools"] = [{"functionDeclarations": declarations}]
-    if body.get("tools") and body.get("tool_choice"):
+    if bool(body.get("tools")) and bool(body.get("tool_choice")):
         choice = json_object(body["tool_choice"])
-        if choice.get("disable_parallel_tool_use"):
+        if bool(choice.get("disable_parallel_tool_use")):
             raise GeminiConversionError(
                 "Native Gemini cannot enforce disable_parallel_tool_use"
             )
@@ -531,11 +558,11 @@ def responses_to_gemini(
         "text",
         "metadata",
     }
-    if unsupported := set(body) - supported:
+    if len(unsupported := set(body) - supported - OPENAI_REQUEST_HINTS) > 0:
         raise GeminiConversionError(
             f"Native Gemini cannot represent Responses fields: {sorted(unsupported)}"
         )
-    if body.get("store") or body.get("parallel_tool_calls") is False:
+    if bool(body.get("store")) or body.get("parallel_tool_calls") is False:
         raise GeminiConversionError(
             "Native Gemini cannot enforce storage or serial tool controls"
         )
@@ -549,7 +576,7 @@ def responses_to_gemini(
     )
     contents: list[JsonObject] = []
     system: list[JsonObject] = (
-        [{"text": body["instructions"]}] if body.get("instructions") else []
+        [{"text": body["instructions"]}] if bool(body.get("instructions")) else []
     )
     calls: dict[str, str] = {}
     for item in items:
@@ -570,12 +597,12 @@ def responses_to_gemini(
         elif kind == "reasoning":
             _append(contents, "model", _reasoning(item))
         elif kind == "function_call":
-            if item.get("extra_content"):
+            if bool(item.get("extra_content")):
                 raise GeminiConversionError(
                     "Saved compatibility tool metadata cannot be replayed on native Gemini; start a fresh conversation"
                 )
             if any(
-                not isinstance(item.get(key), str) or not item[key]
+                not isinstance(item.get(key), str) or not bool(item[key])
                 for key in ("call_id", "name", "arguments")
             ):
                 raise GeminiConversionError(
@@ -590,7 +617,7 @@ def responses_to_gemini(
                 [{"functionCall": {"id": call_id, "name": name, "args": args}}],
             )
         elif kind == "function_call_output":
-            if not isinstance(item.get("call_id"), str) or not item["call_id"]:
+            if not isinstance(item.get("call_id"), str) or item["call_id"] == "":
                 raise GeminiConversionError("Function output requires a call ID")
             call_id = item["call_id"]
             if call_id not in calls:
@@ -606,7 +633,7 @@ def responses_to_gemini(
             )
         else:
             raise GeminiConversionError(f"Unsupported Responses input item {kind!r}")
-    if calls and not allow_pending_calls:
+    if len(calls) > 0 and not allow_pending_calls:
         raise GeminiConversionError("Unresolved function calls in history")
     config: JsonObject = {}
     for source, target in {
@@ -617,7 +644,7 @@ def responses_to_gemini(
         if body.get(source) is not None:
             config[target] = body[source]
     if (text := body.get("text")) is not None:
-        if not isinstance(text, dict) or set(text) - {"format"}:
+        if not isinstance(text, dict) or not {"format"}.issuperset(text):
             raise GeminiConversionError(
                 "Native Gemini cannot represent Responses text controls"
             )
@@ -628,19 +655,19 @@ def responses_to_gemini(
         "contents": contents,
         "generationConfig": config,
     }
-    if system:
+    if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
     declarations = []
-    for tool in json_objects(body.get("tools") or []):
+    for tool in json_objects_or_empty(body.get("tools")):
         if tool.get("type") != "function":
             raise GeminiConversionError("Native Gemini supports function tools only")
-        if tool.get("strict"):
+        if bool(tool.get("strict")):
             raise GeminiConversionError(
                 "Native Gemini cannot enforce strict function tools"
             )
-        if not isinstance(tool.get("name"), str) or not tool["name"]:
+        if not isinstance(tool.get("name"), str) or tool["name"] == "":
             raise GeminiConversionError("Function declarations require a name")
-        if set(tool) - {"type", "name", "description", "parameters", "strict"}:
+        if not {"type", "name", "description", "parameters", "strict"}.issuperset(tool):
             raise GeminiConversionError("Unsupported function declaration fields")
         declarations.append(
             {
@@ -648,12 +675,12 @@ def responses_to_gemini(
                 "parametersJsonSchema": tool.get("parameters", {"type": "object"}),
                 **(
                     {"description": tool["description"]}
-                    if tool.get("description")
+                    if bool(tool.get("description"))
                     else {}
                 ),
             }
         )
-    if declarations:
+    if len(declarations) > 0:
         result["tools"] = [{"functionDeclarations": declarations}]
     if (choice := body.get("tool_choice")) is not None:
         result["toolConfig"] = _tool_config(choice, responses=True)
@@ -661,4 +688,7 @@ def responses_to_gemini(
 
 
 def native_gemini_body(request: GeminiRequest) -> JsonObject:
-    return request.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    body: JsonObject = request.model_dump(
+        mode="json", by_alias=True, exclude_unset=True
+    )
+    return body

@@ -59,7 +59,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_runtest_protocol(item: pytest.Item):
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
     setting: str = item.config.getini("thread_dump_timeout")
     timeout = float(setting)
     if timeout <= 0:

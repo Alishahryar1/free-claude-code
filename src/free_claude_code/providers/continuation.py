@@ -2,8 +2,8 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any
 
+from free_claude_code.core.chat_completions.response import chat_delta
 from free_claude_code.core.continuation_request import (
     ContinuationRequest,
     UpstreamProtocol,
@@ -18,7 +18,9 @@ from free_claude_code.core.json_types import (
     JsonValue,
     json_array,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     optional_string,
 )
 from free_claude_code.core.openai_responses import is_client_call
@@ -28,6 +30,7 @@ from free_claude_code.core.stream_recovery import (
     StreamFailureContext,
     assess_recovery,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .admission import ProviderExecution
@@ -43,24 +46,31 @@ class SourceRecoveryState:
         previous: SourceRecoveryState | None = None,
     ) -> None:
         self._execution = execution
-        self._prior_unsafe_reason = (
-            previous.unsafe_reason or previous._prior_unsafe_reason
+        self._prior_unsafe_reason: str | None = (
+            text_or(previous._attempt_unsafe_reason, previous._prior_unsafe_reason)
             if previous is not None
             else None
         )
         self.unsafe_reason: str | None = None
         self._pending_reasoning: set[int | str] = set()
-        self._signed: set[int | str] = set()
         self._handoff_blocked = False
 
     @property
     def can_handoff(self) -> bool:
-        return not self._handoff_blocked and not self._pending_reasoning
+        return not self._handoff_blocked and len(self._pending_reasoning) == 0
+
+    @property
+    def _attempt_unsafe_reason(self) -> str | None:
+        # The signature arrives last, so open thinking may still be signed.
+        return text_or(
+            self.unsafe_reason,
+            "open_thinking" if len(self._pending_reasoning) > 0 else None,
+        )
 
     def snapshot(
         self,
         *,
-        body: dict[str, Any],
+        body: Mapping[str, JsonValue],
         protocol: UpstreamProtocol,
         normal_stop_seen: bool,
         for_model_fallback: bool = False,
@@ -68,8 +78,10 @@ class SourceRecoveryState:
         return SourceRecoverySnapshot(
             normal_stop_seen=normal_stop_seen,
             structured_output=_structured_output(body, protocol),
-            unsafe_reason=self.unsafe_reason
-            or (self._prior_unsafe_reason if for_model_fallback else None),
+            unsafe_reason=text_or(
+                self._attempt_unsafe_reason,
+                self._prior_unsafe_reason if for_model_fallback else None,
+            ),
             can_handoff=self.can_handoff,
         )
 
@@ -86,7 +98,7 @@ class SourceRecoveryState:
             usage = json_object(payload.get("message", {})).get("usage")
         elif protocol == "responses":
             usage = json_object(payload.get("response", {})).get("usage")
-        if isinstance(usage, dict) and usage:
+        if isinstance(usage, dict) and len(usage) > 0:
             trace_event(
                 stage="provider",
                 event="provider.attempt.usage",
@@ -104,7 +116,10 @@ class SourceRecoveryState:
                 for part in json_objects(
                     json_object(candidate.get("content", {})).get("parts", [])
                 ):
-                    if part.get("thoughtSignature") and self.unsafe_reason is None:
+                    if (
+                        bool(part.get("thoughtSignature"))
+                        and self.unsafe_reason is None
+                    ):
                         self.unsafe_reason = "signed_thinking"
                     if any(
                         key
@@ -121,12 +136,12 @@ class SourceRecoveryState:
                 self.unsafe_reason = "native_content"
                 self._handoff_blocked = True
             for choice in choices:
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 if protected_reasoning({"extra_content": delta.get("extra_content")}):
                     self.unsafe_reason = "native_content"
                 details = delta.get("reasoning_details")
-                if delta.get("audio") or (
-                    details
+                if bool(delta.get("audio")) or (
+                    bool(details)
                     and (
                         not isinstance(details, list)
                         or any(
@@ -150,14 +165,21 @@ class SourceRecoveryState:
                 # The Messages parser classifies malformed block events for retries.
                 return
             block = payload.get("content_block")
+            delta = json_object_or_empty(payload.get("delta"))
+            # Stream pieces are not complete replay records, so nothing is decoded.
+            if any(
+                value.get("type") == "redacted_thinking"
+                or bool(value.get("signature"))
+                or bool(value.get("extra_content"))
+                for value in (block if isinstance(block, dict) else {}, delta)
+            ):
+                self.unsafe_reason = "signed_thinking"
             if isinstance(block, dict) and block.get("type") in (
                 "thinking",
                 "redacted_thinking",
             ):
-                self.unsafe_reason = "signed_thinking"
+                # A signature can still arrive until the block closes.
                 self._pending_reasoning.add(index)
-                if block.get("signature") or block.get("data"):
-                    self._signed.add(index)
             if isinstance(block, dict) and block.get("type") not in (
                 "text",
                 "tool_use",
@@ -166,17 +188,12 @@ class SourceRecoveryState:
             ):
                 self.unsafe_reason = "native_content"
                 self._handoff_blocked = True
-            delta = json_object(payload.get("delta") or {})
-            if (isinstance(block, dict) and block.get("citations")) or delta.get(
+            if (isinstance(block, dict) and bool(block.get("citations"))) or delta.get(
                 "type"
             ) == "citations_delta":
                 self.unsafe_reason = "native_content"
                 self._handoff_blocked = True
-            if delta.get("type") in ("thinking_delta", "signature_delta"):
-                self.unsafe_reason = "signed_thinking"
-                if delta.get("signature"):
-                    self._signed.add(index)
-            if kind == "content_block_stop" and index in self._signed:
+            if kind == "content_block_stop":
                 self._pending_reasoning.discard(index)
         elif protocol == "responses":
             item = payload.get("item")
@@ -193,7 +210,7 @@ class SourceRecoveryState:
             if (
                 kind in {"response.content_part.added", "response.content_part.done"}
                 and isinstance(part, dict)
-                and part.get("annotations")
+                and bool(part.get("annotations"))
             ):
                 self.unsafe_reason = "native_content"
                 self._handoff_blocked = True
@@ -213,7 +230,7 @@ class SourceRecoveryState:
                 self._handoff_blocked = True
         if (
             continuing
-            and self.unsafe_reason
+            and self.unsafe_reason not in (None, "")
             and not (protocol == "gemini" and self.unsafe_reason == "signed_thinking")
         ):
             raise ExecutionFailure(
@@ -229,19 +246,19 @@ class SourceRecoveryState:
         ):
             self.unsafe_reason = "hosted_or_native_content"
             self._handoff_blocked = True
-        identity = optional_string(item.get("id")) or ""
-        if item.get("encrypted_content"):
+        identity = text_or(optional_string(item.get("id")), "")
+        if bool(item.get("encrypted_content")):
             self.unsafe_reason = "opaque_reasoning"
             if not completed:
                 self._pending_reasoning.add(identity)
         if completed:
             self._pending_reasoning.discard(identity)
         if any(
-            part.get("annotations")
+            bool(part.get("annotations"))
             or part.get("type")
             not in ("output_text", "refusal", "reasoning_text", "summary_text")
             for field in ("content", "summary")
-            for part in json_objects(item.get(field) or [])
+            for part in json_objects_or_empty(item.get(field))
         ):
             self.unsafe_reason = "native_content"
             self._handoff_blocked = True
@@ -249,14 +266,14 @@ class SourceRecoveryState:
 
 @dataclass(frozen=True, slots=True)
 class PublicRecovery:
-    body: dict[str, Any] | None = None
+    body: JsonObject | None = None
 
 
 def public_stream_failure(
     failure: ExecutionFailure,
     *,
     source: SourceRecoveryState,
-    body: dict[str, Any],
+    body: Mapping[str, JsonValue],
     protocol: UpstreamProtocol,
     normal_stop_seen: bool,
     responses_failure_payload: JsonObject | None = None,
@@ -270,7 +287,7 @@ def public_stream_failure(
     )
     if (
         failure.stream_context is not None
-        and failure.stream_context.source.unsafe_reason
+        and failure.stream_context.source.unsafe_reason not in (None, "")
     ):
         snapshot = replace(
             snapshot, unsafe_reason=failure.stream_context.source.unsafe_reason
@@ -285,24 +302,22 @@ def _structured_output(
     body: Mapping[str, JsonValue], protocol: UpstreamProtocol
 ) -> bool:
     if protocol == "gemini":
-        config = json_object(body.get("generationConfig") or {})
-        format_ = json_object(config.get("responseFormat") or {})
-        text = json_object(format_.get("text") or {})
+        config = json_object_or_empty(body.get("generationConfig"))
+        format_ = json_object_or_empty(config.get("responseFormat"))
+        text = json_object_or_empty(format_.get("text"))
         return (
             config.get("responseMimeType") == "application/json"
             or text.get("mimeType") == "APPLICATION_JSON"
-            or bool(
-                config.get("responseSchema")
-                or config.get("responseJsonSchema")
-                or text.get("schema")
-            )
+            or bool(config.get("responseSchema"))
+            or bool(config.get("responseJsonSchema"))
+            or bool(text.get("schema"))
         )
     if protocol == "chat":
-        extra = json_object(body.get("extra_body") or {})
+        extra = json_object_or_empty(body.get("extra_body"))
         value = extra.get("response_format", body.get("response_format"))
     else:
-        options = json_object(
-            body.get("text" if protocol == "responses" else "output_config") or {}
+        options = json_object_or_empty(
+            body.get("text" if protocol == "responses" else "output_config")
         )
         value = options.get("format")
     return is_structured_text_format(value)
@@ -311,7 +326,7 @@ def _structured_output(
 def public_recovery(
     execution: ProviderExecution,
     *,
-    body: dict[str, Any],
+    body: JsonObject,
     request: ContinuationRequest,
     retryable: bool,
     normal_stop_seen: bool,

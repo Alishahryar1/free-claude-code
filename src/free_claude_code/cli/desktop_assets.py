@@ -28,4 +28,4 @@ def export_app_icon(destination: Path) -> None:
     """Copy the packaged native icon to an installer-owned destination."""
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(app_icon_bytes(destination.suffix))
+    _ = destination.write_bytes(app_icon_bytes(destination.suffix))

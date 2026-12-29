@@ -21,7 +21,7 @@ def legacy_explicit_env_path(
 
     source = env if env is not None else os.environ
     value = source.get(FCC_ENV_FILE_ENV, "").strip()
-    return Path(value).expanduser() if value else None
+    return Path(value).expanduser() if value != "" else None
 
 
 def verified_checkout_env_path() -> Path | None:

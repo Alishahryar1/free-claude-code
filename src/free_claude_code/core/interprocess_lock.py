@@ -10,7 +10,7 @@ if os.name == "nt":
 
     def _try_lock(handle: BinaryIO) -> bool:
         # Windows can lock beyond EOF, so no initialization write is needed.
-        handle.seek(0)
+        _ = handle.seek(0)
         try:
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
@@ -18,7 +18,7 @@ if os.name == "nt":
         return True
 
     def _unlock(handle: BinaryIO) -> None:
-        handle.seek(0)
+        _ = handle.seek(0)
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 else:

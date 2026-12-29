@@ -194,7 +194,7 @@ def test_catalog_rejects_missing_or_unroutable_default(
     if default is not None:
         payload["default_model_id"] = default
     with pytest.raises(ValueError, match="default"):
-        model_catalog_from_response(payload)
+        _ = model_catalog_from_response(payload)
 
 
 def test_http_catalog_preserves_nonblank_identity_and_selects_default_by_id() -> None:

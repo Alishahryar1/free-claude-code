@@ -6,7 +6,7 @@ from copy import deepcopy
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import decode_replay
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.kilo import KiloProvider
@@ -17,9 +17,9 @@ from free_claude_code.providers.openai_chat.stream_output import (
     AnthropicChatStreamOutput,
     ChatStreamUsage,
 )
+from tests.providers.chat_support import reasoning_chunks
+from tests.providers.history_support import events_for, history_harness, saved_reply
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_history_transports import _events_for, _harness, _saved_reply
-from tests.providers.test_native_reasoning_completion import _chunks
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -35,14 +35,14 @@ def _responses_events(
     streamed: bool = True,
     late: bool = False,
     signature: str | None = None,
-):
-    source = deepcopy(_events_for("responses"))
+) -> list[JsonObject]:
+    source = deepcopy(events_for("responses"))
     reasoning: JsonObject = {
         **object_payload(source[3]["item"]),
         "summary": [],
         "content": [],
     }
-    reasoning.pop("encrypted_content", None)
+    _ = reasoning.pop("encrypted_content", None)
     part_type = "summary_text" if field == "summary" else "reasoning_text"
     reasoning[field] = [{"type": part_type, "text": text} for text in texts]
     if signature is not None:
@@ -123,11 +123,15 @@ def _responses_events(
 @pytest.mark.parametrize("field", ["summary", "content"])
 async def test_native_reasoning_parts_are_saved_and_replayed_once(field: str) -> None:
     upstream = _responses_events(["First part.", "Second part."], field=field)
-    async with _harness("responses", lambda _: (200, upstream)) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("responses", lambda _: (200, upstream)) as (
+        send,
+        bodies,
+        _,
+    ):
+        saved = await saved_reply(
             send("messages", [{"role": "user", "content": "hello"}]), "messages"
         )
-        await _saved_reply(
+        await saved_reply(
             send("messages", [*saved, {"role": "user", "content": "next"}]), "messages"
         )
     for text in ("First part.", "Second part."):
@@ -145,7 +149,7 @@ async def test_completed_only_reasoning_keeps_final_answer_open(field: str) -> N
         late=True,
         signature="cipher",
     )
-    async with _harness("responses", lambda _: (200, upstream)) as (send, _, _):
+    async with history_harness("responses", lambda _: (200, upstream)) as (send, _, _):
         frames = [
             frame
             async for frame in send("messages", [{"role": "user", "content": "hello"}])
@@ -170,7 +174,7 @@ async def test_completed_only_reasoning_keeps_final_answer_open(field: str) -> N
 async def test_chat_secondary_reasoning_prefix_is_not_repeated(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -189,11 +193,11 @@ async def test_chat_secondary_reasoning_prefix_is_not_repeated(
             ({"reasoning_content": "thought."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     assert json.dumps(saved).count("Full ") == 1
@@ -239,8 +243,8 @@ async def test_independent_native_items_keep_their_own_text_and_signature() -> N
     array_payload(object_payload(upstream[-1]["response"])["output"]).append(second)
     for sequence, event in enumerate(upstream):
         event["sequence_number"] = sequence
-    async with _harness("responses", lambda _: (200, upstream)) as (send, _, _):
-        saved = await _saved_reply(
+    async with history_harness("responses", lambda _: (200, upstream)) as (send, _, _):
+        saved = await saved_reply(
             send("messages", [{"role": "user", "content": "hello"}]), "messages"
         )
     thinking = [
@@ -261,8 +265,8 @@ async def test_native_signed_empty_thinking_keeps_its_block_kind() -> None:
     upstream = _responses_events(
         [""], field="content", streamed=False, signature="empty-signed"
     )
-    async with _harness("responses", lambda _: (200, upstream)) as (send, _, _):
-        saved = await _saved_reply(
+    async with history_harness("responses", lambda _: (200, upstream)) as (send, _, _):
+        saved = await saved_reply(
             send("messages", [{"role": "user", "content": "hello"}]), "messages"
         )
     block = array_payload(saved[0]["content"])[0]
@@ -348,11 +352,15 @@ async def test_chat_signed_details_keep_their_own_text_on_replay(
     if native_alias:
         for (delta, _), text in zip(deltas, aliases, strict=False):
             delta["reasoning_content"] = text
-    async with _harness("chat", lambda _: (200, _chunks(deltas))) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, reasoning_chunks(deltas))) as (
+        send,
+        bodies,
+        _,
+    ):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     if wire == "messages":
@@ -401,7 +409,7 @@ async def test_chat_signed_details_keep_their_own_text_on_replay(
 async def test_chat_explicit_signed_empty_text_retains_its_kind(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -419,11 +427,11 @@ async def test_chat_explicit_signed_empty_text_retains_its_kind(
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     if wire == "messages":
@@ -490,18 +498,18 @@ async def test_native_first_alias_preserves_later_signed_details(
     deltas.extend(({"reasoning_details": parts}, finish) for parts, finish in typed)
     if not after_answer:
         deltas.append(({"content": "Answer."}, "stop"))
-    async with _harness(
+    async with history_harness(
         "chat",
-        lambda _: (200, _chunks(deltas)),
+        lambda _: (200, reasoning_chunks(deltas)),
         chat_provider_factory=lambda: KiloProvider(
             make_provider_config(api_key="a", base_url="https://provider.invalid/v1"),
             admission=immediate_admission(),
         ),
     ) as (send, bodies, _):
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     assistant = object_array(bodies[-1]["messages"])[0]
@@ -522,7 +530,7 @@ async def test_native_first_alias_preserves_later_signed_details(
 async def test_identical_signed_details_keep_independent_ownership(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             ({"reasoning_content": "Same.Same."}, None),
             ({"content": "Answer."}, None),
@@ -547,11 +555,11 @@ async def test_identical_signed_details_keep_independent_ownership(
             ),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     assert object_array(bodies[-1]["messages"])[0]["reasoning_details"] == [

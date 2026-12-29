@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 from free_claude_code.api.dependencies import app_services
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.routing import ModelRouter
-from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.custom_providers import CustomProviderDefinition
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.model_capabilities import ModelInputModality
@@ -31,19 +31,23 @@ def _settings(
     model_opus: str | None = "open_router/anthropic/claude-opus",
     model_haiku: str | None = "deepseek/deepseek-chat",
     model_fallbacks: tuple[ModelFallback, ...] | None = None,
+    custom_providers: tuple[CustomProviderDefinition, ...] = (),
 ) -> Settings:
-    return Settings.model_construct(
-        model=model,
-        model_fable=model_fable,
-        model_opus=model_opus,
-        model_sonnet=None,
-        model_haiku=model_haiku,
-        model_fallbacks=model_fallbacks,
-        proxy_auth_enabled=False,
-        proxy_auth_token="freecc",
-        deepseek_api_keys=normalize_api_keys("deepseek-key"),
-        open_router_api_keys=normalize_api_keys("open-router-key"),
-        wafer_api_keys=normalize_api_keys("wafer-key"),
+    return settings_from_env(
+        {
+            "MODEL": model,
+            "MODEL_FABLE": model_fable,
+            "MODEL_OPUS": model_opus,
+            "MODEL_SONNET": None,
+            "MODEL_HAIKU": model_haiku,
+            "MODEL_FALLBACKS": model_fallbacks,
+            "PROXY_AUTH_ENABLED": False,
+            "ANTHROPIC_AUTH_TOKEN": "freecc",
+            "DEEPSEEK_API_KEY": "deepseek-key",
+            "OPENROUTER_API_KEY": "open-router-key",
+            "WAFER_API_KEY": "wafer-key",
+            "FCC_CUSTOM_PROVIDERS": custom_providers,
+        }
     )
 
 
@@ -61,8 +65,8 @@ def test_claude_shortcuts_are_exactly_four_current_versions_and_route_by_tier(
 ) -> None:
     expected = {
         "claude-fable-5-2": "Claude Fable 5.2",
-        "claude-opus-5-5": "Claude Opus 5.5",
-        "claude-sonnet-5-5": "Claude Sonnet 5.5",
+        "claude-opus-5-6": "Claude Opus 5.6",
+        "claude-sonnet-5-6": "Claude Sonnet 5.6",
         "claude-haiku-5-5": "Claude Haiku 5.5",
     }
     settings = _settings().model_copy(
@@ -211,7 +215,7 @@ def test_models_list_includes_configured_refs_cached_provider_models_and_aliases
         display_names["claude-3-freecc-no-thinking/open_router/meta/llama-3.3"]
         == "open_router/meta/llama-3.3 (no thinking)"
     )
-    assert "claude-sonnet-5-5" in ids
+    assert "claude-sonnet-5-6" in ids
     assert "claude-fable-5-2" in ids
     assert data["first_id"] == ids[0]
     assert data["last_id"] == ids[-1]
@@ -231,8 +235,11 @@ def test_claude_models_use_custom_provider_display_name_without_changing_ids() -
         display_name="Phoenix",
         base_url="https://gateway.example/v1",
     )
-    settings = _settings(model=model_ref, model_opus=None, model_haiku=None).model_copy(
-        update={"custom_providers": (definition,)}
+    settings = _settings(
+        model=model_ref,
+        model_opus=None,
+        model_haiku=None,
+        custom_providers=(definition,),
     )
     app = create_test_app(settings)
     provider_manager_for_app(app).cache_model_infos(
@@ -369,7 +376,7 @@ def test_models_list_works_with_empty_discovery_catalog() -> None:
         "anthropic/open_router/anthropic/claude-opus",
         "claude-3-freecc-no-thinking/open_router/anthropic/claude-opus",
     ]
-    assert "claude-sonnet-5-5" in ids
+    assert "claude-sonnet-5-6" in ids
 
 
 def test_direct_model_views_exclude_claude_aliases_and_duplicate_variants() -> None:
@@ -391,7 +398,7 @@ def test_direct_model_views_exclude_claude_aliases_and_duplicate_variants() -> N
         "claude-3-freecc-no-thinking/open_router/plain-model",
         "open_router/reasoning-model",
     ]
-    assert "claude-sonnet-5-5" not in {
+    assert "claude-sonnet-5-6" not in {
         object_payload(row)["id"] for row in array_payload(messages["data"])
     }
     assert all(

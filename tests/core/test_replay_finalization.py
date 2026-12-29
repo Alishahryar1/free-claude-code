@@ -1,5 +1,9 @@
 """Only actual replay fields are sealed against the published response."""
 
+from collections.abc import AsyncIterator
+from typing import Never
+from weakref import ref
+
 import pytest
 
 from free_claude_code.api.stream_delivery import PublicResponseStream
@@ -45,7 +49,7 @@ def test_terminal_snapshot_reuses_sealed_carrier() -> None:
     }
 
     # A later snapshot must not re-read now-protected public output.
-    def unexpected():
+    def unexpected() -> Never:
         raise AssertionError("Replay was already finalized")
 
     assert finalize_replay(completed, unexpected, cache)
@@ -63,7 +67,7 @@ def test_carrier_looking_answer_text_is_not_interpreted() -> None:
         "delta": {"type": "text_delta", "text": "fcc:history:v1:not-a-carrier"},
     }
 
-    def unexpected():
+    def unexpected() -> Never:
         raise AssertionError("Ordinary text is not replay metadata")
 
     assert not finalize_replay(object_payload(payload), unexpected, {})
@@ -77,7 +81,7 @@ def test_missing_public_prefix_prevents_draft_publication() -> None:
         }
     }
     with pytest.raises(HistoryReplayError):
-        finalize_replay(
+        _ = finalize_replay(
             object_payload(payload), DeliveredResponse("messages").snapshot, {}
         )
 
@@ -91,7 +95,7 @@ async def test_disconnected_public_stream_releases_replay_state(
 
     closed = []
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         try:
             yield 'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"prefix suffix"}]}}]}\n\n'
             yield (
@@ -129,8 +133,8 @@ async def test_disconnected_public_stream_releases_replay_state(
     )
     await anext(stream)
     if publish_carrier:
-        await anext(stream)
-        assert stream._replay_carriers
+        assert "thoughtSignature" in await anext(stream)
+    publication = ref(stream._publication)
     await stream.aclose()
     assert closed == [True]
-    assert not stream._replay_carriers
+    assert publication() is None

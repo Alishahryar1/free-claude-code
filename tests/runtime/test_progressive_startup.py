@@ -3,7 +3,7 @@
 import asyncio
 import threading
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,28 +13,28 @@ from free_claude_code.api.ports import ApiServices
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.readiness import InitializationWait
-from free_claude_code.config.api_keys import normalize_api_keys
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
-from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.runtime.catalog_support import finish_discovery
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
+from tests.runtime.catalog_support import CatalogProvider, finish_discovery
 from tests.web_tools_support import StubWebToolsClient
 
 
-def _settings():
-    return Settings().model_copy(
-        update={
-            "model": "nvidia_nim/one",
-            "nvidia_nim_api_keys": normalize_api_keys("test"),
-            "groq_api_keys": normalize_api_keys("test"),
-            "messaging_platform": "none",
+def _settings() -> Settings:
+    return settings_from_env(
+        {
+            "MODEL": "nvidia_nim/one",
+            "NVIDIA_NIM_API_KEY": "test",
+            "GROQ_API_KEY": "test",
+            "MESSAGING_PLATFORM": "none",
         }
     )
 
@@ -42,23 +42,13 @@ def _settings():
 @pytest.mark.asyncio
 async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(spec=BaseProvider)
 
-    async def list_models():
+    async def list_models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("one")})
 
-    provider.list_model_infos = AsyncMock(side_effect=list_models)
-
-    async def construct(
-        _provider_id,
-        _settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
-    ):
-        return provider
+    provider = CatalogProvider(list_models)
 
     manager = ProviderRuntimeManager(
         _settings(),
@@ -66,7 +56,7 @@ async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
             ProviderRuntime(
                 settings,
                 admission_registry,
-                provider_constructor=construct,
+                provider_constructor=AsyncMock(return_value=provider),
             )
         ),
     )
@@ -76,7 +66,13 @@ async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
         transcriber=None,
     )
     app = create_app(
-        ApiServices(manager, runtime, runtime, web_tools=StubWebToolsClient())
+        ApiServices(
+            manager,
+            runtime,
+            runtime,
+            web_tools=StubWebToolsClient(),
+            integrations=runtime.integrations,
+        )
     )
     try:
         await asyncio.wait_for(runtime.start(), 1)
@@ -96,25 +92,22 @@ async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
 @pytest.mark.asyncio
 async def test_independent_provider_and_cancelled_waiter_share_initialization() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    slow, fast = MagicMock(spec=BaseProvider), MagicMock(spec=BaseProvider)
 
-    async def slow_models():
+    async def slow_models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("slow")})
 
-    slow.list_model_infos = AsyncMock(side_effect=slow_models)
-    fast.list_model_infos = AsyncMock(
-        return_value=frozenset({ProviderModelInfo("one")})
-    )
+    slow = CatalogProvider(slow_models)
+    fast = CatalogProvider(frozenset({ProviderModelInfo("one")}))
 
     async def construct(
         provider_id: str,
-        _settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
-    ):
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> CatalogProvider:
         return slow if provider_id == "groq" else fast
 
     manager = ProviderRuntimeManager(
@@ -136,13 +129,11 @@ async def test_independent_provider_and_cancelled_waiter_share_initialization() 
         await entered.wait()
         assert await leases[2].resolve_provider("nvidia_nim") is fast
         assert leases[2].model_info("nvidia_nim", "one") is not None
-        waiting[0].cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting[0]
+        await cancel_and_assert_cancelled(waiting[0])
         assert not waiting[1].done()
         release.set()
         assert await waiting[1] is slow
-        assert slow.list_model_infos.await_count == 1
+        assert slow.list_calls == 1
     finally:
         release.set()
         await asyncio.gather(*waiting, return_exceptions=True)
@@ -175,15 +166,16 @@ async def test_wait_timeout_does_not_cancel_initializer_and_settled_work_still_w
 async def test_failed_discovery_construction_recovers_in_same_generation(
     refresh: bool,
 ) -> None:
-    provider = MagicMock(spec=BaseProvider)
-    provider.list_model_infos = AsyncMock(
-        return_value=frozenset({ProviderModelInfo("one")})
-    )
+    provider = CatalogProvider(frozenset({ProviderModelInfo("one")}))
     attempts = 0
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> CatalogProvider:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
@@ -214,7 +206,7 @@ async def test_failed_discovery_construction_recovers_in_same_generation(
         assert attempts == 2
     finally:
         await manager.close()
-    provider.cleanup.assert_awaited_once_with()
+    assert provider.cleanup_calls == 1
 
 
 @pytest.mark.asyncio
@@ -223,13 +215,17 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
     monkeypatch: pytest.MonkeyPatch, cancel: bool
 ) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(spec=BaseProvider)
+    provider = CatalogProvider()
     attempts = 0
     construction = None
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> CatalogProvider:
         nonlocal attempts, construction
         attempts += 1
         if attempts == 1:
@@ -262,9 +258,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
         waiting = asyncio.create_task(lease.resolve_provider("nvidia_nim"))
         await asyncio.wait_for(entered.wait(), 1)
         if cancel:
-            waiting.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await waiting
+            await cancel_and_assert_cancelled(waiting)
         else:
             with pytest.raises(ApplicationUnavailableError, match="still starting"):
                 await asyncio.wait_for(asyncio.shield(waiting), 1)
@@ -278,7 +272,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
     finally:
         release.set()
         if waiting is not None:
-            waiting.cancel()
+            _ = waiting.cancel()
             await asyncio.gather(waiting, return_exceptions=True)
         await lease.release()
         await manager.close()
@@ -288,14 +282,14 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
 async def test_cancellation_drains_the_actual_worker() -> None:
     entered, release = threading.Event(), threading.Event()
 
-    def worker():
+    def worker() -> None:
         entered.set()
-        release.wait()
+        assert release.wait()
 
     task = asyncio.create_task(run_sync_owned(worker))
     try:
         await asyncio.to_thread(entered.wait)
-        task.cancel()
+        cancel_pending(task)
         await asyncio.sleep(0)
         assert not task.done()
     finally:
@@ -307,38 +301,29 @@ async def test_cancellation_drains_the_actual_worker() -> None:
 @pytest.mark.asyncio
 async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    providers = []
+    generations = 0
 
     def factory(
         settings: Settings,
         admission_registry: ProviderAdmissionRegistry,
         history_cache: object = None,
-    ):
-        provider = MagicMock(spec=BaseProvider)
-        providers.append(provider)
-        ordinal = len(providers)
+    ) -> ProviderRuntime:
+        nonlocal generations
+        generations += 1
+        ordinal = generations
 
-        async def models():
+        async def models() -> frozenset[ProviderModelInfo]:
             if ordinal == 1:
                 entered.set()
                 await release.wait()
             return frozenset({ProviderModelInfo(f"model-{ordinal}")})
 
-        provider.list_model_infos = AsyncMock(side_effect=models)
-
-        async def construct(
-            _provider_id,
-            _settings,
-            _admission_registry,
-            _api_key_number,
-            _history_cache=None,
-        ):
-            return provider
+        provider = CatalogProvider(models)
 
         return ProviderRuntime(
             settings,
             admission_registry,
-            provider_constructor=construct,
+            provider_constructor=AsyncMock(return_value=provider),
         )
 
     manager = ProviderRuntimeManager(_settings(), runtime_factory=factory)
@@ -359,7 +344,7 @@ async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
         release.set()
         await asyncio.gather(waiting, return_exceptions=True)
         await old.release()
-        if new:
+        if new is not None:
             await new.release()
         await manager.close()
 
@@ -370,24 +355,14 @@ async def test_catalog_publication_exposes_configured_models_before_discovery(
 ) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
     path = tmp_path / "catalog.json"
-    path.write_text("prior complete catalog", encoding="utf-8")
-    provider = MagicMock(spec=BaseProvider)
+    _ = path.write_text("prior complete catalog", encoding="utf-8")
 
-    async def models():
+    async def models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("new-model")})
 
-    provider.list_model_infos = AsyncMock(side_effect=models)
-
-    async def construct(
-        _provider_id,
-        _settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
-    ):
-        return provider
+    provider = CatalogProvider(models)
 
     manager = ProviderRuntimeManager(
         _settings(),
@@ -395,7 +370,7 @@ async def test_catalog_publication_exposes_configured_models_before_discovery(
             ProviderRuntime(
                 settings,
                 admission_registry,
-                provider_constructor=construct,
+                provider_constructor=AsyncMock(return_value=provider),
             )
         ),
         model_catalog_publisher=CodexModelCatalogPublisher(path),
@@ -429,29 +404,23 @@ async def test_catalog_wait_follows_replacement(
         settings: Settings,
         admission_registry: ProviderAdmissionRegistry,
         history_cache: object = None,
-    ):
+    ) -> ProviderRuntime:
         nonlocal count
         count += 1
         old = count == 1
-        provider = MagicMock(spec=BaseProvider)
 
-        async def models():
+        async def models() -> frozenset[ProviderModelInfo]:
             if old:
                 entered.set()
                 await release.wait()
             return frozenset({ProviderModelInfo("old" if old else "current")})
 
-        provider.list_model_infos = AsyncMock(side_effect=models)
-
-        async def construct(
-            _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-        ):
-            return provider
+        provider = CatalogProvider(models)
 
         return ProviderRuntime(
             settings,
             admission_registry,
-            provider_constructor=construct,
+            provider_constructor=AsyncMock(return_value=provider),
         )
 
     path = tmp_path / "catalog.json"
@@ -462,7 +431,9 @@ async def test_catalog_wait_follows_replacement(
     )
     lease = await manager.acquire() if retained_request else None
     request = (
-        asyncio.create_task(lease.resolve_provider("nvidia_nim")) if lease else None
+        asyncio.create_task(lease.resolve_provider("nvidia_nim"))
+        if lease is not None
+        else None
     )
     waiting = asyncio.create_task(manager.wait_for_model_catalog("nvidia_nim/one"))
     try:
@@ -480,7 +451,7 @@ async def test_catalog_wait_follows_replacement(
             assert lease.model_info("nvidia_nim", "old") is not None
     finally:
         release.set()
-        waiting.cancel()
+        _ = waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
         if request is not None:
             await asyncio.gather(request, return_exceptions=True)
@@ -496,19 +467,13 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
 ) -> None:
     existing_tasks = asyncio.all_tasks()
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(spec=BaseProvider)
 
-    async def models():
+    async def models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("one")})
 
-    provider.list_model_infos = AsyncMock(side_effect=models)
-
-    async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
-        return provider
+    provider = CatalogProvider(models)
 
     manager = ProviderRuntimeManager(
         _settings(),
@@ -516,7 +481,7 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
             ProviderRuntime(
                 settings,
                 admission_registry,
-                provider_constructor=construct,
+                provider_constructor=AsyncMock(return_value=provider),
             )
         ),
     )
@@ -528,9 +493,7 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
     try:
         await entered.wait()
         if cancel:
-            waiting.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await waiting
+            await cancel_and_assert_cancelled(waiting)
         else:
             with pytest.raises(ApplicationUnavailableError, match="still starting"):
                 await waiting
@@ -543,7 +506,7 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
         assert snapshot.cached_model_info("nvidia_nim", "one") is not None
     finally:
         release.set()
-        waiting.cancel()
+        _ = waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
         await manager.close()
     assert asyncio.all_tasks() <= existing_tasks

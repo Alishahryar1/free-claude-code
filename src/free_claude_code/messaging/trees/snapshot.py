@@ -1,11 +1,11 @@
 """Serializable messaging conversation snapshots."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
 
 from loguru import logger
 
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue, json_object
 
 from ..models import MessageScope
 from .identity import TreeIdentity
@@ -18,13 +18,13 @@ class TreeSnapshot:
 
     scope: MessageScope
     root_id: str
-    nodes: dict[str, dict[str, Any]]
+    nodes: dict[str, JsonObject]
 
     @property
     def identity(self) -> TreeIdentity:
         return TreeIdentity(scope=self.scope, root_id=self.root_id)
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self) -> JsonObject:
         return {
             "scope": {
                 "platform": self.scope.platform,
@@ -34,43 +34,14 @@ class TreeSnapshot:
             "nodes": dict(self.nodes),
         }
 
-    @classmethod
-    def from_json(cls, data: Any) -> TreeSnapshot | None:
-        if not isinstance(data, dict):
-            return None
-        root_id = data.get("root_id")
-        nodes = data.get("nodes")
-        if root_id is None or not isinstance(nodes, dict):
-            return None
-        normalized_root_id = str(root_id)
-        scope_data = data.get("scope")
-        scope: MessageScope | None = None
-        if isinstance(scope_data, dict):
-            platform = scope_data.get("platform")
-            chat_id = scope_data.get("chat_id")
-            if platform is not None and chat_id is not None:
-                scope = MessageScope(platform=str(platform), chat_id=str(chat_id))
-        if scope is None:
-            scope = _legacy_scope(normalized_root_id, nodes)
-        if scope is None:
-            logger.warning(
-                "Skipping messaging tree snapshot without recoverable scope: "
-                "root_id={}",
-                normalized_root_id,
-            )
-            return None
-        return cls(scope=scope, root_id=normalized_root_id, nodes=dict(nodes))
-
     def lookup_ids(self) -> set[str]:
         lookup_ids: set[str] = set()
         for node_key, node_data in self.nodes.items():
             lookup_ids.add(node_key)
-            if not isinstance(node_data, dict):
-                continue
-            node_id: object = node_data.get("node_id")
+            node_id = node_data.get("node_id")
             if node_id is not None:
                 lookup_ids.add(str(node_id))
-            status_message_id: object = node_data.get("status_message_id")
+            status_message_id = node_data.get("status_message_id")
             if status_message_id is not None:
                 lookup_ids.add(str(status_message_id))
         return lookup_ids
@@ -84,29 +55,28 @@ class ConversationSnapshot:
 
     @property
     def is_empty(self) -> bool:
-        return not self.trees
+        return len(self.trees) == 0
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self) -> JsonObject:
         return {"trees": [tree.to_json() for tree in self.trees.values()]}
 
     @classmethod
-    def from_json(cls, data: Any) -> ConversationSnapshot:
-        if not isinstance(data, dict):
-            return cls()
-        raw_trees = data.get("trees", [])
-        if isinstance(raw_trees, dict):
-            candidates = raw_trees.values()
-        elif isinstance(raw_trees, list):
-            candidates = raw_trees
-        else:
-            return cls()
+    def from_legacy_trees(cls, records: Iterable[JsonValue]) -> ConversationSnapshot:
+        # Select the last record for each identity before validating its nodes.
+        latest: dict[TreeIdentity, JsonObject] = {}
+        for raw in records:
+            record = _legacy_record(raw)
+            if record is not None:
+                identity, nodes = record
+                latest[identity] = nodes
 
         trees: dict[TreeIdentity, TreeSnapshot] = {}
-        for raw_tree in candidates:
-            snapshot = TreeSnapshot.from_json(raw_tree)
-            if snapshot is None:
+        for identity, raw_nodes in latest.items():
+            try:
+                nodes = {key: json_object(node) for key, node in raw_nodes.items()}
+            except TypeError:
                 continue
-            trees[snapshot.identity] = snapshot
+            trees[identity] = TreeSnapshot(identity.scope, identity.root_id, nodes)
         return cls(trees=trees)
 
     def get_tree(self, identity: TreeIdentity) -> TreeSnapshot | None:
@@ -117,20 +87,31 @@ class ConversationSnapshot:
         trees[tree_snapshot.identity] = tree_snapshot
         return ConversationSnapshot(trees=trees)
 
-    def without_tree(self, identity: TreeIdentity) -> ConversationSnapshot:
-        trees = dict(self.trees)
-        trees.pop(identity, None)
-        return ConversationSnapshot(trees=trees)
 
-    def without_scope(self, scope: MessageScope) -> ConversationSnapshot:
-        """Remove every tree belonging to one platform chat."""
-        return ConversationSnapshot(
-            trees={
-                identity: tree
-                for identity, tree in self.trees.items()
-                if identity.scope != scope
-            }
+def _legacy_record(data: JsonValue) -> tuple[TreeIdentity, JsonObject] | None:
+    if not isinstance(data, dict):
+        return None
+    root_id = data.get("root_id")
+    nodes = data.get("nodes")
+    if root_id is None or not isinstance(nodes, dict):
+        return None
+    normalized_root_id = str(root_id)
+    scope_data = data.get("scope")
+    scope: MessageScope | None = None
+    if isinstance(scope_data, dict):
+        platform = scope_data.get("platform")
+        chat_id = scope_data.get("chat_id")
+        if platform is not None and chat_id is not None:
+            scope = MessageScope(platform=str(platform), chat_id=str(chat_id))
+    if scope is None:
+        scope = _legacy_scope(normalized_root_id, nodes)
+    if scope is None:
+        logger.warning(
+            "Skipping messaging tree snapshot without recoverable scope: root_id={}",
+            normalized_root_id,
         )
+        return None
+    return TreeIdentity(scope=scope, root_id=normalized_root_id), nodes
 
 
 def _legacy_scope(
@@ -153,7 +134,7 @@ def _legacy_scope(
     return node_scope_from_snapshot(root)
 
 
-def node_scope_from_snapshot(data: dict[str, Any]) -> MessageScope | None:
+def node_scope_from_snapshot(data: JsonObject) -> MessageScope | None:
     """Read the redundant scope carried by legacy node payloads, if present."""
     incoming = data.get("incoming")
     if not isinstance(incoming, dict):
@@ -165,7 +146,7 @@ def node_scope_from_snapshot(data: dict[str, Any]) -> MessageScope | None:
     return MessageScope(platform=str(platform), chat_id=str(chat_id))
 
 
-def node_to_snapshot(node: MessageNode) -> dict[str, Any]:
+def node_to_snapshot(node: MessageNode) -> JsonObject:
     return {
         "node_id": node.node_id,
         "status_message_id": node.status_message_id,
@@ -176,9 +157,8 @@ def node_to_snapshot(node: MessageNode) -> dict[str, Any]:
     }
 
 
-def node_from_snapshot(data: dict[str, Any], scope: MessageScope) -> MessageNode:
-    state_value: str = data["state"]
-    state = MessageState(state_value)
+def node_from_snapshot(data: JsonObject, scope: MessageScope) -> MessageNode:
+    state = MessageState(data["state"])
     status_message_id = _optional_id(
         data.get("status_message_id"),
         "status_message_id",
@@ -213,12 +193,12 @@ def _required_id(value: object, field_name: str) -> str:
     return normalized
 
 
-def _optional_id(value: Any, field_name: str) -> str | None:
+def _optional_id(value: object, field_name: str) -> str | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, str | int):
         raise ValueError(f"Tree snapshot {field_name} must be a string or integer")
     normalized = str(value)
-    if not normalized:
+    if normalized == "":
         raise ValueError(f"Tree snapshot {field_name} cannot be empty")
     return normalized

@@ -1,5 +1,5 @@
 import json
-from typing import Any, cast
+from typing import cast
 from unittest.mock import patch
 
 import httpx2
@@ -7,19 +7,20 @@ import pytest
 from openai import AsyncOpenAI
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
-from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.config.loader import settings_from_env
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.runtime.runtime import create_provider
-from tests.core.openai_responses.test_client_tool_discovery import AGENTS, SEARCH
-from tests.providers.test_opencode import (
-    _catalog_payload,
-    _provider_with_wire_transports,
-    _responses_event_stream,
+from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
+from tests.provider_calls import provider_call
+from tests.providers.opencode_support import (
+    catalog_payload,
+    opencode_with_transports,
+    responses_event_stream,
 )
 from tests.wire_payload import (
     array_payload,
@@ -49,8 +50,12 @@ async def test_provider_discovery_call_and_result_round_trip(
     namespaced: bool,
 ) -> None:
     native = provider_id == "opencode_zen"
-    requests: list[dict[str, Any]] = []
-    client_name = tool_name or ("edit" if custom else "spawn_agent")
+    requests: list[JsonObject] = []
+    client_name = (
+        tool_name
+        if tool_name not in (None, "")
+        else ("edit" if custom else "spawn_agent")
+    )
     namespace = ("editor" if custom else "agents") if namespaced else None
     result_text = json.dumps([{"type": "function", "name": client_name}])
 
@@ -120,13 +125,11 @@ async def test_provider_discovery_call_and_result_round_trip(
             )
             args = '{"input":"patch"}' if custom else '{"message":"hello"}'
         else:
+            choice = object_payload(requests[1]["tool_choice"])
             if native:
                 replayed_call = object_array(messages)[-2]
                 assert object_payload(replayed_call)["type"] == "function_call"
-                assert (
-                    object_payload(replayed_call)["name"]
-                    == requests[1]["tool_choice"]["name"]
-                )
+                assert object_payload(replayed_call)["name"] == choice["name"]
                 assert "namespace" not in replayed_call
                 assert "namespace" not in object_payload(
                     functions[replayed_call["name"]]
@@ -141,7 +144,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                 function = object_payload(replayed_call)["function"]
                 assert (
                     object_payload(function)["name"]
-                    == requests[1]["tool_choice"]["function"]["name"]
+                    == object_payload(choice["function"])["name"]
                 )
                 assert load_json_value(
                     string_payload(object_payload(function)["arguments"])
@@ -160,10 +163,10 @@ async def test_provider_discovery_call_and_result_round_trip(
         if native:
             packets = [
                 decode_object(line[6:])
-                for line in _responses_event_stream("done").splitlines()
+                for line in responses_event_stream("done").splitlines()
                 if line.startswith("data: ")
             ]
-            if name:
+            if bool(name):
                 call = {
                     "type": "function_call",
                     "id": f"fc_{step}",
@@ -192,7 +195,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                         },
                     },
                 ]
-            if not name:
+            if not bool(name):
                 message: JsonObject = {
                     "id": "msg_done",
                     "type": "message",
@@ -241,7 +244,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                     }
                 ]
             }
-            if name
+            if bool(name)
             else {"content": "done"}
         )
         packets = [
@@ -261,7 +264,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                     {
                         "index": 0,
                         "delta": {},
-                        "finish_reason": "tool_calls" if name else "stop",
+                        "finish_reason": "tool_calls" if bool(name) else "stop",
                     }
                 ],
             },
@@ -274,8 +277,8 @@ async def test_provider_discovery_call_and_result_round_trip(
         )
 
     if native:
-        provider, _, _ = _provider_with_wire_transports(
-            _catalog_payload(), generation_response=upstream
+        provider, _, _ = opencode_with_transports(
+            catalog_payload(), generation_response=upstream
         )
     else:
         client = AsyncOpenAI(
@@ -293,11 +296,13 @@ async def test_provider_discovery_call_and_result_round_trip(
                 (
                     await create_provider(
                         provider_id,
-                        Settings(
-                            open_router_api_keys="test",
-                            nvidia_nim_api_keys="test",
-                            groq_api_keys="test",
-                            mistral_api_keys="test",
+                        settings_from_env(
+                            {
+                                "OPENROUTER_API_KEY": "test",
+                                "NVIDIA_NIM_API_KEY": "test",
+                                "GROQ_API_KEY": "test",
+                                "MISTRAL_API_KEY": "test",
+                            }
                         ),
                         ProviderAdmissionRegistry(
                             ProviderAdmissionLimits(
@@ -310,9 +315,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                     )
                 ),
             )
-    history: list[dict[str, Any]] = [
-        {"role": "user", "content": "Find a tool and use it"}
-    ]
+    history: list[JsonObject] = [{"role": "user", "content": "Find a tool and use it"}]
 
     async def turn() -> JsonObject:
         request = OpenAIResponsesRequest.model_validate(
@@ -333,7 +336,9 @@ async def test_provider_discovery_call_and_result_round_trip(
         output = "".join(
             [
                 frame
-                async for chunk in provider.stream_responses(request)
+                async for chunk in provider.stream_responses(
+                    request, provider_call(request.model)
+                )
                 for frame in chunk.frames
             ]
         )
@@ -359,7 +364,7 @@ async def test_provider_discovery_call_and_result_round_trip(
         definition = (
             {"type": "custom", "name": client_name, "format": {"type": "text"}}
             if custom
-            else {**cast(list[dict[str, Any]], AGENTS["tools"])[0], "name": client_name}
+            else {**object_array(AGENTS["tools"])[0], "name": client_name}
         )
         definitions = (
             [{"type": "namespace", "name": namespace, "tools": [definition]}]
@@ -379,8 +384,8 @@ async def test_provider_discovery_call_and_result_round_trip(
             ]
         )
         if omit_discovery_metadata:
-            history[-1].pop("execution")
-            history[-1].pop("status")
+            del history[-1]["execution"]
+            del history[-1]["status"]
         call = object_array((await turn())["output"])[0]
         assert call["type"] == ("custom_tool_call" if custom else "function_call")
         assert call.get("namespace") == namespace

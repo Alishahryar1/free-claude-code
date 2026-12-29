@@ -117,9 +117,9 @@ def validate_tool_identity(block: JsonObject, seen: set[str]) -> str:
     name = block.get("name")
     if (
         not isinstance(identity, str)
-        or not identity.strip()
+        or identity.strip() == ""
         or not isinstance(name, str)
-        or not name.strip()
+        or name.strip() == ""
     ):
         raise _failure("Completed Messages tool requires an ID and name")
     if identity in seen:

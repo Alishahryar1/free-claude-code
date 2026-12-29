@@ -1,7 +1,6 @@
 """Translate upstream OpenAI Responses events into Anthropic Messages SSE."""
 
 from dataclasses import dataclass, field
-from typing import Any, cast
 
 from free_claude_code.core.anthropic.streaming import AnthropicStreamLedger
 from free_claude_code.core.anthropic.usage import anthropic_input_usage_fields
@@ -12,6 +11,7 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
+from free_claude_code.core.text import text_or
 
 
 class ResponsesStreamFailure(RuntimeError):
@@ -22,9 +22,9 @@ class ResponsesStreamFailure(RuntimeError):
         message: str,
         *,
         code: str | None = None,
-        body: dict[str, Any] | None = None,
+        body: JsonObject | None = None,
         event_type: str | None = None,
-        payload: dict[str, Any] | None = None,
+        payload: JsonObject | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -75,7 +75,9 @@ class ResponsesProviderStream:
         self._origin = origin
         self._pad_empty = pad_empty
         self.generated_output = False
-        self._tool_names = tool_names or OpenAIToolNameCodec.from_names(())
+        self._tool_names = (
+            tool_names if tool_names is not None else OpenAIToolNameCodec.from_names(())
+        )
         self._tools: dict[str, _ToolState] = {}
         self._reasoning: dict[str, _ReasoningState] = {}
         self._refusals: dict[tuple[str, int], str] = {}
@@ -85,7 +87,7 @@ class ResponsesProviderStream:
 
         return [self.ledger.message_start()]
 
-    def feed(self, event_type: str, data: dict[str, Any]) -> list[str]:
+    def feed(self, event_type: str, data: JsonObject) -> list[str]:
         """Consume one Responses event and return zero or more Anthropic events."""
 
         if self.completed:
@@ -105,7 +107,7 @@ class ResponsesProviderStream:
             complete = event_type == "response.refusal.done"
             return self._refusal_text(
                 _string(data.get("item_id")),
-                _integer(data.get("content_index")) or 0,
+                _part_index(data.get("content_index")),
                 _string(data.get("refusal" if complete else "delta")),
                 complete=complete,
             )
@@ -119,15 +121,15 @@ class ResponsesProviderStream:
             raise responses_stream_failure_from_event(event_type, data)
         return []
 
-    def _item_added(self, data: dict[str, Any]) -> list[str]:
+    def _item_added(self, data: JsonObject) -> list[str]:
         item = data.get("item")
         if not isinstance(item, dict):
             return []
         item_id = _string(item.get("id"))
-        if item.get("type") == "function_call" and item_id:
+        if item.get("type") == "function_call" and item_id != "":
             self._tools[item_id] = _ToolState(
                 tool_index=len(self._tools),
-                call_id=_string(item.get("call_id")) or item_id,
+                call_id=text_or(_string(item.get("call_id")), item_id),
                 name=self._tool_names.decode(_string(item.get("name"))),
             )
         if item.get("type") == "message" and self.ledger.blocks.text_started:
@@ -136,17 +138,15 @@ class ResponsesProviderStream:
             return self._item_readable(item, completed=False)
         return []
 
-    def _reasoning_delta(
-        self, data: dict[str, Any], *, summary: bool = False
-    ) -> list[str]:
+    def _reasoning_delta(self, data: JsonObject, *, summary: bool = False) -> list[str]:
         delta = data.get("delta")
-        if not isinstance(delta, str) or not delta:
+        if not isinstance(delta, str) or delta == "":
             return []
         state = self._reasoning.setdefault(
             _string(data.get("item_id")), _ReasoningState()
         )
         field_name = "summary" if summary else "content"
-        key = (field_name, _integer(data.get(field_name + "_index")) or 0)
+        key = (field_name, _part_index(data.get(field_name + "_index")))
         events = self._ensure_reasoning_started(state, completed=False)
         state.parts[key] = state.parts.get(key, "") + delta
         assert state.block_index is not None
@@ -168,7 +168,7 @@ class ResponsesProviderStream:
             self.generated_output = True
         return events
 
-    def _item_readable(self, item: dict[str, Any], *, completed: bool) -> list[str]:
+    def _item_readable(self, item: JsonObject, *, completed: bool) -> list[str]:
         item_id = _string(item.get("id"))
         state = self._reasoning.setdefault(item_id, _ReasoningState())
         events: list[str] = []
@@ -185,10 +185,10 @@ class ResponsesProviderStream:
                 key = (field_name, index)
                 previous = state.parts.get(key, "")
                 state.parts[key] = text
-                if not text:
+                if text == "":
                     continue
                 remaining = text.removeprefix(previous)
-                if remaining:
+                if remaining != "":
                     events.extend(
                         self._ensure_reasoning_started(state, completed=completed)
                     )
@@ -205,9 +205,9 @@ class ResponsesProviderStream:
             [self.ledger.stop_text_block()] if self.ledger.blocks.text_started else []
         )
 
-    def _text_delta(self, data: dict[str, Any]) -> list[str]:
+    def _text_delta(self, data: JsonObject) -> list[str]:
         delta = data.get("delta")
-        if not isinstance(delta, str) or not delta:
+        if not isinstance(delta, str) or delta == "":
             return []
         events = (
             [] if self.ledger.blocks.text_started else [self.ledger.start_text_block()]
@@ -226,7 +226,7 @@ class ResponsesProviderStream:
             {"delta": text.removeprefix(previous) if complete else text}
         )
 
-    def _message_refusal(self, item: dict[str, Any]) -> list[str]:
+    def _message_refusal(self, item: JsonObject) -> list[str]:
         parts = item.get("content")
         if item.get("type") != "message" or not isinstance(parts, list):
             return []
@@ -242,10 +242,10 @@ class ResponsesProviderStream:
             )
         ]
 
-    def _tool_delta(self, data: dict[str, Any]) -> list[str]:
+    def _tool_delta(self, data: JsonObject) -> list[str]:
         item_id = _string(data.get("item_id"))
         delta = data.get("delta")
-        if not item_id or not isinstance(delta, str):
+        if item_id == "" or not isinstance(delta, str):
             return []
         state = self._tools.get(item_id)
         if state is None:
@@ -257,13 +257,13 @@ class ResponsesProviderStream:
             self._tools[item_id] = state
         events = [] if state.started else self._close_text()
         events.extend(self._ensure_tool_started(state))
-        if delta:
+        if delta != "":
             events.append(self.ledger.emit_tool_delta(state.tool_index, delta))
             state.received_delta = True
             self.generated_output = True
         return events
 
-    def _item_done(self, data: dict[str, Any]) -> list[str]:
+    def _item_done(self, data: JsonObject) -> list[str]:
         item = data.get("item")
         if not isinstance(item, dict):
             return []
@@ -276,46 +276,51 @@ class ResponsesProviderStream:
             if state is None:
                 state = _ToolState(
                     tool_index=len(self._tools),
-                    call_id=_string(item.get("call_id")) or item_id,
+                    call_id=text_or(_string(item.get("call_id")), item_id),
                     name=self._tool_names.decode(_string(item.get("name"))),
                 )
                 self._tools[item_id] = state
-            if not state.name:
+            if state.name == "":
                 state.name = self._tool_names.decode(_string(item.get("name")))
             events = [] if state.started else self._close_text()
             events.extend(self._ensure_tool_started(state))
             arguments = item.get("arguments")
-            if not state.received_delta and isinstance(arguments, str) and arguments:
+            if (
+                not state.received_delta
+                and isinstance(arguments, str)
+                and arguments != ""
+            ):
                 events.append(self.ledger.emit_tool_delta(state.tool_index, arguments))
                 self.generated_output = True
             if not state.stopped:
                 events.append(self.ledger.stop_tool_block(state.tool_index))
                 state.stopped = True
-                self.ledger.blocks.tool_states[state.tool_index].started = False
             return events
         if item_type == "reasoning":
             encrypted = item.get("encrypted_content")
+            content = item.get("content")
             events = self._item_readable(item, completed=True)
             state = self._reasoning[item_id]
             carrier = (
-                encode_replay(ReplayRecord(self._origin, cast(JsonObject, item)))
-                if encrypted
+                encode_replay(ReplayRecord(self._origin, item))
+                if bool(encrypted)
                 else None
             )
             if (
                 state.block_index is None
                 and isinstance(encrypted, str)
-                and encrypted
+                and encrypted != ""
+                and isinstance(content, list)
                 and any(
                     isinstance(part, dict)
                     and part.get("type") == "reasoning_text"
                     and part.get("text") == ""
-                    for part in item.get("content") or []
+                    for part in content
                 )
             ):
                 events.extend(self._ensure_reasoning_started(state, completed=True))
             if state.block_index is not None:
-                if carrier:
+                if carrier not in (None, ""):
                     events.append(
                         self.ledger.content_block_delta(
                             state.block_index, "signature_delta", carrier
@@ -324,7 +329,7 @@ class ResponsesProviderStream:
                 events.append(self.ledger.content_block_stop(state.block_index))
                 state.stopped = True
                 return events
-            if isinstance(encrypted, str) and encrypted:
+            if isinstance(encrypted, str) and encrypted != "":
                 index = self.ledger.blocks.allocate_index()
                 events.append(
                     self.ledger.content_block_start(
@@ -352,7 +357,7 @@ class ResponsesProviderStream:
             )
         ]
 
-    def _finish(self, data: dict[str, Any], *, incomplete: bool) -> list[str]:
+    def _finish(self, data: JsonObject, *, incomplete: bool) -> list[str]:
         response = data.get("response")
         response = response if isinstance(response, dict) else {}
         events = []
@@ -372,7 +377,7 @@ class ResponsesProviderStream:
         if self.ledger.blocks.text_started:
             events.append(self.ledger.stop_text_block())
         if self._pad_empty and not self.ledger.has_content_block():
-            events.extend(self.ledger.ensure_text_block())
+            events.append(self.ledger.start_text_block())
             events.append(self.ledger.emit_text_delta(" "))
             events.append(self.ledger.stop_text_block())
         usage = response.get("usage")
@@ -395,7 +400,7 @@ class ResponsesProviderStream:
         )
         stop_reason = (
             "refusal"
-            if filtered or (self._refusals and not incomplete)
+            if filtered or (len(self._refusals) > 0 and not incomplete)
             else "max_tokens"
             if incomplete
             else "end_turn"
@@ -417,7 +422,7 @@ class ResponsesProviderStream:
 
 def responses_stream_failure_from_event(
     event_type: str,
-    data: dict[str, Any],
+    data: JsonObject,
 ) -> ResponsesStreamFailure:
     """Retain one native failure event for provider-owned retry decisions."""
 
@@ -427,9 +432,13 @@ def responses_stream_failure_from_event(
     if not isinstance(error, dict):
         error = data if event_type == "error" else {}
     message = error.get("message")
-    code = error.get("code") or error.get("type")
+    code = error.get("code")
+    if not bool(code):
+        code = error.get("type")
     return ResponsesStreamFailure(
-        message if isinstance(message, str) and message else "OpenAI response failed.",
+        message
+        if isinstance(message, str) and message != ""
+        else "OpenAI response failed.",
         code=code if isinstance(code, str) else None,
         body=dict(error),
         event_type=event_type,
@@ -437,9 +446,14 @@ def responses_stream_failure_from_event(
     )
 
 
-def _string(value: Any) -> str:
+def _string(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _integer(value: Any) -> int | None:
+def _part_index(value: object) -> int:
+    index = _integer(value)
+    return index if index is not None else 0
+
+
+def _integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None

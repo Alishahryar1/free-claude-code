@@ -3,7 +3,6 @@
 import asyncio
 import time
 from collections import deque
-from collections.abc import Callable
 from types import TracebackType
 from typing import Literal
 
@@ -32,31 +31,18 @@ class StrictSlidingWindowLimiter:
         self._lock = asyncio.Lock()
 
     async def acquire(self) -> None:
-        await self._acquire(None)
-
-    async def acquire_if(self, allowed: Callable[[], bool]) -> bool:
-        """Record an acquisition only if ``allowed`` still holds at admission.
-
-        Capacity is awaited first. The synchronous condition and timestamp write
-        then run without yielding, so a rejected admission consumes no quota.
-        """
-        return await self._acquire(allowed)
-
-    async def _acquire(self, allowed: Callable[[], bool] | None) -> bool:
         while True:
             wait_time = 0.0
             async with self._lock:
                 now = time.monotonic()
                 cutoff = now - self._rate_window
 
-                while self._times and self._times[0] <= cutoff:
-                    self._times.popleft()
+                while len(self._times) > 0 and self._times[0] <= cutoff:
+                    _ = self._times.popleft()
 
                 if len(self._times) < self._rate_limit:
-                    if allowed is not None and not allowed():
-                        return False
                     self._times.append(time.monotonic())
-                    return True
+                    return
 
                 oldest = self._times[0]
                 wait_time = max(0.0, (oldest + self._rate_window) - now)

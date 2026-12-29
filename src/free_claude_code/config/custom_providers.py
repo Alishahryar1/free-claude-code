@@ -13,7 +13,12 @@ from pydantic import (
     model_validator,
 )
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_dict,
+    load_json_value,
+)
 
 from .api_keys import ApiKeyList, api_key_values, first_api_key
 
@@ -61,8 +66,8 @@ class CustomProviderDefinition(BaseModel):
         except ValueError:
             raise ValueError("Base URL must be an HTTP or HTTPS API address") from None
         if (
-            url.username
-            or url.password
+            url.username not in (None, "")
+            or url.password not in (None, "")
             or url.query is not None
             or url.fragment is not None
         ):
@@ -74,7 +79,7 @@ class CustomProviderDefinition(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize_legacy_key(cls, value: object) -> object:
-        if not isinstance(value, dict) or "api_key" not in value:
+        if not is_wire_dict(value) or "api_key" not in value:
             return value
         if "api_keys" in value:
             raise ValueError("Supply api_keys only, not both credential forms")
@@ -85,7 +90,9 @@ class CustomProviderDefinition(BaseModel):
     @field_validator("model_ids")
     @classmethod
     def normalize_models(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(model.strip() for model in value if model.strip()))
+        return tuple(
+            dict.fromkeys(model.strip() for model in value if model.strip() != "")
+        )
 
     @model_validator(mode="after")
     def validate_formats(self) -> CustomProviderDefinition:
@@ -106,8 +113,15 @@ class CustomProviderDefinition(BaseModel):
         return self
 
     def private_values(self) -> JsonObject:
-        return self.model_dump(mode="json") | {
+        return {
+            "provider_id": self.provider_id,
+            "display_name": self.display_name,
+            "base_url": self.base_url,
             "api_keys": api_key_values(self.api_keys),
+            "api_format": self.api_format,
+            "reasoning_format": self.reasoning_format,
+            "reasoning_history_format": self.reasoning_history_format,
+            "model_ids": list(self.model_ids),
         }
 
     def same_inventory(self, other: CustomProviderDefinition) -> bool:
@@ -118,12 +132,12 @@ class CustomProviderDefinition(BaseModel):
         ) == first_api_key(other.api_keys)
 
 
-def decode_custom_providers(value: object) -> object:
+def decode_custom_providers[T](value: T) -> T | JsonValue:
     if isinstance(value, str):
         try:
-            if not value.strip():
-                return list[CustomProviderDefinition]()
-            return json.loads(value)
+            if value.strip() == "":
+                return []
+            return load_json_value(value)
         except ValueError:
             raise ValueError("Custom providers must be a JSON array") from None
     return value

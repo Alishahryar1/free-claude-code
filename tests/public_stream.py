@@ -1,7 +1,7 @@
 """Consume provider packets through the real public delivery boundary."""
 
 from collections.abc import AsyncIterator
-from typing import Literal
+from typing import Literal, Never
 
 from free_claude_code.api.response_streams import (
     ManagedStreamingResponse,
@@ -14,7 +14,7 @@ from free_claude_code.core.stream_output import StreamOutput
 async def delivered(
     body: AsyncIterator[StreamOutput], wire: Literal["messages", "responses"]
 ) -> str:
-    def fail(error: BaseException):
+    def fail(error: BaseException) -> Never:
         raise error
 
     if wire == "messages":

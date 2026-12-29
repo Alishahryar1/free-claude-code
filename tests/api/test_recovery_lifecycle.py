@@ -2,25 +2,25 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from copy import deepcopy
-from typing import Any, override
+from typing import override
 
 import httpx2
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.delivered_response import DeliveredResponse
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered, partial_tool
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_history_transports import _harness
+from tests.api.tool_streams import read_tools
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import array_payload, object_array, object_payload
 
@@ -36,14 +36,16 @@ async def test_partial_closure_with_delayed_source_frames(
             self.raw = raw
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             first, _, rest = self.raw.partition(b"\n\n")
             yield first + b"\n\n"
             await asyncio.sleep(0.8)
             yield rest
 
-    def transport(handler: Callable[[httpx2.Request], httpx2.Response]):
-        async def handle(request: httpx2.Request):
+    def transport(
+        handler: Callable[[httpx2.Request], httpx2.Response],
+    ) -> httpx2.MockTransport:
+        async def handle(request: httpx2.Request) -> httpx2.Response:
             response = handler(request)
             raw = await response.aread()
             await response.aclose()
@@ -54,7 +56,7 @@ async def test_partial_closure_with_delayed_source_frames(
         return original_transport(handle)
 
     monkeypatch.setattr(httpx2, "MockTransport", transport)
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -95,7 +97,7 @@ async def test_partial_closure_with_delayed_source_frames(
 async def test_reasoning_before_continuation_text_keeps_overlap_filter(
     wire: WireProtocol, candidate: str, expected: str
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("chat", "Hello ", complete=False)
         reasoning = text_events("chat", "", complete=False)[0]
@@ -104,7 +106,7 @@ async def test_reasoning_before_continuation_text_keeps_overlap_filter(
         }
         return 200, [reasoning, *text_events("chat", candidate)]
 
-    async with _harness("chat", reply, max_attempts=2) as (send, _, _):
+    async with history_harness("chat", reply, max_attempts=2) as (send, _, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "greet"}]), wire)
     events = parse_sse_text(raw)
     assert_completed(events, wire)
@@ -112,12 +114,12 @@ async def test_reasoning_before_continuation_text_keeps_overlap_filter(
     assert "Continue the greeting." in raw
 
 
-def refusal_events(*, mixed: bool = False):
+def refusal_events(*, mixed: bool = False) -> list[JsonObject]:
     events = text_events("responses", "lo world." if mixed else "")
     part = {"type": "refusal", "refusal": "I cannot continue that request."}
     position = 1 if mixed else 0
     prefix = events[:-2] if mixed else events[:2]
-    refusal: list[dict[str, Any]] = [
+    refusal: list[JsonObject] = [
         {
             "type": "response.content_part.added",
             "part": {"type": "refusal", "refusal": ""},
@@ -149,7 +151,7 @@ async def test_continuation_preserves_refusal_and_completed_metadata(
         monkeypatch.setattr(
             "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 600
         )
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -181,7 +183,7 @@ async def test_continuation_preserves_refusal_and_completed_metadata(
 
 @pytest.mark.asyncio
 async def test_published_refusal_interruption_does_not_generate_again() -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -210,7 +212,7 @@ async def test_published_refusal_interruption_does_not_generate_again() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cut", [4, 5, 6, 7])
 async def test_recovery_emits_only_missing_text_completion_stages(cut: int) -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -252,7 +254,7 @@ async def test_handoff_snapshot_matches_published_closures(
     if limited:
         original = DeliveredResponse.closing_events
 
-        def cap_during_boundary(self: DeliveredResponse):
+        def cap_during_boundary(self: DeliveredResponse) -> list[DecimalJsonObject]:
             events = original(self)
             if self.snapshot().has_calls:
                 monkeypatch.setattr(
@@ -263,7 +265,7 @@ async def test_handoff_snapshot_matches_published_closures(
 
         monkeypatch.setattr(DeliveredResponse, "closing_events", cap_during_boundary)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if continued and len(bodies) == 1:
             return 200, text_events("responses", "Before. ", complete=False)
         events = deepcopy(tool_events("responses", '{"path":"kept"}')[:-1])
@@ -278,7 +280,9 @@ async def test_handoff_snapshot_matches_published_closures(
             {**event, "sequence_number": index} for index, event in enumerate(events)
         ]
 
-    async with _harness("responses", reply, max_attempts=2 if continued else 1) as (
+    async with history_harness(
+        "responses", reply, max_attempts=2 if continued else 1
+    ) as (
         send,
         bodies,
         _,
@@ -287,7 +291,7 @@ async def test_handoff_snapshot_matches_published_closures(
             send(
                 "responses",
                 [{"role": "user", "content": "read"}],
-                tools=_tools("responses"),
+                tools=read_tools("responses"),
             ),
             "responses",
         )

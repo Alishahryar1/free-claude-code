@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from free_claude_code.config.admin.persistence import (
+    PreparedAdminUpdate,
     prepare_admin_update,
 )
 from free_claude_code.config.admin.values import MASKED_SECRET, load_config_response
@@ -17,7 +18,7 @@ from tests.wire_payload import object_payload
 
 def prepare(
     updates: Mapping[str, str | None], snapshot: ManagedConfigSnapshot, active: Settings
-):
+) -> PreparedAdminUpdate:
     public = load_config_response(snapshot, revision_key=b"test-revision-key")
     rows = public["fields"]
     assert isinstance(rows, list)
@@ -56,8 +57,8 @@ def test_changed_keys_exclude_masks_noops_and_removals(
     )
     assert "GROQ_API_KEY" in changed.changed_keys
     assert changed.settings is not None
-    assert changed.settings.groq_api_keys == (SecretStr("new-key"),)
-    assert changed.settings.groq_proxy == "http://localhost:8080"
+    assert changed.settings.providers["groq"].api_keys == (SecretStr("new-key"),)
+    assert changed.settings.providers["groq"].proxy == "http://localhost:8080"
 
 
 def test_process_locked_key_is_not_a_change(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,5 +70,5 @@ def test_process_locked_key_is_not_a_change(monkeypatch: pytest.MonkeyPatch) -> 
     assert prepared.valid
     assert prepared.changed_keys == ()
     assert prepared.settings is not None
-    assert prepared.settings.groq_api_keys == (SecretStr("process-key"),)
+    assert prepared.settings.providers["groq"].api_keys == (SecretStr("process-key"),)
     assert prepared.credential_submissions[0].credentials == (SecretStr("process-key"),)

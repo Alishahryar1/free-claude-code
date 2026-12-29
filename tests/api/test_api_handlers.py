@@ -1,6 +1,6 @@
 import json
-from collections.abc import AsyncIterator, Mapping
-from typing import Any, override
+from collections.abc import AsyncIterator
+from typing import override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,6 +13,7 @@ from free_claude_code.api.handlers import (
 )
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import (
     Message,
@@ -25,9 +26,8 @@ from free_claude_code.core.json_types import load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from tests.web_tools_support import StubWebToolsClient
-from tests.wire_payload import object_payload
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 _LEGACY_CLASSIFIER_SYSTEM = (
     "You are a security monitor. Respond with <block>yes</block> or <block>no</block>."
@@ -46,11 +46,15 @@ class FakeProvider:
     def __init__(self, events: list[str] | None = None) -> None:
         self.requests: list[MessagesRequest] = []
         self.responses_requests: list[OpenAIResponsesRequest] = []
-        self.stream_kwargs: list[dict[str, Any]] = []
-        self.events = events or [
-            'event: message_start\ndata: {"type":"message_start"}\n\n',
-            'event: message_stop\ndata: {"type":"message_stop"}\n\n',
-        ]
+        self.calls: list[ProviderCall] = []
+        self.events = (
+            events
+            if events is not None
+            else [
+                'event: message_start\ndata: {"type":"message_start"}\n\n',
+                'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+            ]
+        )
 
     async def cleanup(self) -> None:
         return None
@@ -59,50 +63,18 @@ class FakeProvider:
         return frozenset({ProviderModelInfo("test-model")})
 
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self.requests.append(request)
-        self.stream_kwargs.append(
-            {
-                "input_tokens": input_tokens,
-                "request_id": request_id,
-                "response_model": response_model,
-                "reasoning": reasoning,
-            }
-        )
+        self.calls.append(call)
         for event in self.events:
             yield StreamOutput((event,))
 
     async def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self.responses_requests.append(request)
-        self.stream_kwargs.append(
-            {
-                "input_tokens": input_tokens,
-                "request_id": request_id,
-                "response_model": response_model,
-                "reasoning": reasoning,
-            }
-        )
+        self.calls.append(call)
         yield StreamOutput(
             ('event: response.completed\ndata: {"type":"response.completed"}\n\n',)
         )
@@ -118,13 +90,7 @@ async def _streaming_body_text(response: StreamingResponse) -> str:
     return "".join(parts)
 
 
-def _json_response_content(response: JSONResponse) -> dict[str, Any]:
-    content = load_json_value(bytes(response.body).decode("utf-8"))
-    assert isinstance(content, dict)
-    return content
-
-
-def _trace_events(trace_mock: MagicMock, event: str) -> list[dict[str, Any]]:
+def _trace_events(trace_mock: MagicMock, event: str) -> list[dict[str, object]]:
     return [
         dict(call.kwargs)
         for call in trace_mock.call_args_list
@@ -136,12 +102,9 @@ def _trace_events(trace_mock: MagicMock, event: str) -> list[dict[str, Any]]:
 async def test_messages_handler_passes_routed_request_and_stream_metadata() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -157,11 +120,10 @@ async def test_messages_handler_passes_routed_request_and_stream_metadata() -> N
     body = await _streaming_body_text(response)
     assert "message_start" in body
     assert provider.requests[0].model == "test-model"
-    assert provider.stream_kwargs[0]["input_tokens"] > 0
-    request_id: str = provider.stream_kwargs[0]["request_id"]
-    assert request_id.startswith("req_")
-    assert provider.stream_kwargs[0]["response_model"] == "nvidia_nim/test-model"
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.provider_default()
+    assert provider.calls[0].input_tokens > 0
+    assert provider.calls[0].request_id.startswith("req_")
+    assert provider.calls[0].response_model == "nvidia_nim/test-model"
+    assert provider.calls[0].reasoning == ReasoningPolicy.provider_default()
     assert len(provider.requests) == 1
 
 
@@ -176,24 +138,15 @@ async def test_messages_handler_startup_invalid_request_stays_http_error(
     class RejectStartupProvider(FakeProvider):
         @override
         def stream_messages(
-            self,
-            request: MessagesRequest,
-            input_tokens: int = 0,
-            *,
-            reasoning: ReasoningPolicy,
-            model_info: ProviderModelInfo | None = None,
-            **kwargs: object,
+            self, request: MessagesRequest, call: ProviderCall
         ) -> AsyncIterator[StreamOutput]:
             raise InvalidRequestError("bad tool shape")
 
     provider = RejectStartupProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -300,12 +253,9 @@ async def test_messages_handler_forwards_utility_requests(
         ]
     )
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -320,7 +270,7 @@ async def test_messages_handler_forwards_utility_requests(
 
     if stream:
         assert isinstance(response, StreamingResponse)
-        assert response.media_type == "text/event-stream"
+        assert response.headers["content-type"].partition(";")[0] == "text/event-stream"
         wire = await _streaming_body_text(response)
         events = [
             load_json_value(line[6:])
@@ -355,7 +305,7 @@ async def test_messages_handler_forwards_utility_requests(
 
     assert isinstance(response, JSONResponse)
     assert response.headers["content-type"].startswith("application/json")
-    body = _json_response_content(response)
+    body = decode_object(bytes(response.body))
     assert body["id"] == "msg_test"
     assert body["type"] == "message"
     assert body["role"] == "assistant"
@@ -383,12 +333,9 @@ async def test_messages_handler_returns_error_json_for_stream_false_sse_error() 
         ]
     )
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -403,11 +350,10 @@ async def test_messages_handler_returns_error_json_for_stream_false_sse_error() 
     assert isinstance(response, JSONResponse)
     assert response.status_code == 500
     assert response.headers["x-should-retry"] == "false"
-    body = _json_response_content(response)
+    body = decode_object(bytes(response.body))
     assert body["type"] == "error"
     assert body["error"] == {"type": "api_error", "message": "upstream failed"}
-    request_id: str = body["request_id"]
-    assert request_id.startswith("req_")
+    assert string_payload(body["request_id"]).startswith("req_")
 
 
 @pytest.mark.asyncio
@@ -459,12 +405,9 @@ async def test_messages_handler_discards_partial_stream_false_output_on_error() 
         ]
     )
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -479,7 +422,7 @@ async def test_messages_handler_discards_partial_stream_false_output_on_error() 
     assert isinstance(response, JSONResponse)
     assert response.status_code == 529
     assert response.headers["x-should-retry"] == "false"
-    body = _json_response_content(response)
+    body = decode_object(bytes(response.body))
     assert body["error"] == {
         "type": "overloaded_error",
         "message": "provider overloaded",
@@ -492,26 +435,10 @@ async def test_messages_handler_stream_false_provider_exception_keeps_status() -
     class FailingProvider(FakeProvider):
         @override
         async def stream_messages(
-            self,
-            request: MessagesRequest,
-            input_tokens: int = 0,
-            *,
-            request_id: str | None = None,
-            response_model: str | None = None,
-            reasoning: ReasoningPolicy,
-            request_headers: Mapping[str, str] | None = None,
-            model_info: ProviderModelInfo | None = None,
-            continuation: ContinuationSeed | None = None,
+            self, request: MessagesRequest, call: ProviderCall
         ) -> AsyncIterator[StreamOutput]:
             self.requests.append(request)
-            self.stream_kwargs.append(
-                {
-                    "input_tokens": input_tokens,
-                    "request_id": request_id,
-                    "response_model": response_model,
-                    "reasoning": reasoning,
-                }
-            )
+            self.calls.append(call)
             raise ExecutionFailure(
                 kind=FailureKind.RATE_LIMIT,
                 status_code=429,
@@ -522,12 +449,9 @@ async def test_messages_handler_stream_false_provider_exception_keeps_status() -
 
     provider = FailingProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -542,7 +466,7 @@ async def test_messages_handler_stream_false_provider_exception_keeps_status() -
     assert isinstance(response, JSONResponse)
     assert response.status_code == 429
     assert response.headers["x-should-retry"] == "false"
-    body = _json_response_content(response)
+    body = decode_object(bytes(response.body))
     assert body["error"] == {
         "type": "rate_limit_error",
         "message": "upstream is busy",
@@ -563,12 +487,9 @@ async def test_messages_handler_normalizes_safety_classifier_policy(
 ) -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -585,8 +506,7 @@ async def test_messages_handler_normalizes_safety_classifier_policy(
         assert isinstance(response, StreamingResponse)
         await _streaming_body_text(response)
 
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.prefer_off()
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.prefer_off()
+    assert provider.calls[0].reasoning == ReasoningPolicy.prefer_off()
     assert provider.requests[0].model == "test-model"
     assert provider.requests[0].system == system
     assert provider.requests[0].stop_sequences is None
@@ -611,12 +531,9 @@ async def test_messages_handler_normalizes_safety_classifier_policy(
 async def test_messages_handler_preserves_thinking_for_non_classifier() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -641,8 +558,7 @@ async def test_messages_handler_preserves_thinking_for_non_classifier() -> None:
         assert isinstance(response, StreamingResponse)
         await _streaming_body_text(response)
 
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.provider_default()
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.provider_default()
+    assert provider.calls[0].reasoning == ReasoningPolicy.provider_default()
     assert provider.requests[0].stop_sequences == ["</severity>"]
     assert (
         _trace_events(
@@ -657,12 +573,9 @@ async def test_messages_handler_preserves_thinking_for_non_classifier() -> None:
 async def test_messages_handler_tolerates_required_thinking_for_classifier() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -679,8 +592,7 @@ async def test_messages_handler_tolerates_required_thinking_for_classifier() -> 
         assert isinstance(response, StreamingResponse)
         await _streaming_body_text(response)
 
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.prefer_off()
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.prefer_off()
+    assert provider.calls[0].reasoning == ReasoningPolicy.prefer_off()
     assert provider.requests[0].stop_sequences is None
     assert request.stop_sequences == ["</block>"]
     assert _trace_events(
@@ -704,12 +616,9 @@ async def test_messages_handler_prefers_no_thinking_without_classifier_stop_hint
 ):
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     request = MessagesRequest(
@@ -725,7 +634,7 @@ async def test_messages_handler_prefers_no_thinking_without_classifier_stop_hint
         assert isinstance(response, StreamingResponse)
         await _streaming_body_text(response)
 
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.prefer_off()
+    assert provider.calls[0].reasoning == ReasoningPolicy.prefer_off()
     assert provider.requests[0].stop_sequences is None
     assert _trace_events(
         trace_mock, "free_claude_code.api.route.safety_classifier_policy"
@@ -746,12 +655,9 @@ async def test_messages_handler_prefers_no_thinking_without_classifier_stop_hint
 async def test_messages_handler_preserves_unowned_classifier_stop_sequences() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = MessagesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
         web_tools=StubWebToolsClient(),
     )
     original_stops = ["custom", "</severity>", "custom", "</severity>", "tail"]
@@ -768,7 +674,7 @@ async def test_messages_handler_preserves_unowned_classifier_stop_sequences() ->
     assert isinstance(response, StreamingResponse)
     await _streaming_body_text(response)
 
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.prefer_off()
+    assert provider.calls[0].reasoning == ReasoningPolicy.prefer_off()
     assert provider.requests[0].stop_sequences == [
         "custom",
         "custom",
@@ -782,12 +688,9 @@ async def test_messages_handler_preserves_unowned_classifier_stop_sequences() ->
 async def test_responses_handler_forwards_quota_prompt() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = ResponsesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
     )
 
     response = await handler.create(
@@ -807,12 +710,9 @@ async def test_responses_handler_forwards_quota_prompt() -> None:
 async def test_responses_handler_does_not_apply_safety_classifier_policy() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
-        return provider
-
     handler = ResponsesHandler(
         Settings(),
-        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        provider_resolver=AsyncMock(return_value=provider),
     )
 
     with patch("free_claude_code.api.handlers.messages.trace_event") as trace_mock:
@@ -827,8 +727,7 @@ async def test_responses_handler_does_not_apply_safety_classifier_policy() -> No
         assert isinstance(response, StreamingResponse)
         await _streaming_body_text(response)
 
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.provider_default()
-    assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.provider_default()
+    assert provider.calls[0].reasoning == ReasoningPolicy.provider_default()
     assert (
         _trace_events(
             trace_mock,

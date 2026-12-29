@@ -5,15 +5,20 @@ from uuid import uuid4
 
 from ..failures import ExecutionFailure
 from ..history_replay import ReplayOrigin, ReplayRecord
-from ..json_types import JsonObject, JsonValue, json_object, json_objects
+from ..json_types import (
+    JsonObject,
+    JsonValue,
+    json_object,
+    json_object_or_empty,
+    json_objects,
+    json_objects_or_empty,
+)
 from ..openai_responses import responses_event_index
 from ..openai_tool_names import OpenAIToolNameCodec
 from .response import GeminiOutput, conversion_failure, function_arguments
 
 
 class GeminiResponsesStream:
-    terminal_failure_completes_wire = False
-
     def __init__(
         self,
         *,
@@ -68,7 +73,7 @@ class GeminiResponsesStream:
                     (
                         i
                         for i, known in self._items.items()
-                        if item.get("id") and known.get("id") == item["id"]
+                        if bool(item.get("id")) and known.get("id") == item["id"]
                     ),
                     position,
                 )
@@ -76,9 +81,9 @@ class GeminiResponsesStream:
             self._output.order_records(sorted(self._items))
             reason = "SAFETY" if self._refusal else "STOP"
             if event_type == "response.incomplete":
-                incomplete = json_object(response.get("incomplete_details") or {}).get(
-                    "reason"
-                )
+                incomplete = json_object_or_empty(
+                    response.get("incomplete_details")
+                ).get("reason")
                 if incomplete not in ("max_output_tokens", "content_filter"):
                     raise conversion_failure(
                         f"Gemini cannot represent Responses incomplete reason {incomplete}"
@@ -202,7 +207,7 @@ class GeminiResponsesStream:
                 {"text": suffix, **({"thought": True} if thought else {})},
                 source=index if thought else None,
             )
-            if suffix
+            if suffix != ""
             else []
         )
 
@@ -219,7 +224,7 @@ class GeminiResponsesStream:
             raise conversion_failure(
                 f"Gemini cannot represent Responses content {kind}"
             )
-        if part.get("annotations"):
+        if bool(part.get("annotations")):
             raise conversion_failure(
                 "Gemini cannot represent upstream native annotations"
             )
@@ -238,7 +243,7 @@ class GeminiResponsesStream:
         events: list[str] = []
         if kind in ("message", "reasoning"):
             for field in ("summary", "content"):
-                for position, part in enumerate(json_objects(item.get(field) or [])):
+                for position, part in enumerate(json_objects_or_empty(item.get(field))):
                     events.extend(self._part(index, field, position, part))
             if complete and kind == "reasoning":
                 self._output.capture(
@@ -267,18 +272,13 @@ class GeminiResponsesStream:
             raise conversion_failure("Responses changed streamed function arguments")
         parsed = function_arguments(arguments)
         call_id = item.get("call_id")
-        if not isinstance(call_id, str) or not call_id or call_id in self._reserved:
+        if not isinstance(call_id, str) or call_id == "" or call_id in self._reserved:
             call_id = f"call_{uuid4().hex}"
         self._reserved.add(call_id)
         self._calls[index] = deepcopy(item)
         return self._output.part(
             {"functionCall": {"id": call_id, "name": name, "args": parsed}}
         )
-
-    def terminal_failure(
-        self, raw_error: Exception, failure: ExecutionFailure
-    ) -> list[str]:
-        return []
 
     def failure_payload(self, raw_error: Exception, failure: ExecutionFailure) -> None:
         return None
@@ -311,5 +311,5 @@ def _usage(value: JsonValue, *, has_reasoning: bool) -> JsonObject:
     if isinstance(output, int) and isinstance(thoughts, int):
         result["candidatesTokenCount"] = max(0, output - thoughts)
     elif has_reasoning:
-        result.pop("candidatesTokenCount", None)
+        _ = result.pop("candidatesTokenCount", None)
     return result

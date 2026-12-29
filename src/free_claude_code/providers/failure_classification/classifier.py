@@ -138,7 +138,7 @@ def _openai_canonical(exc: openai.APIError, transient: int | None) -> _Canonical
     if isinstance(exc, openai.InternalServerError):
         if reports_overload(exc):
             return _OVERLOADED
-        status = transient or exc.status_code
+        status = transient if transient is not None else exc.status_code
         if not 500 <= status <= 599:
             status = 500
         return (FailureKind.UPSTREAM, status, True, _upstream_message(status))
@@ -146,7 +146,7 @@ def _openai_canonical(exc: openai.APIError, transient: int | None) -> _Canonical
         return _RATE_LIMITED
     if reports_overload(exc):
         return _OVERLOADED
-    status = transient or getattr(exc, "status_code", None)
+    status = transient if transient is not None else getattr(exc, "status_code", None)
     if not isinstance(status, int):
         status = 500
     if status == 402:

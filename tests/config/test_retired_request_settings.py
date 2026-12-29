@@ -21,4 +21,4 @@ def test_retired_request_setting_is_ignored(key: str, source: str) -> None:
     snapshot = compose_settings_snapshot(managed, process)
 
     assert key.lower() not in snapshot.settings.model_dump()
-    assert key.lower() not in snapshot.sources
+    assert key not in snapshot.sources

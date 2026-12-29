@@ -43,8 +43,12 @@ class CopilotIdentity:
 class CopilotModel:
     info: ProviderModelInfo
     messages: MessagesModelCapabilities
-    supported_efforts: tuple[str, ...] | None = None
     default_effort: str | None = None
+
+    @property
+    def advertised_efforts(self) -> tuple[str, ...]:
+        efforts = self.messages.supported_efforts
+        return efforts if efforts is not None else ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,15 +1,14 @@
 """Tests for the Nebius Token Factory OpenAI-chat profile and catalog."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import NEBIUS_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
@@ -18,9 +17,10 @@ from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload
 
@@ -64,7 +64,7 @@ def test_encodes_documented_reasoning_effort(
         }
     )
 
-    body = nebius_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(nebius_provider, request, reasoning=reasoning)
 
     assert body["reasoning_effort"] == expected
     assert "extra_body" not in body
@@ -88,10 +88,7 @@ def test_replays_reasoning_content(nebius_provider: OpenAIChatProvider) -> None:
         }
     )
 
-    body = nebius_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(nebius_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",
@@ -99,20 +96,20 @@ def test_replays_reasoning_content(nebius_provider: OpenAIChatProvider) -> None:
         "reasoning_content": "Work through it.",
     }
     assert (
-        nebius_provider._profile.reasoning_delta(
+        nebius_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
-        )
+        )[1]
         == "next thought"
     )
 
 
 @pytest.mark.asyncio
 async def test_lists_only_text_output_models(
-    monkeypatch: pytest.MonkeyPatch,
     nebius_provider: OpenAIChatProvider,
 ) -> None:
-    mock_get = AsyncMock(
-        return_value={
+    response = httpx2.Response(
+        200,
+        json={
             "data": [
                 {
                     "id": _MODEL,
@@ -123,11 +120,10 @@ async def test_lists_only_text_output_models(
                     "architecture": {"modality": "text->image"},
                 },
             ]
-        }
+        },
     )
-    monkeypatch.setattr(nebius_provider._client, "get", mock_get)
 
-    model_infos = await nebius_provider.list_model_infos()
+    model_infos = await list_models_with_responses(nebius_provider, response)
 
     assert model_infos == frozenset(
         {
@@ -137,11 +133,8 @@ async def test_lists_only_text_output_models(
             )
         }
     )
-    mock_get.assert_awaited_once_with(
-        "/models",
-        cast_to=object,
-        options={"params": {"verbose": "true"}},
-    )
+    assert response.request.url.path.endswith("/models")
+    assert dict(response.request.url.params) == {"verbose": "true"}
 
 
 @pytest.mark.parametrize(
@@ -183,48 +176,35 @@ async def test_lists_only_text_output_models(
 )
 @pytest.mark.asyncio
 async def test_rejects_malformed_or_unusable_catalog_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     nebius_provider: OpenAIChatProvider,
-    payload: object,
+    payload: JsonObject,
     message: str,
 ) -> None:
-    monkeypatch.setattr(nebius_provider._client, "get", AsyncMock(return_value=payload))
-
     with pytest.raises(ModelListResponseError, match=message):
-        await nebius_provider.list_model_infos()
+        await list_models_with_responses(
+            nebius_provider, httpx2.Response(200, json=payload)
+        )
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_documented_url_auth_and_verbose_query(
-    nebius_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "data": [
-                    {
-                        "id": _MODEL,
-                        "architecture": {"modality": "text->text"},
-                    }
-                ]
-            },
-        )
-
-    await nebius_provider._client.close()
-    nebius_provider._client = AsyncOpenAI(
-        api_key="wire-nebius-key",
-        base_url=NEBIUS_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_documented_url_auth_and_verbose_query() -> None:
+    provider = profiled_provider(
+        "nebius",
+        make_provider_config(api_key="wire-nebius-key", base_url=NEBIUS_DEFAULT_BASE),
     )
-    try:
-        model_infos = await nebius_provider.list_model_infos()
-    finally:
-        await nebius_provider.cleanup()
+    response = httpx2.Response(
+        200,
+        json={
+            "data": [
+                {
+                    "id": _MODEL,
+                    "architecture": {"modality": "text->text"},
+                }
+            ]
+        },
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -234,8 +214,7 @@ async def test_model_catalog_uses_documented_url_auth_and_verbose_query(
             )
         }
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == (
+    assert str(response.request.url) == (
         "https://api.tokenfactory.nebius.com/v1/models?verbose=true"
     )
-    assert requests[0].headers["authorization"] == "Bearer wire-nebius-key"
+    assert response.request.headers["authorization"] == "Bearer wire-nebius-key"

@@ -1,6 +1,6 @@
 # Branch protection: require these stable checks, not individual shard jobs:
 #   Ban suppressions and legacy annotations
-#   ruff-format, ruff-check, pyrefly
+#   ruff-format, ruff-check, pyrefly-check
 #   Version policy
 #   pytest, playwright
 # GitHub may prefix with the workflow name (e.g. "CI / ruff-format"); use the names the branch protection UI offers after a run.
@@ -60,8 +60,8 @@ jobs:
             run: uv run --locked ruff format --check
           - id: ruff-check
             run: uv run --locked ruff check
-          - id: pyrefly
-            run: uv run --locked pyrefly check
+          - id: pyrefly-check
+            run: uv run --locked pyrefly check --error-stale-baseline
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -75,6 +75,16 @@ jobs:
 
       - name: Run
         run: ${{ matrix.run }}
+
+      - name: Reject new errors hidden by a baseline update
+        if: matrix.id == 'pyrefly-check'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet --diff-filter=M "$BASE_SHA" HEAD -- pyrefly_baseline.json; then
+            git show "$BASE_SHA:pyrefly_baseline.json" > "$RUNNER_TEMP/base.json"
+            uv run --locked pyrefly check --baseline "$RUNNER_TEMP/base.json"
+          fi
 
   prepare-shards:
     name: Prepare test shards

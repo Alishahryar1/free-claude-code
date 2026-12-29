@@ -55,7 +55,7 @@ _SCHEMA = (
 
 def upgrade(connection: sqlite3.Connection) -> None:
     for statement in _SCHEMA:
-        connection.execute(statement)
+        _ = connection.execute(statement)
     prompts: list[sqlite3.Row] = connection.execute(
         "SELECT * FROM code_prompts ORDER BY rowid"
     ).fetchall()
@@ -87,15 +87,15 @@ def upgrade(connection: sqlite3.Connection) -> None:
         if sequence_row is None:
             raise sqlite3.DatabaseError("Could not allocate prompt sequence.")
         sequence: int = sequence_row[0]
-        connection.execute(
+        _ = connection.execute(
             "INSERT INTO code_items (session_id,id,run_id,sequence,kind,title,text,detail,complete,raw) "
             "VALUES (?,?,?,?,'prompt','','','',1,'{}')",
             (prompt["session_id"], prompt["id"], run["id"], sequence),
         )
-    connection.execute("CREATE TABLE code_prompts_new" + _PROMPT_COLUMNS)
+    _ = connection.execute("CREATE TABLE code_prompts_new" + _PROMPT_COLUMNS)
     columns = "session_id,id,generation,request_id,native_turn_id,native_item_id,kind,form,raw,status,response_id,error"
-    connection.execute(
+    _ = connection.execute(
         f"INSERT INTO code_prompts_new ({columns}) SELECT {columns} FROM code_prompts"
     )
-    connection.execute("DROP TABLE code_prompts")
-    connection.execute("ALTER TABLE code_prompts_new RENAME TO code_prompts")
+    _ = connection.execute("DROP TABLE code_prompts")
+    _ = connection.execute("ALTER TABLE code_prompts_new RENAME TO code_prompts")

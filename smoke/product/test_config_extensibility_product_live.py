@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import settings_env_keys
 from free_claude_code.messaging.platforms.factory import create_messaging_components
 from free_claude_code.providers.runtime import build_provider_config
 from smoke.lib.child_process import (
@@ -20,11 +21,9 @@ pytestmark = [pytest.mark.live]
 
 def _isolated_config_env(home: Path) -> dict[str, str]:
     env = os.environ.copy()
-    for field in Settings.model_fields.values():
-        alias = field.validation_alias
-        if isinstance(alias, str):
-            env.pop(alias, None)
-    env.pop("FCC_ENV_FILE", None)
+    for key in settings_env_keys():
+        _ = env.pop(key, None)
+    _ = env.pop("FCC_ENV_FILE", None)
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
     return env
@@ -33,7 +32,7 @@ def _isolated_config_env(home: Path) -> dict[str, str]:
 def _write_managed_config(home: Path, text: str) -> None:
     path = home / ".fcc" / ".env"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"FCC_CONFIG_SCHEMA=1\n{text}", encoding="utf-8")
+    _ = path.write_text(f"FCC_CONFIG_SCHEMA=1\n{text}", encoding="utf-8")
 
 
 @pytest.mark.smoke_target("config")
@@ -68,7 +67,7 @@ def test_removed_env_migration_e2e(smoke_config: SmokeConfig, tmp_path: Path) ->
     home = tmp_path / "home"
     env_file = tmp_path / "legacy-explicit.env"
     original = 'MODEL="deepseek/imported-once"\n'
-    env_file.write_text(original, encoding="utf-8")
+    _ = env_file.write_text(original, encoding="utf-8")
     env = _isolated_config_env(home)
     env["FCC_ENV_FILE"] = str(env_file)
     script = (
@@ -88,7 +87,7 @@ def test_removed_env_migration_e2e(smoke_config: SmokeConfig, tmp_path: Path) ->
     managed = home / ".fcc" / ".env"
     first = managed.read_bytes()
 
-    env_file.write_text('MODEL="groq/changed-later"\n', encoding="utf-8")
+    _ = env_file.write_text('MODEL="groq/changed-later"\n', encoding="utf-8")
     second = run_captured_text(
         cmd_python_c(script),
         cwd=smoke_config.root,
@@ -180,35 +179,30 @@ def test_proxy_timeout_config_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> 
 
 @pytest.mark.smoke_target("extensibility")
 def test_provider_runtime_config_e2e() -> None:
-    settings_kwargs: dict[str, str] = {}
+    env: dict[str, str] = {}
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.credential_attr is not None:
-            settings_kwargs[_settings_init_key(descriptor.credential_attr)] = (
-                f"{descriptor.provider_id}-key"
-            )
-        if descriptor.base_url_attr is not None:
-            settings_kwargs[_settings_init_key(descriptor.base_url_attr)] = (
+        if descriptor.credential_env is not None:
+            env[descriptor.credential_env] = f"{descriptor.provider_id}-key"
+        if descriptor.base_url_env is not None:
+            env[descriptor.base_url_env] = (
                 descriptor.default_base_url
-                or f"https://{descriptor.provider_id}.example.invalid/v1"
+                if descriptor.default_base_url not in (None, "")
+                else f"https://{descriptor.provider_id}.example.invalid/v1"
             )
-        for attr in descriptor.required_settings_attrs:
-            settings_kwargs.setdefault(
-                _settings_init_key(attr),
-                f"{descriptor.provider_id}-setting",
-            )
-    settings = Settings.model_validate(settings_kwargs)
+        for option in descriptor.options:
+            if option.required:
+                env[option.env] = f"{descriptor.provider_id}-setting"
+    settings = settings_from_env(env)
     for descriptor in PROVIDER_CATALOG.values():
         config = build_provider_config(descriptor, settings)
-        assert config.base_url
-        if descriptor.credential_attr is not None or descriptor.static_credential:
-            assert config.api_key
+        assert config.base_url != ""
+        if (
+            descriptor.credential_env is not None
+            or descriptor.static_credential not in (None, "")
+        ):
+            assert config.api_key not in (None, "")
         else:
             assert config.api_key is None
-
-
-def _settings_init_key(field_name: str) -> str:
-    alias = Settings.model_fields[field_name].validation_alias
-    return alias if isinstance(alias, str) else field_name
 
 
 @pytest.mark.smoke_target("extensibility")

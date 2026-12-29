@@ -1,5 +1,7 @@
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +16,9 @@ ROOT = "/admin/api/integrations/codex"
 
 
 @pytest.fixture
-def integration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def integration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, Path, ApplicationRuntime]]:
     path = tmp_path / "config.toml"
     monkeypatch.setattr(codex_integration, "config_path", lambda: path)
     app = create_test_app(
@@ -38,7 +42,7 @@ def test_routes_inspect_connect_and_disconnect(
     }
     assert response.headers["cache-control"] == "no-store"
     assert not path.exists()
-    path.write_text('model = "user-choice" # Keep\n')
+    _ = path.write_text('model = "user-choice" # Keep\n')
     response = client.post(f"{ROOT}/connect")
     assert response.status_code == 200
     assert response.json()["connected"] is True
@@ -48,7 +52,7 @@ def test_routes_inspect_connect_and_disconnect(
     assert data["model"] == "user-choice"
     assert data["model_catalog_json"] == str(codex_model_catalog_path().resolve())
     assert data["model_providers"]["fcc"]["base_url"] == "http://127.0.0.1:4321/v1"
-    path.write_text(path.read_text().replace('"user-choice"', '"picker-choice"'))
+    _ = path.write_text(path.read_text().replace('"user-choice"', '"picker-choice"'))
     assert client.get(ROOT).json()["connected"] is True
     assert client.post(f"{ROOT}/disconnect").json()["connected"] is False
     assert tomllib.loads(path.read_text()) == {"model": "picker-choice"}
@@ -61,8 +65,8 @@ def test_invalid_file_returns_safe_uncached_error(
 ) -> None:
     client, path, _ = integration
     source = "[integration-secret"
-    path.write_text(source)
-    response = client.request("GET" if not action else "POST", ROOT + action)
+    _ = path.write_text(source)
+    response = client.request("GET" if action == "" else "POST", ROOT + action)
     assert response.status_code == 400
     assert response.headers["cache-control"] == "no-store"
     assert "integration-secret" not in response.text
@@ -81,7 +85,7 @@ def test_local_admin_security_applies(
 ) -> None:
     client, path, _ = integration
     response = client.request(
-        "GET" if not action else "POST", ROOT + action, headers=headers
+        "GET" if action == "" else "POST", ROOT + action, headers=headers
     )
     assert response.status_code == 403
     assert not path.exists()
@@ -104,7 +108,7 @@ def test_io_failure_returns_safe_error(
 ) -> None:
     client, _, _ = integration
 
-    def fail(*args: object):
+    def fail(*args: object) -> Never:
         raise PermissionError("integration-secret")
 
     monkeypatch.setattr(codex_integration, "configure", fail)

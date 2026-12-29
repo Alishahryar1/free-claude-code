@@ -18,6 +18,7 @@ from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.custom import CustomProvider
 from free_claude_code.providers.runtime.config import build_custom_provider_config
+from tests.provider_calls import provider_call
 from tests.providers.support import MockHandler, continuation_seed, mock_response
 from tests.wire_payload import array_payload, decode_object, int_payload, object_payload
 
@@ -30,7 +31,9 @@ pytestmark = pytest.mark.asyncio
 async def test_custom_requests_use_first_key_in_each_protocol(api_format: str) -> None:
     requests = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         requests.append(request)
         response = (
             httpx.Response if api_format == "anthropic_messages" else httpx2.Response
@@ -55,9 +58,10 @@ async def test_custom_requests_use_first_key_in_each_protocol(api_format: str) -
                 model="m",
                 max_tokens=64,
                 messages=[{"role": "user", "content": "Hello"}],
-            )
+            ),
+            provider_call("m"),
         )
-        assert [frame async for event in stream for frame in event.frames]
+        assert len([frame async for event in stream for frame in event.frames]) > 0
     finally:
         await instance.cleanup()
     assert len(requests) == 1
@@ -82,7 +86,7 @@ async def test_native_default_preserves_controls_without_advertised_support(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -105,13 +109,19 @@ async def test_native_default_preserves_controls_without_advertised_support(
     )
     before = request.model_dump()
     try:
-        assert [
-            frame
-            async for item in instance.stream_messages(
-                request, reasoning=ReasoningPolicy.off()
+        assert (
+            len(
+                [
+                    frame
+                    async for item in instance.stream_messages(
+                        request,
+                        provider_call(request.model, reasoning=ReasoningPolicy.off()),
+                    )
+                    for frame in item.frames
+                ]
             )
-            for frame in item.frames
-        ]
+            > 0
+        )
         assert bodies[0].get("thinking") == thinking
         assert bodies[0]["output_config"] == request.output_config
         assert request.model_dump() == before
@@ -129,7 +139,7 @@ async def test_messages_egress_obeys_request_model_limit(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -140,7 +150,9 @@ async def test_messages_egress_obeys_request_model_limit(
     instance = provider(
         definition(api_format="anthropic_messages"), messages_handler=reply
     )
-    info = ProviderModelInfo("m", max_output_tokens=cap) if cap else None
+    info = (
+        ProviderModelInfo("m", max_output_tokens=cap) if cap not in (None, 0) else None
+    )
     try:
         if ingress == "messages":
             request = MessagesRequest(
@@ -148,7 +160,9 @@ async def test_messages_egress_obeys_request_model_limit(
                 max_tokens=limit,
                 messages=[{"role": "user", "content": "Hello"}],
             )
-            stream = instance.stream_messages(request, model_info=info)
+            stream = instance.stream_messages(
+                request, provider_call(request.model, model_info=info)
+            )
         else:
             request = OpenAIResponsesRequest(
                 model="m",
@@ -156,9 +170,11 @@ async def test_messages_egress_obeys_request_model_limit(
                 input="Hello",
                 reasoning={"effort": "high"},
             )
-            stream = instance.stream_responses(request, model_info=info)
+            stream = instance.stream_responses(
+                request, provider_call(request.model, model_info=info)
+            )
         before = request.model_dump()
-        assert [frame async for item in stream for frame in item.frames]
+        assert len([frame async for item in stream for frame in item.frames]) > 0
         assert bodies[0]["max_tokens"] == expected
         assert "thinking" not in bodies[0]
         assert "effort" not in object_payload(bodies[0].get("output_config", {}))
@@ -175,7 +191,7 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -194,7 +210,7 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
     )
     info = ProviderModelInfo("m", max_output_tokens=cap)
 
-    async def consume():
+    async def consume() -> list[str]:
         if ingress == "messages":
             stream = instance.stream_messages(
                 MessagesRequest(
@@ -202,16 +218,14 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
                     max_tokens=8192,
                     messages=[{"role": "user", "content": "Hello"}],
                 ),
-                reasoning=policy,
-                model_info=info,
+                provider_call("m", reasoning=policy, model_info=info),
             )
         else:
             stream = instance.stream_responses(
                 OpenAIResponsesRequest(
                     model="m", max_output_tokens=8192, input="Hello"
                 ),
-                reasoning=policy,
-                model_info=info,
+                provider_call("m", reasoning=policy, model_info=info),
             )
         return [frame async for item in stream for frame in item.frames]
 
@@ -219,9 +233,9 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
         if exact or cap == 1024:
             with pytest.raises(InvalidRequestError, match="below max_tokens"):
                 await consume()
-            assert not bodies
+            assert bodies == []
         else:
-            assert await consume()
+            assert len(await consume()) > 0
             assert bodies[0]["max_tokens"] == cap
             assert (
                 1024
@@ -258,7 +272,9 @@ async def test_native_default_does_not_invent_or_shrink_exact_budget(
                     thinking=thinking,
                     messages=[{"role": "user", "content": "Hello"}],
                 ),
-                model_info=ProviderModelInfo("m", max_output_tokens=4096),
+                provider_call(
+                    "m", model_info=ProviderModelInfo("m", max_output_tokens=4096)
+                ),
             )
             [frame async for item in stream for frame in item.frames]
     finally:
@@ -269,7 +285,7 @@ async def test_concurrent_models_keep_independent_limits() -> None:
     bodies = []
     both_started = asyncio.Event()
 
-    async def reply(request: httpx.Request):
+    async def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 2:
             both_started.set()
@@ -284,14 +300,16 @@ async def test_concurrent_models_keep_independent_limits() -> None:
         definition(api_format="anthropic_messages"), messages_handler=reply
     )
 
-    async def call(model: str, cap: int):
+    async def call(model: str, cap: int) -> list[str]:
         stream = instance.stream_messages(
             MessagesRequest(
                 model=model,
                 max_tokens=8192,
                 messages=[{"role": "user", "content": "Hello"}],
             ),
-            model_info=ProviderModelInfo(model, max_output_tokens=cap),
+            provider_call(
+                model, model_info=ProviderModelInfo(model, max_output_tokens=cap)
+            ),
         )
         return [frame async for item in stream for frame in item.frames]
 
@@ -305,7 +323,7 @@ async def test_concurrent_models_keep_independent_limits() -> None:
         await instance.cleanup()
 
 
-def definition(**changes: object):
+def definition(**changes: object) -> CustomProviderDefinition:
     return CustomProviderDefinition.model_validate(
         {
             "provider_id": "custom_" + "a" * 32,
@@ -321,7 +339,7 @@ def provider(
     *,
     openai_handler: MockHandler[httpx2.Request] | None = None,
     messages_handler: MockHandler[httpx.Request] | None = None,
-):
+) -> CustomProvider:
     async def openai_reply(request: httpx2.Request) -> httpx2.Response:
         assert openai_handler is not None
         return await mock_response(openai_handler(request), httpx2.Response)
@@ -340,18 +358,20 @@ def provider(
             rate_window=1,
             max_concurrency=2,
         ),
-        openai_transport=httpx2.MockTransport(openai_reply) if openai_handler else None,
+        openai_transport=httpx2.MockTransport(openai_reply)
+        if openai_handler is not None
+        else None,
         messages_transport=httpx.MockTransport(messages_reply)
-        if messages_handler
+        if messages_handler is not None
         else None,
     )
 
 
-def event(name: str, data: JsonObject):
+def event(name: str, data: JsonObject) -> str:
     return f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
 
-def completion(api_format: str):
+def completion(api_format: str) -> str:
     if api_format == "openai_chat":
         data = {
             "id": "chat",
@@ -481,7 +501,9 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
     monkeypatch.setenv("OPENAI_PROJECT_ID", "unrelated-project")
     requests = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         requests.append(request)
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(
@@ -507,14 +529,20 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
                 messages=[{"role": "user", "content": "Hello"}],
             )
             stream = instance.stream_messages(
-                request, reasoning=policy, continuation=continuation
+                request,
+                provider_call(
+                    request.model, reasoning=policy, continuation=continuation
+                ),
             )
         else:
             request = OpenAIResponsesRequest(
                 model="m", input="Hello", reasoning={"effort": "medium"}
             )
             stream = instance.stream_responses(
-                request, reasoning=policy, continuation=continuation
+                request,
+                provider_call(
+                    request.model, reasoning=policy, continuation=continuation
+                ),
             )
         output = "".join([frame async for chunk in stream for frame in chunk.frames])
         assert "Hello" in output
@@ -525,7 +553,9 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
             key if api_format == "anthropic_messages" else None
         )
         assert sent.headers.get("authorization") == (
-            f"Bearer {key}" if key and api_format != "anthropic_messages" else None
+            f"Bearer {key}"
+            if key not in (None, "") and api_format != "anthropic_messages"
+            else None
         )
         assert "openai-organization" not in sent.headers
         assert "openai-project" not in sent.headers
@@ -540,7 +570,7 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
             assert object_payload(body["reasoning"])["effort"] == "medium"
         else:
             assert "reasoning_effort" not in body
-            assert not body.get("reasoning")
+            assert not bool(body.get("reasoning"))
             assert "thinking" not in body
         if ingress == "responses":
             assert isinstance(request, OpenAIResponsesRequest)
@@ -558,7 +588,9 @@ async def test_discovery_is_bound_and_manual_inventory_needs_no_network(
     monkeypatch.setenv("OPENAI_API_KEY", "do-not-send")
     requests = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         requests.append(request)
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(200, json={"data": [{"id": "org/model"}], "has_more": False})
@@ -585,7 +617,7 @@ async def test_discovery_is_bound_and_manual_inventory_needs_no_network(
     )
     try:
         assert {info.model_id for info in await manual.list_model_infos()} == {"manual"}
-        assert not requests
+        assert requests == []
     finally:
         await manual.cleanup()
 
@@ -623,7 +655,9 @@ async def test_reasoning_presets_encode_controls_on_the_wire(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(
@@ -641,13 +675,22 @@ async def test_reasoning_presets_encode_controls_on_the_wire(
         request = MessagesRequest(
             model="m", max_tokens=4096, messages=[{"role": "user", "content": "Hello"}]
         )
-        assert [
-            frame
-            async for chunk in instance.stream_messages(
-                request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
+        assert (
+            len(
+                [
+                    frame
+                    async for chunk in instance.stream_messages(
+                        request,
+                        provider_call(
+                            request.model,
+                            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                        ),
+                    )
+                    for frame in chunk.frames
+                ]
             )
-            for frame in chunk.frames
-        ]
+            > 0
+        )
         assert bodies[0][field] == expected
     finally:
         await instance.cleanup()
@@ -662,7 +705,9 @@ async def test_tool_continuation_keeps_tool_results_and_images(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(
@@ -721,7 +766,7 @@ async def test_tool_continuation_keeps_tool_results_and_images(
                     },
                 ],
             )
-            chunks = instance.stream_messages(request)
+            chunks = instance.stream_messages(request, provider_call(request.model))
         else:
             request = OpenAIResponsesRequest(
                 model="m",
@@ -752,8 +797,8 @@ async def test_tool_continuation_keeps_tool_results_and_images(
                     },
                 ],
             )
-            chunks = instance.stream_responses(request)
-        assert [chunk async for chunk in chunks]
+            chunks = instance.stream_responses(request, provider_call(request.model))
+        assert len([chunk async for chunk in chunks]) > 0
         body = json.dumps(bodies[0])
         assert (
             "tool-result-token" in body and "aGVsbG8=" in body and "call_read" in body
@@ -767,7 +812,7 @@ async def test_messages_discovery_rejects_repeating_cursor_without_partial_resul
 ):
     calls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, json={"data": [{"id": "same"}], "has_more": True, "last_id": "same"}

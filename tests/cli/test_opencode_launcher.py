@@ -94,7 +94,6 @@ def test_opencode_config_uses_native_responses_and_model_budgets() -> None:
         },
     }
     assert config.overlay == {
-        "compaction": {"buffer": 16384},
         "providers": {
             "free-claude-code": {
                 "name": "Free Claude Code",
@@ -127,22 +126,21 @@ def test_opencode_config_uses_native_responses_and_model_budgets() -> None:
 
 
 @pytest.mark.parametrize(
-    ("context", "output", "expected_limits", "expected_buffer"),
+    ("context", "output", "expected_limits"),
     [
-        (32768, None, {"context": 32768, "output": 4096}, 8192),
-        (8192, None, {"context": 8192, "output": 2048}, 2048),
-        (16384, 1024, {"context": 16384, "output": 1024}, 4096),
-        (131072, 65536, {"context": 131072, "output": 65536}, None),
-        (200000, None, {"context": 200000, "output": 4096}, None),
-        (None, 4096, {"context": 200000, "output": 4096}, None),
-        (None, None, {"context": 200000}, None),
+        (32768, None, {"context": 32768, "output": 4096}),
+        (8192, None, {"context": 8192, "output": 2048}),
+        (16384, 1024, {"context": 16384, "output": 1024}),
+        (131072, 65536, {"context": 131072, "output": 65536}),
+        (200000, None, {"context": 200000, "output": 4096}),
+        (None, 4096, {"context": 200000, "output": 4096}),
+        (None, None, {"context": 200000}),
     ],
 )
-def test_opencode_context_reserves_fit_small_models(
+def test_opencode_context_limits_fit_small_models_without_compaction_override(
     context: int | None,
     output: int | None,
     expected_limits: dict[str, int] | None,
-    expected_buffer: int | None,
 ) -> None:
     config = build_opencode_config(
         (
@@ -167,14 +165,12 @@ def test_opencode_context_reserves_fit_small_models(
     model = models["test/model"]
     assert isinstance(model, dict)
     assert model.get("limit") == expected_limits
-    assert config.overlay.get("compaction") == (
-        {"buffer": expected_buffer} if expected_buffer is not None else None
-    )
+    assert "compaction" not in config.overlay
 
 
 def test_opencode_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_opencode_config(
+        _ = build_opencode_config(
             (),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",
@@ -184,9 +180,9 @@ def test_opencode_config_rejects_empty_model_catalog() -> None:
 def test_opencode_child_receives_private_catalog_and_overlay(
     launch_capture: LaunchCapture,
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
-    def inspect(command: object, env: Mapping[str, str]):
+    def inspect(command: object, env: Mapping[str, str]) -> None:
         config = decode_object(Path(env["OPENCODE_CONFIG"]).read_text())
         overlay = decode_object(env["OPENCODE_CONFIG_CONTENT"])
         provider = object_payload(config["providers"])["free-claude-code"]
@@ -223,11 +219,11 @@ def test_opencode_child_receives_private_catalog_and_overlay(
 def test_existing_opencode_process_configuration_is_not_replaced(
     key: str, launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     monkeypatch.setenv(key, "user-owned-config")
     launch("opencode", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 @pytest.mark.parametrize(
@@ -246,7 +242,7 @@ def test_existing_opencode_process_configuration_is_not_replaced(
 def test_opencode_owns_a_private_server_without_rewriting_positionals(
     args: list[str], expected: list[str], launch_capture: LaunchCapture
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     launch("opencode", args)
     assert launch_capture.commands[0][1:] == expected
@@ -265,8 +261,8 @@ def test_opencode_owns_a_private_server_without_rewriting_positionals(
 def test_opencode_rejects_caller_control_of_server_lifetime(
     option: str, launch_capture: LaunchCapture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     launch("opencode", ["run", option, "false", "hello"], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     assert "FCC manages OpenCode standalone mode" in capsys.readouterr().err

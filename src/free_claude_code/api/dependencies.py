@@ -64,7 +64,7 @@ def require_proxy_auth(
         return
 
     authorization = request.headers.get("authorization")
-    if not authorization:
+    if authorization in (None, ""):
         raise HTTPException(
             status_code=401,
             detail="Missing proxy authentication token",
@@ -136,7 +136,7 @@ def require_gemini_proxy_auth(
     if credential is None:
         credential = request.headers.get("x-goog-api-key")
     if credential is None:
-        credential = keys[0] if keys else None
+        credential = keys[0] if len(keys) > 0 else None
     if credential is None:
         raise HTTPException(
             status_code=401, detail="Missing proxy authentication token"

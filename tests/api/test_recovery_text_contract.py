@@ -1,5 +1,6 @@
 """Recovery must not fabricate structured items or misalign token metadata."""
 
+from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import httpx
@@ -11,10 +12,11 @@ from pydantic import BaseModel, ConfigDict
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
@@ -28,10 +30,11 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_anthropic_messages_transport import Endpoint, _sse
+from tests.api.tool_streams import read_tools
+from tests.provider_calls import provider_call
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import Endpoint, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     decode_object,
@@ -47,7 +50,7 @@ class Answer(BaseModel):
     value: int
 
 
-def output_format(kind: str):
+def output_format(kind: str) -> JsonObject:
     if kind != "json_schema":
         return {"type": kind}
     return {
@@ -63,7 +66,7 @@ def responses_stream(
     | OpenAIChatProvider
     | OpenAIResponsesTransport,
     **fields: JsonValue,
-):
+) -> AsyncIterator[StreamOutput]:
     request = OpenAIResponsesRequest.model_validate(
         {
             "model": "requested",
@@ -75,21 +78,23 @@ def responses_stream(
     if isinstance(transport, AnthropicMessagesTransport):
         return transport.stream_responses(
             request,
+            provider_call(
+                "public-alias", request_id="text-contract", reasoning=reasoning
+            ),
             endpoint_context=Endpoint(),
-            response_model="public-alias",
-            request_id="text-contract",
-            reasoning=reasoning,
         )
     return transport.stream_responses(
         request,
-        input_tokens=0,
-        response_model="public-alias",
-        request_id="text-contract",
-        reasoning=reasoning,
+        provider_call(
+            "public-alias",
+            request_id="text-contract",
+            reasoning=reasoning,
+            input_tokens=0,
+        ),
     )
 
 
-async def consume_structured(raw: str, *, failed: bool):
+async def consume_structured(raw: str, *, failed: bool) -> None:
     http = httpx2.AsyncClient(
         transport=httpx2.MockTransport(
             lambda _: httpx2.Response(
@@ -142,7 +147,11 @@ async def test_structured_request_keeps_healthy_output_and_failure_policy(
             complete=not interrupted,
         )
 
-    async with _harness(protocol, reply, max_attempts=3) as (_, bodies, transport):
+    async with history_harness(protocol, reply, max_attempts=3) as (
+        _,
+        bodies,
+        transport,
+    ):
         raw = await delivered(
             responses_stream(transport, text={"format": output_format(kind)}),
             "responses",
@@ -171,7 +180,7 @@ async def test_structured_request_keeps_healthy_output_and_failure_policy(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 async def test_explicit_plain_text_format_can_continue(protocol: str) -> None:
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -220,19 +229,23 @@ async def test_messages_structured_request_does_not_resume_partial_json(
         body["output_config"] = {"format": schema}
     if path == "native_messages":
 
-        def reply(request: httpx.Request):
+        def reply(request: httpx.Request) -> httpx.Response:
             bodies.append(decode_object(request.content))
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                content=_sse(*text_events("messages", '{"value":', complete=False)),
+                content=messages_sse(
+                    *text_events("messages", '{"value":', complete=False)
+                ),
             )
 
         p = provider(reply)
         try:
             raw = await delivered(
                 p.stream_native_messages(
-                    NativeMessagesRequest({**native_body(True), **body})
+                    NativeMessagesRequest({**native_body(True), **body}),
+                    provider_call("claude-test"),
+                    reasoning_override=None,
                 ),
                 "messages",
             )
@@ -240,7 +253,7 @@ async def test_messages_structured_request_does_not_resume_partial_json(
             await p.cleanup()
     else:
         protocol = "chat" if path == "chat_extra" else "messages"
-        async with _harness(
+        async with history_harness(
             protocol,
             lambda _: (200, text_events(protocol, '{"value":', complete=False)),
             max_attempts=2,
@@ -250,18 +263,20 @@ async def test_messages_structured_request_does_not_resume_partial_json(
             if isinstance(transport, AnthropicMessagesTransport):
                 stream = transport.stream_messages(
                     request,
+                    provider_call(
+                        "public-alias", request_id="text-contract", reasoning=reasoning
+                    ),
                     endpoint_context=Endpoint(),
-                    response_model="public-alias",
-                    request_id="text-contract",
-                    reasoning=reasoning,
                 )
             else:
                 stream = transport.stream_messages(
                     request,
-                    input_tokens=0,
-                    response_model="public-alias",
-                    request_id="text-contract",
-                    reasoning=reasoning,
+                    provider_call(
+                        "public-alias",
+                        request_id="text-contract",
+                        reasoning=reasoning,
+                        input_tokens=0,
+                    ),
                 )
             raw = await delivered(stream, "messages")
     assert len(bodies) == 1
@@ -270,7 +285,9 @@ async def test_messages_structured_request_does_not_resume_partial_json(
     assert events[-1].event == "error"
 
 
-def scored_events(text: str, location: str, *, value: JsonValue = True):
+def scored_events(
+    text: str, location: str, *, value: JsonValue = True
+) -> list[JsonObject]:
     events = [deepcopy(event) for event in text_events("responses", text)]
     scores = (
         [
@@ -311,7 +328,7 @@ def scored_events(text: str, location: str, *, value: JsonValue = True):
 async def test_preserved_logprobs_prevent_text_reconstruction(
     location: str, continuing: bool
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if continuing and len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = scored_events("Hello world." if continuing else "Hello ", location)
@@ -321,7 +338,7 @@ async def test_preserved_logprobs_prevent_text_reconstruction(
             ]
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
@@ -348,7 +365,7 @@ async def test_preserved_logprobs_prevent_text_reconstruction(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [None, []])
 async def test_empty_logprobs_do_not_block_recovery(value: JsonValue) -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -368,7 +385,11 @@ async def test_empty_logprobs_do_not_block_recovery(value: JsonValue) -> None:
 @pytest.mark.asyncio
 async def test_healthy_logprob_payloads_are_preserved() -> None:
     source = scored_events("Hello world.", "all")
-    async with _harness("responses", lambda _: (200, source)) as (send, bodies, _):
+    async with history_harness("responses", lambda _: (200, source)) as (
+        send,
+        bodies,
+        _,
+    ):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
@@ -379,7 +400,7 @@ async def test_healthy_logprob_payloads_are_preserved() -> None:
     assert by_kind["response.output_text.delta"]["logprobs"] == source[3]["logprobs"]
     assert (
         object_payload(events[-1].data["response"])["output"]
-        == source[-1]["response"]["output"]
+        == object_payload(source[-1]["response"])["output"]
     )
 
 
@@ -388,7 +409,7 @@ async def test_healthy_logprob_payloads_are_preserved() -> None:
 async def test_echoed_structured_format_prevents_reconstruction(
     continuing: bool,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         events = text_events(
             "responses",
             "Hello " if len(bodies) == 1 else "world.",
@@ -400,7 +421,7 @@ async def test_echoed_structured_format_prevents_reconstruction(
             }
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
@@ -419,7 +440,7 @@ async def test_complete_calls_do_not_bypass_unsupported_text_guard(
     if constraint == "logprobs":
         prefix = scored_events("Hello ", "delta")[:4]
     if later_reasoning:
-        reasoning = deepcopy(_events_for("responses")[1:-1])
+        reasoning = deepcopy(events_for("responses")[1:-1])
         for event in reasoning:
             event["output_index"] = 1
         prefix += reasoning
@@ -428,10 +449,10 @@ async def test_complete_calls_do_not_bypass_unsupported_text_guard(
         event["output_index"] = int_payload(event["output_index"]) + (
             2 if later_reasoning else 1
         )
-    async with _harness(
+    async with history_harness(
         "responses", lambda _: (200, prefix + calls), max_attempts=1
     ) as (_, bodies, transport):
-        fields: JsonObject = {"tools": _tools("responses")}
+        fields: JsonObject = {"tools": read_tools("responses")}
         if constraint == "structured":
             fields["text"] = {"format": output_format("json_schema")}
         raw = await delivered(responses_stream(transport, **fields), "responses")
@@ -449,7 +470,7 @@ async def test_complete_calls_do_not_bypass_unsupported_text_guard(
 async def test_metadata_already_omitted_by_projection_does_not_block_recovery(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if protocol == "responses":
             events = scored_events("Hello " if len(bodies) == 1 else "world.", "all")
             return 200, events[:4] if len(bodies) == 1 else events
@@ -469,7 +490,7 @@ async def test_metadata_already_omitted_by_projection_does_not_block_recovery(
         }
         return 200, events
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "hello"}]), wire)
     assert len(bodies) == 2
     assert_completed(parse_sse_text(raw), wire)
@@ -481,22 +502,23 @@ async def test_metadata_already_omitted_by_projection_does_not_block_recovery(
 async def test_failed_snapshot_keeps_its_error_category_with_text_metadata(
     constraint: str,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         failed = scored_events("unused", "terminal")[-1]
+        response = object_payload(failed["response"])
         if constraint == "structured":
-            failed["response"]["output"] = []
-            failed["response"]["text"] = {"format": output_format("json_schema")}
+            response["output"] = list[JsonObject]()
+            response["text"] = {"format": output_format("json_schema")}
         failed["type"] = "response.failed"
-        failed["response"]["status"] = "failed"
-        failed["response"]["error"] = {
+        response["status"] = "failed"
+        response["error"] = {
             "code": "context_length_exceeded",
             "message": "The context window is full.",
         }
         return 200, [failed]
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )

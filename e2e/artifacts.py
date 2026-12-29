@@ -1,7 +1,5 @@
 """Keep failure evidence without serializing artifacts already due for deletion."""
 
-from unittest.mock import Mock
-
 import pytest
 from playwright.sync_api import BrowserContext
 from pytest_playwright.pytest_playwright import ArtifactsRecorder
@@ -14,7 +12,7 @@ def discard_passed_artifacts(
 ) -> ArtifactsRecorder:
     record_context = recorder.on_will_close_browser_context
 
-    def close_context(context: BrowserContext | Mock):
+    def close_context(context: BrowserContext) -> None:
         report: object = getattr(request.node, "rep_call", None)
         passed: object = getattr(report, "passed", None)
         if (
@@ -38,5 +36,5 @@ def failure_artifacts_recorder(
     _artifacts_recorder: ArtifactsRecorder,
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> ArtifactsRecorder:
     return discard_passed_artifacts(_artifacts_recorder, request, monkeypatch)

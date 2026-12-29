@@ -97,8 +97,8 @@ class TreeQueueProcessor:
         except BaseException:
             claim_runner.close()
             if self._tasks.get(key) is slot:
-                self._tasks.pop(key)
-            if not self._tasks:
+                del self._tasks[key]
+            if len(self._tasks) == 0:
                 self._idle.set()
             raise
         slot.task = task
@@ -200,8 +200,8 @@ class TreeQueueProcessor:
     async def _finish_and_continue(self, slot: _TaskSlot) -> None:
         current = asyncio.current_task()
         if current is not None:
-            while current.cancelling():
-                current.uncancel()
+            while current.cancelling() != 0:
+                _ = current.uncancel()
         try:
             while True:
                 try:
@@ -210,8 +210,8 @@ class TreeQueueProcessor:
                     break
                 except asyncio.CancelledError:
                     if current is not None:
-                        while current.cancelling():
-                            current.uncancel()
+                        while current.cancelling() != 0:
+                            _ = current.uncancel()
                     continue
         except Exception as exc:
             self._completion_failures.append(exc)
@@ -226,8 +226,8 @@ class TreeQueueProcessor:
         finally:
             key = self._key(slot.claim)
             if self._tasks.get(key) is slot:
-                self._tasks.pop(key)
-            if not self._tasks:
+                del self._tasks[key]
+            if len(self._tasks) == 0:
                 self._idle.set()
 
     def cancel(
@@ -244,10 +244,7 @@ class TreeQueueProcessor:
         task = slot.task
         if task is None or task.done():
             return None
-        if reason is None:
-            task.cancel()
-        else:
-            task.cancel(reason)
+        _ = task.cancel(reason)
 
         if slot.runner_started:
             return CancelledTask(task=task, runner_started=True)
@@ -275,7 +272,7 @@ class TreeQueueProcessor:
     async def wait_idle(self) -> None:
         """Wait for every task and hand completion failures to the caller once."""
         await self._idle.wait()
-        if not self._completion_failures:
+        if len(self._completion_failures) == 0:
             return
         failures = self._completion_failures
         self._completion_failures = []

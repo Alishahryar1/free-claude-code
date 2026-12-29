@@ -31,7 +31,7 @@ type StreamAddress = (
 def _port_for_url(parsed: ParseResult) -> int:
     if parsed.port is not None:
         return parsed.port
-    return 443 if (parsed.scheme or "").lower() == "https" else 80
+    return 443 if (parsed.scheme).lower() == "https" else 80
 
 
 def _stream_getaddrinfo_or_raise(host: str, port: int) -> list[StreamAddress]:
@@ -55,7 +55,7 @@ def get_validated_stream_addrinfos_for_egress(
     connect (used by :meth:`runtime.web_tools.client.HTTPWebToolsClient.fetch`).
     """
     parsed = urlparse(url)
-    scheme = (parsed.scheme or "").lower()
+    scheme = (parsed.scheme).lower()
     if scheme not in policy.allowed_schemes:
         raise WebFetchEgressViolation(
             f"URL scheme {scheme!r} is not allowed for web_fetch"
@@ -100,8 +100,3 @@ def get_validated_stream_addrinfos_for_egress(
                 f"Host {host!r} resolves to a non-public address ({resolved})"
             )
     return infos
-
-
-def enforce_web_fetch_egress(url: str, policy: WebFetchEgressPolicy) -> None:
-    """Validate ``url`` (scheme, host, and resolved addresses) for web_fetch."""
-    get_validated_stream_addrinfos_for_egress(url, policy)

@@ -32,6 +32,7 @@ from free_claude_code.core.json_types import (
     json_object,
     load_json_value,
 )
+from free_claude_code.core.text import text_or
 
 from .endpoint_types import HttpEndpoint
 
@@ -47,7 +48,7 @@ def validate_history(body: Mapping[str, JsonValue]) -> None:
                 for key in ("encrypted_content", "signature", "data"):
                     value = item.get(key)
                     if isinstance(value, str) and is_replay(value):
-                        decode_replay(value)
+                        _ = decode_replay(value)
     except HistoryReplayError as error:
         raise InvalidRequestError(str(error)) from error
 
@@ -67,7 +68,7 @@ def normalize_messages_history(request: MessagesRequest) -> MessagesRequest:
                 blocks = resolve_messages_replay(blocks)
             if message.reasoning_content is not None:
                 if isinstance(blocks, str):
-                    blocks = [{"type": "text", "text": blocks}] if blocks else []
+                    blocks = [{"type": "text", "text": blocks}] if blocks != "" else []
                 full: list[str] = []
                 blocks = json_array(blocks)
                 for block in blocks:
@@ -83,7 +84,7 @@ def normalize_messages_history(request: MessagesRequest) -> MessagesRequest:
                         if not summary
                     )
                 represented = set(full)
-                if full:
+                if len(full) > 0:
                     represented.update(
                         separator.join(full) for separator in ("", "\n", "\n\n")
                     )
@@ -138,19 +139,19 @@ def replay_origin(
     account = endpoint.account_id if endpoint is not None else None
     credential = (
         "account:" + account
-        if account
+        if account not in (None, "")
         else "key:" + key
-        if isinstance(key, str) and key
+        if isinstance(key, str) and key != ""
         else "auth:"
         + normalized_headers.get(
             "authorization", normalized_headers.get("x-api-key", "")
         )
     )
     parsed = urlsplit(base_url)
-    host = parsed.hostname or ""
+    host = text_or(parsed.hostname, "")
     if ":" in host:
         host = f"[{host}]"
-    if parsed.port:
+    if parsed.port not in (None, 0):
         host += f":{parsed.port}"
     address = urlunsplit((parsed.scheme, host, parsed.path.rstrip("/"), "", ""))
     return ReplayOrigin(
@@ -178,10 +179,12 @@ def history_retry_body(
     if detail.status_code not in {None, 200, 400, 422}:
         return None
     try:
-        payload = load_json_value(detail.body_text or "")
+        payload = load_json_value(text_or(detail.body_text, ""))
     except ValueError:
         payload = {
-            "message": detail.exception_text or str(error),
+            "message": detail.exception_text
+            if detail.exception_text not in (None, "")
+            else str(error),
             "code": code
             if isinstance(code := getattr(error, "code", None), str)
             else None,
@@ -254,7 +257,10 @@ def history_retry_body(
                     break
         if invalid_id:
             value = original.get("id")
-            if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            if (
+                not isinstance(value, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]+", value) is not None
+            ):
                 continue
             corrected = "rs_" + hashlib.sha256(value.encode()).hexdigest()[:24]
             json_object(_history_child(parent, target_key))["id"] = corrected
@@ -274,11 +280,11 @@ def history_retry_body(
                     else {"reasoning_details": [original]}
                 )
             )
-            if protocol == "responses" and context:
+            if protocol == "responses" and context != "":
                 _replace_history_child(
                     parent, target_key, {"role": "assistant", "content": context}
                 )
-            elif protocol == "messages" and context:
+            elif protocol == "messages" and context != "":
                 _replace_history_child(
                     parent, target_key, {"type": "text", "text": context}
                 )
@@ -288,13 +294,15 @@ def history_retry_body(
                     assistant = json_object(
                         json_array(result["messages"])[json_index(path[1])]
                     )
-                    if context:
-                        content = assistant.get("content") or ""
-                        if not isinstance(content, str):
+                    if context != "":
+                        content = assistant.get("content")
+                        if not bool(content):
+                            content = ""
+                        elif not isinstance(content, str):
                             raise TypeError("Expected text in Chat reasoning history")
                         assistant["content"] = content + "\n\n" + context
-                    if not parent and replay is None:
-                        assistant.pop("reasoning_details", None)
+                    if not bool(parent) and replay is None:
+                        _ = assistant.pop("reasoning_details", None)
         if (
             replay is not None
             and holder is not None
@@ -384,12 +392,16 @@ def _rejected_record(
     error: Mapping[str, JsonValue],
     candidates: list[tuple[tuple[str | int, ...], Mapping[str, JsonValue]]],
 ) -> tuple[tuple[str | int, ...], Mapping[str, JsonValue]] | None:
-    location = str(error.get("param") or error.get("loc") or error.get("message") or "")
+    location = ""
+    for field in ("param", "loc", "message"):
+        if bool(value := error.get(field)):
+            location = str(value)
+            break
     match = re.search(
         r"(?:input|messages)(?:\[\d+\]|\.\d+)(?:(?:\.content|\.reasoning_details)(?:\[\d+\]|\.\d+))?",
         location,
     )
-    if match:
+    if match is not None:
         path = tuple(
             int(part) if part.isdigit() else part
             for part in (token[0] for token in re.finditer(r"[a-z_]+|\d+", match[0]))
@@ -405,7 +417,7 @@ def _rejected_record(
             re.I,
         )
         for value in match.groups()
-        if value
+        if value is not None
     }
     identified = [
         entry
@@ -418,10 +430,10 @@ def _rejected_record(
         )
     ]
     if len(identified) == 1 and (
-        not named_ids or named_ids == {str(identified[0][1]["id"])}
+        len(named_ids) == 0 or named_ids == {str(identified[0][1]["id"])}
     ):
         return identified[0]
-    if named_ids or identified:
+    if len(named_ids) > 0 or len(identified) > 0:
         return None
     opaque = [
         entry
