@@ -37,6 +37,7 @@ $PiInstallUrl = "https://pi.dev/install.ps1"
 $OpenCodeReleaseBaseUrl = "https://opencode.ai/files/bin"
 $script:OriginalOpenCodeSearchPath = ""
 $HermesInstallUrl = "https://hermes-agent.nousresearch.com/install.ps1"
+$HermesMinimumVersion = "0.22.3"
 $DshMinimumVersion = "0.2.0-rc.2"
 $DshPackage = "@deepseek-ai/dsh@latest"
 $GrokInstallUrl = "https://x.ai/cli/install.ps1"
@@ -641,7 +642,19 @@ function Confirm-Application {
     if (-not $command) {
         throw "$DisplayName was installed, but '$CommandName' is not available on PATH."
     }
-    Write-Host (Invoke-Utf8NativeCapture -FilePath $command.Source -Arguments @("--version"))
+    $output = Invoke-Utf8NativeCapture -FilePath $command.Source -Arguments @("--version")
+    if ($CommandName -eq "hermes") {
+        $version = Convert-HermesVersionOutput $output
+        if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Hermes Agent is present, but 'hermes --version' did not return a stable semantic version."
+        }
+        if (-not (Test-SupportedStableVersion $version $HermesMinimumVersion)) {
+            throw "Hermes Agent requires >=$HermesMinimumVersion; found $version."
+        }
+        Write-Host "Verified Hermes Agent $version."
+        return
+    }
+    Write-Host $output
 }
 
 function Skip-BrokenCodingAgent {
@@ -993,6 +1006,15 @@ function Convert-SemanticVersionOutput {
     return ""
 }
 
+function Convert-HermesVersionOutput {
+    param([string] $Output)
+
+    if ($Output -match '(?m)^\s*Hermes Agent\s+v?(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?=\s|$)') {
+        return $Matches['version']
+    }
+    return ""
+}
+
 function Test-SupportedStableVersion {
     param(
         [string] $Version,
@@ -1004,12 +1026,11 @@ function Test-SupportedStableVersion {
     if ([string]::IsNullOrWhiteSpace($parsedVersion) -or [string]::IsNullOrWhiteSpace($parsedMinimum)) {
         throw "Unable to compare semantic versions."
     }
-    if ($parsedVersion.Contains("-")) {
-        return $false
-    }
-
     $normalizedVersion = $parsedVersion -replace '\+.*$', ''
     $normalizedMinimum = $parsedMinimum -replace '\+.*$', ''
+    if ($normalizedVersion.Contains("-")) {
+        return $false
+    }
     return ([version] $normalizedVersion) -ge ([version] $normalizedMinimum)
 }
 

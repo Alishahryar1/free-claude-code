@@ -626,7 +626,7 @@ CAPABILITY_CONTRACTS: tuple[CapabilityContract, ...] = (
         "hermes_cli_integration",
         "hermes_cli_integration",
         "free_claude_code.cli.launchers.hermes",
-        "Hermes Agent 0.20.4+, live FCC catalog, and process-only managed overlay",
+        "Hermes Agent 0.22.3+, live FCC catalog, and process-only managed overlay",
         "Responses provider scoped to FCC for attached terminal sessions",
         "version, policy, activation, proxy, or catalog failure exits before inference",
         (

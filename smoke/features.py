@@ -196,7 +196,7 @@ FEATURE_INVENTORY: tuple[FeatureCoverage, ...] = (
         ("test_probe_and_models_routes",),
         ("test_hermes_cli_prompt_e2e",),
         ("clients",),
-        ("Hermes Agent 0.20.4+",),
+        ("Hermes Agent 0.22.3+",),
         "skip only when Hermes is absent; the local fake upstream must pass",
     ),
     FeatureCoverage(
