@@ -12,11 +12,11 @@ from free_claude_code.harnesses.launch import NativeCheck, PreparedLaunch
 from free_claude_code.harnesses.resources import LaunchResources
 
 from .opencode_config import OPENCODE_API_KEY_ENV, build_opencode_config
-from .runner import HarnessSpec, LaunchContext, launch_harness
+from .runner import HarnessSpec, LaunchContext, launch_harness, version_at_least
 
 _VERSION_PATTERN = re.compile(
     r"(?m)^\s*(?:opencode(?:\s+version)?\s+)?v?"
-    r"2\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?\s*$"
+    r"(2)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?\s*$"
 )
 _PROCESS_CONFIG_KEYS = ("OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT")
 
@@ -66,15 +66,18 @@ SPEC = HarnessSpec(
     binary_name="opencode",
     display_name="OpenCode CLI",
     install_hint=(
-        "Install or upgrade by rerunning FCC's installer with OpenCode selected. "
+        "Install OpenCode, or move from OpenCode 1, by rerunning FCC's installer "
+        "with OpenCode selected. "
         "For external installations: https://opencode.ai/v2/docs/migrate-v1/"
     ),
     configure=_configure,
     catalog_view="responses",
     compatibility_check=NativeCheck(
         ("--version",),
-        lambda output: _VERSION_PATTERN.search(output) is not None,
-        "FCC requires stable OpenCode 2.",
+        # Older releases can reserve more tokens than a small model has.
+        lambda output: version_at_least(output, _VERSION_PATTERN, (2, 1, 4)),
+        "FCC requires OpenCode 2.1.4 or newer. If you have OpenCode 2, run: "
+        "opencode upgrade",
     ),
 )
 

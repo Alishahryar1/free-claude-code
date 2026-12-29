@@ -94,7 +94,6 @@ def test_opencode_config_uses_native_responses_and_model_budgets() -> None:
         },
     }
     assert config.overlay == {
-        "compaction": {"buffer": 16384},
         "providers": {
             "free-claude-code": {
                 "name": "Free Claude Code",
@@ -127,22 +126,21 @@ def test_opencode_config_uses_native_responses_and_model_budgets() -> None:
 
 
 @pytest.mark.parametrize(
-    ("context", "output", "expected_limits", "expected_buffer"),
+    ("context", "output", "expected_limits"),
     [
-        (32768, None, {"context": 32768, "output": 4096}, 8192),
-        (8192, None, {"context": 8192, "output": 2048}, 2048),
-        (16384, 1024, {"context": 16384, "output": 1024}, 4096),
-        (131072, 65536, {"context": 131072, "output": 65536}, None),
-        (200000, None, {"context": 200000, "output": 4096}, None),
-        (None, 4096, {"context": 200000, "output": 4096}, None),
-        (None, None, {"context": 200000}, None),
+        (32768, None, {"context": 32768, "output": 4096}),
+        (8192, None, {"context": 8192, "output": 2048}),
+        (16384, 1024, {"context": 16384, "output": 1024}),
+        (131072, 65536, {"context": 131072, "output": 65536}),
+        (200000, None, {"context": 200000, "output": 4096}),
+        (None, 4096, {"context": 200000, "output": 4096}),
+        (None, None, {"context": 200000}),
     ],
 )
-def test_opencode_context_reserves_fit_small_models(
+def test_opencode_context_limits_fit_small_models_without_compaction_override(
     context: int | None,
     output: int | None,
     expected_limits: dict[str, int] | None,
-    expected_buffer: int | None,
 ) -> None:
     config = build_opencode_config(
         (
@@ -167,9 +165,7 @@ def test_opencode_context_reserves_fit_small_models(
     model = models["test/model"]
     assert isinstance(model, dict)
     assert model.get("limit") == expected_limits
-    assert config.overlay.get("compaction") == (
-        {"buffer": expected_buffer} if expected_buffer is not None else None
-    )
+    assert "compaction" not in config.overlay
 
 
 def test_opencode_config_rejects_empty_model_catalog() -> None:
