@@ -390,7 +390,6 @@ class ProviderExecutor:
                             for completed_chunk in attempt_chunks:
                                 yield completed_chunk
                             return
-                        plan_continuations += 1
                         assistant_message = await _completed_assistant_message(
                             attempt_chunks
                         )
@@ -404,6 +403,10 @@ class ProviderExecutor:
                             for completed_chunk in attempt_chunks:
                                 yield completed_chunk
                             return
+                        # Only count a continuation when we actually append a new
+                        # turn; tool_use / incomplete turns stop here and should not
+                        # spend the plan continuation budget.
+                        plan_continuations += 1
                         routed.request.messages.append(assistant_message)
                         routed.request.messages.append(
                             Message(role="user", content=decision.message)
