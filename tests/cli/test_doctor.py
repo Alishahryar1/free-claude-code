@@ -621,7 +621,7 @@ def test_probe_harness_respects_custom_timeout(
         return subprocess.CompletedProcess(args, 0, "1.2.3", "")
 
     monkeypatch.setattr(diagnostics.subprocess, "run", run)
-    diagnostics.probe_harness("stub", ("--version",), timeout=15.0)
+    _ = diagnostics.probe_harness("stub", ("--version",), timeout=15.0)
     assert observed_timeout == [15.0]
 
 
@@ -635,7 +635,7 @@ def test_harness_report_passes_spec_timeout(
         return {"installed": False, "version": None, "status": "not_installed"}
 
     monkeypatch.setattr(diagnostics, "probe_harness", probe)
-    diagnostics.harness_report()
+    _ = diagnostics.harness_report()
     assert probed["hermes"] == 15.0
     assert probed["pi"] == 5.0
 

@@ -283,7 +283,7 @@ def harness_report() -> dict[str, JsonObject]:
         )
         timeout = (
             spec.compatibility_check.timeout_seconds
-            if spec.compatibility_check
+            if spec.compatibility_check is not None
             else 5.0
         )
         result[name] = probe_harness(spec.binary_name, args, timeout=timeout)
@@ -404,7 +404,7 @@ def collect_report() -> JsonObject:
     for name, probe in harnesses.items():
         if (
             isinstance(probe, dict)
-            and probe.get("installed")
+            and probe.get("installed") is True
             and probe.get("status") != "available"
         ):
             status = probe.get("status")
