@@ -22,7 +22,11 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.reasoning import (
+    DEFAULT_REASONING_POLICY,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
@@ -804,6 +808,388 @@ async def test_stream_messages_retries_without_chat_template_kwargs_issue_993(
     second_extra: JsonObject = second_kwargs.get("extra_body", {})
     assert "chat_template" not in second_extra
     assert "chat_template_kwargs" not in second_extra
+
+    event_text = "".join(events)
+    assert "event: error" not in event_text
+    assert "OK" in event_text
+
+
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        "Invalid request",
+        "reasoning_effort is not supported",
+    ],
+)
+@pytest.mark.asyncio
+async def test_stream_messages_retries_without_reasoning_effort_issue_2374(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+    error_message: str,
+) -> None:
+    provider, mock_create = nim_chat
+    req = make_request(
+        model="deepseek-ai/deepseek-v4.1-flash",
+    )
+
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="OK", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=2)
+
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    first_error = _make_bad_request_error(error_message)
+    mock_create.side_effect = [first_error, SDKStreamDouble(mock_stream())]
+
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req,
+            provider_call(
+                req.model,
+                reasoning=ReasoningPolicy(effort=ReasoningEffort.MEDIUM),
+            ),
+        )
+        for frame in e.frames
+    ]
+
+    assert mock_create.await_count == 2
+
+    first_body = mock_create.call_args_list[0].kwargs
+    second_body = mock_create.call_args_list[1].kwargs
+
+    assert first_body["reasoning_effort"] == "medium"
+    assert "reasoning_effort" not in second_body
+
+    event_text = "".join(events)
+    assert "event: error" not in event_text
+    assert "OK" in event_text
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_consecutive_rejections_chat_template_then_reasoning(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    req = make_request(
+        model="deepseek-ai/deepseek-v4.1-flash",
+        extra_body={"chat_template": "custom_template"},
+    )
+
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="OK", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=2)
+
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    first_error = _make_bad_request_error(
+        "chat_template is not supported for Mistral tokenizers."
+    )
+    second_error = _make_bad_request_error("Invalid request")
+
+    mock_create.side_effect = [
+        first_error,
+        second_error,
+        SDKStreamDouble(mock_stream()),
+    ]
+
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req,
+            provider_call(
+                req.model,
+                reasoning=ReasoningPolicy(effort=ReasoningEffort.MEDIUM),
+            ),
+        )
+        for frame in e.frames
+    ]
+
+    assert mock_create.await_count == 3
+
+    call0 = mock_create.call_args_list[0].kwargs
+    call1 = mock_create.call_args_list[1].kwargs
+    call2 = mock_create.call_args_list[2].kwargs
+
+    extra0: JsonObject = call0["extra_body"]
+    assert extra0["chat_template"] == "custom_template"
+    assert call0.get("reasoning_effort") == "medium"
+
+    extra1: JsonObject = call1.get("extra_body", {})
+    assert "chat_template" not in extra1
+    assert call1.get("reasoning_effort") == "medium"
+
+    extra2: JsonObject = call2.get("extra_body", {})
+    assert "chat_template" not in extra2
+    assert "reasoning_effort" not in call2
+
+    event_text = "".join(events)
+    assert "event: error" not in event_text
+    assert "OK" in event_text
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_consecutive_rejections_reasoning_then_chat_template(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    req = make_request(
+        model="deepseek-ai/deepseek-v4.1-flash",
+        extra_body={"chat_template": "custom_template"},
+    )
+
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="OK", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=2)
+
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    first_error = _make_bad_request_error("Invalid request")
+    second_error = _make_bad_request_error(
+        "chat_template is not supported for Mistral tokenizers."
+    )
+
+    mock_create.side_effect = [
+        first_error,
+        second_error,
+        SDKStreamDouble(mock_stream()),
+    ]
+
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req,
+            provider_call(
+                req.model,
+                reasoning=ReasoningPolicy(effort=ReasoningEffort.MEDIUM),
+            ),
+        )
+        for frame in e.frames
+    ]
+
+    assert mock_create.await_count == 3
+
+    call0 = mock_create.call_args_list[0].kwargs
+    call1 = mock_create.call_args_list[1].kwargs
+    call2 = mock_create.call_args_list[2].kwargs
+
+    extra0: JsonObject = call0["extra_body"]
+    assert extra0["chat_template"] == "custom_template"
+    assert call0.get("reasoning_effort") == "medium"
+
+    extra1: JsonObject = call1["extra_body"]
+    assert extra1["chat_template"] == "custom_template"
+    assert "reasoning_effort" not in call1
+
+    extra2: JsonObject = call2.get("extra_body", {})
+    assert "chat_template" not in extra2
+    assert "reasoning_effort" not in call2
+
+    event_text = "".join(events)
+    assert "event: error" not in event_text
+    assert "OK" in event_text
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_strict_off_does_not_retry_when_none_rejected(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    req = make_request(model="deepseek-ai/deepseek-v4.1-flash")
+
+    first_error = _make_bad_request_error("Invalid request")
+
+    mock_create.side_effect = first_error
+
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for e in provider.stream_messages(
+                req, provider_call(req.model, reasoning=ReasoningPolicy.off())
+            )
+            for frame in e.frames
+        ]
+
+    assert mock_create.await_count == 1
+    assert "Invalid request sent to provider" in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_prefer_off_retries_when_none_rejected(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    req = make_request(model="deepseek-ai/deepseek-v4.1-flash")
+
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="OK", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=2)
+
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    first_error = _make_bad_request_error("Invalid request")
+
+    mock_create.side_effect = [first_error, SDKStreamDouble(mock_stream())]
+
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req,
+            provider_call(req.model, reasoning=ReasoningPolicy.prefer_off()),
+        )
+        for frame in e.frames
+    ]
+
+    assert mock_create.await_count == 2
+    assert mock_create.call_args_list[0].kwargs["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in mock_create.call_args_list[1].kwargs
+
+    event_text = "".join(events)
+    assert "event: error" not in event_text
+    assert "OK" in event_text
+
+
+def test_reasoning_disable_rejected_requires_bad_request() -> None:
+    behavior = NvidiaNimChatBehavior()
+    bad_req = _make_bad_request_error("reasoning_effort is not supported")
+    internal_err = _make_internal_server_error("reasoning_effort error")
+
+    assert behavior.reasoning_disable_rejected(bad_req) is True
+    assert behavior.reasoning_disable_rejected(internal_err) is False
+
+
+def test_reasoning_disable_rejected_excludes_other_rejected_fields() -> None:
+    behavior = NvidiaNimChatBehavior()
+    template_err = _make_bad_request_error(
+        "chat_template is not supported for Mistral tokenizers."
+    )
+    resp = Response(
+        status_code=400,
+        request=Request("POST", f"{NVIDIA_NIM_DEFAULT_BASE}/chat/completions"),
+    )
+    param_err = openai.BadRequestError(
+        "Invalid parameter",
+        response=resp,
+        body={"error": {"message": "Invalid parameter", "param": "tools", "code": 400}},
+    )
+    opaque_err = _make_bad_request_error("Invalid request")
+
+    assert behavior.reasoning_disable_rejected(template_err) is False
+    assert behavior.reasoning_disable_rejected(param_err) is False
+    assert behavior.reasoning_disable_rejected(opaque_err) is True
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_prefer_off_does_not_strip_reasoning_on_chat_template_error(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    req = make_request(
+        model="deepseek-ai/deepseek-v4.1-flash",
+        extra_body={"chat_template": "custom_template"},
+    )
+
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="OK", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=2)
+
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    template_error = _make_bad_request_error(
+        "chat_template is not supported for Mistral tokenizers."
+    )
+
+    mock_create.side_effect = [template_error, SDKStreamDouble(mock_stream())]
+
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req,
+            provider_call(req.model, reasoning=ReasoningPolicy.prefer_off()),
+        )
+        for frame in e.frames
+    ]
+
+    assert mock_create.await_count == 2
+    assert mock_create.call_args_list[0].kwargs["reasoning_effort"] == "none"
+    call0_extra: JsonObject = mock_create.call_args_list[0].kwargs["extra_body"]
+    assert call0_extra["chat_template"] == "custom_template"
+
+    assert mock_create.call_args_list[1].kwargs["reasoning_effort"] == "none"
+    call1_extra: JsonObject = mock_create.call_args_list[1].kwargs.get("extra_body", {})
+    assert "chat_template" not in call1_extra
+
+    event_text = "".join(events)
+    assert "event: error" not in event_text
+    assert "OK" in event_text
+
+
+@pytest.mark.asyncio
+async def test_stream_messages_prefer_off_does_not_strip_reasoning_on_server_error(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    req = make_request(model="deepseek-ai/deepseek-v4.1-flash")
+
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="OK", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=2)
+
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    server_error = _make_internal_server_error(
+        "Internal server error regarding reasoning_effort"
+    )
+
+    mock_create.side_effect = [server_error, SDKStreamDouble(mock_stream())]
+
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req,
+            provider_call(req.model, reasoning=ReasoningPolicy.prefer_off()),
+        )
+        for frame in e.frames
+    ]
+
+    assert mock_create.await_count == 2
+    assert mock_create.call_args_list[0].kwargs["reasoning_effort"] == "none"
+    assert mock_create.call_args_list[1].kwargs["reasoning_effort"] == "none"
 
     event_text = "".join(events)
     assert "event: error" not in event_text

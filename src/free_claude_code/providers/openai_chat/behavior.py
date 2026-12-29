@@ -23,7 +23,7 @@ from free_claude_code.core.reasoning import (
     ReasoningPolicy,
 )
 from free_claude_code.providers.history_replay import validate_history
-from free_claude_code.providers.request_correction import Proposal
+from free_claude_code.providers.request_correction import CorrectionStep, Proposal
 
 from .media_support import is_media_rejection
 from .profiles import OpenAIChatProfile
@@ -124,6 +124,16 @@ class OpenAIChatBehavior:
     ) -> Iterable[str]:
         """Hook for provider-specific reasoning."""
         return ()
+
+    def correction_steps(self) -> tuple[CorrectionStep, ...]:
+        return (
+            CorrectionStep(
+                "provider_specific",
+                lambda rejection: self.retry_request_body(
+                    rejection.error, rejection.body
+                ),
+            ),
+        )
 
     def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         """Return a corrected request for one retry, or None."""
