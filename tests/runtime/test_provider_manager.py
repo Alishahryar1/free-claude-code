@@ -17,6 +17,7 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.history_negotiation import HistoryModeCache
+from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
@@ -897,6 +898,49 @@ async def test_local_model_cache_follows_the_effective_endpoint(
     cached = manager.cached_model_ids().get(provider_id)
     assert (cached == frozenset({"cached"})) is kept
     await manager.close()
+
+
+@pytest.mark.parametrize(
+    ("keys", "kept"),
+    [
+        (["first", "second"], True),
+        (["first", "another"], True),
+        (["second", "first"], False),
+        (["replacement", "second"], False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_remote_model_cache_follows_the_discovery_key(
+    keys: list[str], kept: bool
+) -> None:
+    def settings(api_keys: list[str]) -> Settings:
+        return settings_from_env({"MODEL": "opper/chat", "OPPER_API_KEY": api_keys})
+
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(
+        settings(["first", "second"]), runtime_factory=factory
+    )
+    manager.cache_model_infos("opper", {ProviderModelInfo("first-only")})
+    try:
+        with patch.object(
+            CatalogProvider,
+            "list_model_infos",
+            side_effect=ModelListResponseError("invalid page"),
+        ):
+            await manager.replace(settings(keys), commit=AsyncMock())
+            await finish_discovery(manager)
+
+        assert manager.catalog_status()["provider_errors"] == {
+            "opper": "The provider returned an invalid model list."
+        }
+        assert manager.cached_model_ids().get("opper") == (
+            frozenset({"first-only"}) if kept else None
+        )
+        factory.runtimes[-1].provider.listing = frozenset({ProviderModelInfo("fresh")})
+        await manager.refresh_provider("opper")
+        assert manager.cached_model_ids()["opper"] == frozenset({"fresh"})
+    finally:
+        await manager.close()
 
 
 @pytest.mark.asyncio

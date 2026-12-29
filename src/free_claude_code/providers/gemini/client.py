@@ -43,6 +43,10 @@ from free_claude_code.providers.admission import (
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.history_negotiation import HistoryModeCache
+from free_claude_code.providers.model_listing import (
+    ModelListResponseError,
+    model_list_has_error,
+)
 from free_claude_code.providers.openai_chat import (
     AnthropicChatStreamOutput,
     NativeChatStreamOutput,
@@ -124,10 +128,12 @@ class GeminiProvider(BaseProvider):
                 payload: DecimalJsonValue = response.raise_for_status().json(
                     parse_float=Decimal
                 )
-                if not isinstance(payload, dict) or not isinstance(
-                    payload.get("models"), list
+                if (
+                    not isinstance(payload, dict)
+                    or model_list_has_error(payload)
+                    or not isinstance(payload.get("models"), list)
                 ):
-                    raise ValueError(
+                    raise ModelListResponseError(
                         "Gemini model discovery returned an invalid catalog"
                     )
                 return payload

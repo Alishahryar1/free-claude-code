@@ -678,9 +678,17 @@ class ProviderRuntimeManager:
                 )
                 for provider_id in cache.cached_model_ids():
                     descriptor = PROVIDER_CATALOG.get(provider_id)
-                    if (
-                        descriptor is not None
-                        and descriptor.local
+                    if descriptor is None:
+                        continue
+                    # Discovery uses Key 1. Native Messages keeps generic rows
+                    # while its client refreshes workspace capabilities separately.
+                    discovery_key_changed = (
+                        not descriptor.native_messages_passthrough
+                        and previous.settings.providers[provider_id].api_keys[:1]
+                        != settings.providers[provider_id].api_keys[:1]
+                    )
+                    if discovery_key_changed or (
+                        descriptor.local
                         and _local_endpoint(previous.settings, descriptor)
                         != _local_endpoint(settings, descriptor)
                     ):

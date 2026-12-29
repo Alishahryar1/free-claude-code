@@ -13,6 +13,8 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.gemini import GeminiProvider
+from free_claude_code.providers.model_listing import ModelListResponseError
+from free_claude_code.providers.runtime.discovery import provider_query_failure_reason
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
     chat_ingress,
@@ -453,6 +455,44 @@ async def test_native_model_discovery_follows_pages_and_keeps_native_names(
         assert models["models/second"].context_window_tokens is None
         assert models["models/second"].max_output_tokens is None
         assert len(urls) == 2
+    finally:
+        await provider.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_native_model_discovery_rejects_an_error_on_a_later_page() -> None:
+    requests: list[httpx.Request] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        first_page = "pageToken" not in request.url.params
+        model = {
+            "name": "models/first" if first_page else "models/second",
+            "supportedGenerationMethods": ["generateContent"],
+        }
+        if first_page:
+            return httpx.Response(
+                200, json={"models": [model], "error": None, "nextPageToken": "second"}
+            )
+        return httpx.Response(
+            200, json={"models": [model], "error": {"message": "private details"}}
+        )
+
+    provider = GeminiProvider(
+        make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
+        admission=immediate_admission(),
+        transport=httpx.MockTransport(reply),
+    )
+    try:
+        with pytest.raises(ModelListResponseError) as caught:
+            await provider.list_model_infos()
+        assert str(caught.value) == "Gemini model discovery returned an invalid catalog"
+        assert (
+            provider_query_failure_reason(caught.value)
+            == "The provider returned an invalid model list."
+        )
+        assert len(requests) == 2
+        assert requests[1].url.params["pageToken"] == "second"
     finally:
         await provider.cleanup()
 

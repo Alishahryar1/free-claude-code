@@ -1584,7 +1584,8 @@ async function apply(providerId = null, customAction = null) {
       values[editor.field.key] = editor.payload();
     }
     if (invalid) {
-      showMessage("Check the highlighted API key rows.", "error");
+      byId("providerMessage").textContent = "Check the highlighted API key rows.";
+      byId("providerMessage").className = "message-area error";
       invalid.focus();
       return;
     }

@@ -85,6 +85,7 @@ from free_claude_code.providers.runtime import (
     create_provider,
 )
 from free_claude_code.providers.vertex import VertexProvider
+from free_claude_code.providers.xindu import XinduProvider
 from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.admission_support import capture_bindings
 
@@ -137,6 +138,7 @@ _BASE_ENV: dict[str, object] = {
     "CHEAPER_INFERENCE_API_KEY": "test_cheaperinference_key",
     "ORCAROUTER_API_KEY": "test_orcarouter_key",
     "ATLASCLOUD_API_KEY": "test_atlascloud_key",
+    "XINDU_API_KEY": "test_xindu_key",
     "XKIRO_API_KEY": "test_xkiro_key",
     "KIMI_API_KEY": "test_kimi_key",
     "KIMI_CODE_API_KEY": "test_kimi_code_key",
@@ -387,6 +389,27 @@ async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
     assert config.base_url == ATLASCLOUD_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
+
+
+@pytest.mark.parametrize("key", [None, "", "   "])
+def test_xindu_requires_its_own_key(key: str | None) -> None:
+    settings = _make_settings(XINDU_API_KEY=key, OPENAI_API_KEY="unrelated")
+    with pytest.raises(ApplicationUnavailableError, match="XINDU_API_KEY"):
+        _ = build_provider_config(PROVIDER_CATALOG["xindu"], settings)
+
+
+def test_xindu_uses_the_selected_key_and_gateway_proxy() -> None:
+    settings = _make_settings(
+        XINDU_API_KEY=["first", "second"],
+        XINDU_PROXY="http://proxy.test:8080",
+        OPENAI_BASE_URL="https://unrelated.example/v1",
+    )
+    descriptor = PROVIDER_CATALOG["xindu"]
+    config = build_provider_config(descriptor, settings, api_key_number=2)
+    assert descriptor.credential_url == descriptor.website_url == "https://xindu.xyz"
+    assert config.api_key == "second"
+    assert config.base_url == "https://xindu.xyz/v1"
+    assert config.proxy == "http://proxy.test:8080"
 
 
 @pytest.mark.asyncio
@@ -1154,6 +1177,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "cheaperinference": OpenAIChatProvider,
         "orcarouter": OpenAIChatProvider,
         "atlascloud": OpenAIChatProvider,
+        "xindu": XinduProvider,
         "xkiro": OpenAIChatProvider,
         "opencode_go": OpenCodeProvider,
         "vercel": OpenAIChatProvider,
@@ -1226,7 +1250,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
 
             assert isinstance(provider, provider_cls)
             sentinel_admission.for_key.assert_called_once_with(1)
-            if isinstance(provider, OpenCodeProvider):
+            if isinstance(provider, OpenCodeProvider | XinduProvider):
                 assert provider._chat._admission is binding
                 assert provider._responses._admission is binding
             else:
