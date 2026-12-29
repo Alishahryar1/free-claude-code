@@ -224,6 +224,10 @@ def _may_start_gateway(args: list[str]) -> bool:
         tail = args[index + 1 :]
         if _requests_help(tail):
             return False
+        # Status only inspects the gateway, and stop only shuts it down. Neither
+        # needs this invocation's overlay after the command returns.
+        if arg == "gateway" and len(tail) > 0 and tail[0] in {"status", "stop"}:
+            return False
         return not (arg == "webapp" and _requests_webapp_info(tail))
     return True
 
