@@ -10,7 +10,7 @@
 #error "Build with the Python version required by pyproject.toml"
 #endif
 
-// Public, opaque CPython 3.14 initialization API. No Python structures are embedded here.
+// Public, opaque CPython 3.15 initialization API. No Python structures are embedded here.
 typedef struct PyInitConfig PyInitConfig;
 
 static int fail(NSString *reason) {

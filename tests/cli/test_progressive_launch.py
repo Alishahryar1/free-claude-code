@@ -578,7 +578,7 @@ def _assert_browser_probe_exits(
         ],
         capture_output=True,
         text=True,
-        timeout=12,
+        timeout=30,
         check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr

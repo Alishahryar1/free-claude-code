@@ -131,10 +131,15 @@ def posix_uninstall_harness(tmp_path: Path) -> PosixUninstallHarness:
     home = tmp_path / "home"
     bin_dir = home / ".local" / "bin"
     tool_bin = tmp_path / "tool-bin"
+    system_bin = tmp_path / "system-bin"
     fcc_home = home / ".fcc"
     log = tmp_path / "calls.log"
-    for path in (bin_dir, tool_bin, fcc_home):
+    for path in (bin_dir, tool_bin, system_bin, fcc_home):
         path.mkdir(parents=True)
+    for command_name in ("awk", "cat", "readlink", "sed", "sort", "tr"):
+        executable = shutil.which(command_name, path="/usr/bin:/bin")
+        if executable is not None:
+            (system_bin / command_name).symlink_to(executable)
     _ = (fcc_home / "config.json").write_text("{}", encoding="utf-8")
     for name in FCC_COMMANDS:
         write_executable(tool_bin / name, "#!/bin/sh\nexit 0\n")
@@ -252,7 +257,7 @@ printf '%s\n' "$FAKE_UNAME"
     env.update(
         {
             "HOME": str(home),
-            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "PATH": f"{bin_dir}:{system_bin}",
             "CALL_LOG": str(log),
             "FAKE_TOOL_BIN": str(tool_bin),
             "FAKE_UNAME": "Darwin",

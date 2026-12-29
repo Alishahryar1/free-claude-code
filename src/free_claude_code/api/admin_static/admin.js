@@ -21,6 +21,12 @@ const state = {
   startupAgain: false,
   configRequest: 0,
   modelOptionsRequest: 0,
+  logEntries: [],
+  logsRequest: null,
+  logsTimer: null,
+  logsAutoRefresh: false,
+  logsLoading: false,
+  logsRefreshAgain: false,
   activeView: viewFromLocation(),
 };
 
@@ -42,6 +48,27 @@ const VIEW_GROUPS = [
     containerId: "modelConfigSections",
   },
   {
+    id: "auto_prompter",
+    label: "Auto-Prompter",
+    title: "Auto-Prompter",
+    sections: ["auto_prompter"],
+    containerId: "autoPrompterSections",
+  },
+  {
+    id: "auto_restarter",
+    label: "Auto-Restarter",
+    title: "Auto-Restarter",
+    sections: ["auto_restarter"],
+    containerId: "autoRestarterSections",
+  },
+  {
+    id: "classifier_settings",
+    label: "Classifier-Settings",
+    title: "Classifier-Settings",
+    sections: ["classifier_settings"],
+    containerId: "classifierSettingsSections",
+  },
+  {
     id: "messaging",
     label: "Messaging",
     title: "Messaging",
@@ -56,11 +83,32 @@ const VIEW_GROUPS = [
     containerId: "view-integrations",
   },
   {
+    id: "logs",
+    label: "Logs",
+    title: "Logs",
+    sections: [],
+    containerId: "view-logs",
+  },
+  {
     id: "code",
     label: "Code sessions",
     title: "Code sessions",
     sections: [],
     containerId: "codeRoot",
+  },
+  {
+    id: "editor-history",
+    label: "Editor history",
+    title: "Editor history",
+    sections: [],
+    containerId: "editorHistoryRoot",
+  },
+  {
+    id: "environment",
+    label: "Environment",
+    title: "Editor environment",
+    sections: [],
+    containerId: "view-environment",
   },
 ];
 
@@ -177,7 +225,6 @@ async function refreshStartup() {
     const changed = !previous || previous.instance_id !== result.instance_id ||
       JSON.stringify(previous.startup) !== JSON.stringify(current);
     if (changed) void hydrateModelOptions();
-    if (changed) void window.CodeSessions?.refresh(result);
     pending = current.catalog === "starting" || current.catalog_file === "starting" ||
       current.code?.state === "starting" || current.messaging?.state === "starting" ||
       Object.values(current.integrations || {}).some((update) => update.state === "starting") ||
@@ -195,17 +242,22 @@ async function refreshStartup() {
 
 document.addEventListener("visibilitychange", () => {
   clearTimeout(state.startupTimer);
+  clearTimeout(state.logsTimer);
   if (document.hidden) {
     state.startupRequest?.controller.abort();
     state.startupRequest = null;
+    state.logsRequest?.controller.abort();
   } else {
     void refreshStartup();
+    if (state.activeView === "logs") void refreshLogs();
   }
 });
 window.addEventListener("pagehide", () => {
   clearTimeout(state.startupTimer);
+  clearTimeout(state.logsTimer);
   state.startupRequest?.controller.abort();
   state.startupRequest = null;
+  state.logsRequest?.controller.abort();
 });
 
 async function load({ providersOnly = false } = {}) {
@@ -220,7 +272,6 @@ async function load({ providersOnly = false } = {}) {
   config.provider_status.push(...config.custom_providers.map((provider) => ({ ...provider, kind: "custom", status: "configured", settings_keys: [], missing_configuration_keys: [] })));
   state.config = config;
   state.configRefreshRequired = false;
-  window.CodeSessions.setProviderNames(config.custom_providers);
   state.startup = null;
   state.fields = new Map(config.fields.map((field) => [field.key, field]));
   if (!providersOnly) renderNav();
@@ -228,13 +279,24 @@ async function load({ providersOnly = false } = {}) {
   renderProviders(config.provider_status);
   if (!providersOnly) renderSections(config.sections, config.fields);
   document.querySelectorAll(".model-list-editor").forEach((element) => element.modelListEditor.refreshKeyOptions());
+  const disableChecks = byId("field-SAFETY_CLASSIFIER_DISABLE_ALL_CHECKS");
+  const warningBanner = byId("classifierDisableWarning");
+  if (disableChecks && warningBanner) {
+    const toggleBanner = () => {
+      warningBanner.hidden = !disableChecks.checked;
+    };
+    disableChecks.addEventListener("change", toggleBanner);
+    toggleBanner();
+  }
   byId("configPath").textContent = config.paths.managed;
   void refreshLocalStatus(config);
   void refreshStartup();
   void refreshConnectedAccounts();
   void hydrateModelOptions();
-  if (providersOnly) void window.CodeSessions.refresh();
-  else window.CodeSessions.initialize(api);
+  window.EditorEnvironment?.initialize(api);
+  window.CodeSessions.setProviderNames(config.custom_providers);
+  window.CodeSessions.initialize(api);
+  window.EditorHistory.initialize(api);
   if (state.config !== config) return;
   updateDirtyState();
   showMessage("");
@@ -248,7 +310,14 @@ function renderNav() {
     button.type = "button";
     button.className = `nav-link${index === 0 ? " active" : ""}`;
     button.dataset.view = view.id;
-    button.textContent = view.label;
+    const number = document.createElement("span");
+    number.className = "nav-index";
+    number.setAttribute("aria-hidden", "true");
+    number.textContent = String(index + 1).padStart(2, "0");
+    const label = document.createElement("span");
+    label.className = "nav-label";
+    label.textContent = view.label;
+    button.append(number, label);
     if (index === 0) {
       button.setAttribute("aria-current", "page");
     }
@@ -266,13 +335,20 @@ function setActiveView(viewId, { scroll = false } = {}) {
   state.activeView = activeView.id;
   byId("pageTitle").textContent = activeView.title;
   renderStartup();
-  if (activeView.id === "code") void window.CodeSessions.refresh();
+  if (activeView.id === "environment")
+    void window.EditorEnvironment?.activate();
+  if (activeView.id === "logs") void refreshLogs();
+  else clearTimeout(state.logsTimer);
   void refreshStartup();
   const sessionActive = activeView.id === "code";
   document.querySelector(".app-shell").classList.toggle("session-active", sessionActive);
   document.querySelector(".main").classList.toggle("session-main", sessionActive);
   document.querySelector(".topbar").hidden = sessionActive;
-  document.querySelector(".action-bar").hidden = sessionActive || activeView.id === "integrations";
+  document.querySelector(".action-bar").hidden =
+    sessionActive ||
+    activeView.id === "integrations" ||
+    activeView.id === "logs" ||
+    activeView.id === "environment";
 
   document.querySelectorAll(".nav-link").forEach((link) => {
     const selected = link.dataset.view === activeView.id;
@@ -295,6 +371,9 @@ function setActiveView(viewId, { scroll = false } = {}) {
   }
   if (activeView.id === "code") window.CodeSessions.activate(window.location.pathname);
   else window.CodeSessions.deactivate();
+  if (activeView.id === "editor-history")
+    window.EditorHistory.activate(window.location.pathname);
+  else window.EditorHistory.deactivate();
   if (activeView.id === "integrations") {
     refreshClaudeIntegration();
     refreshClaudeOnboarding();
@@ -312,6 +391,153 @@ function navigateToView(viewId) {
     window.history.pushState({}, "", target);
   }
   setActiveView(viewId, { scroll: true });
+}
+
+function scheduleLogsRefresh() {
+  clearTimeout(state.logsTimer);
+  state.logsTimer = null;
+  if (
+    state.logsAutoRefresh &&
+    state.activeView === "logs" &&
+    !document.hidden &&
+    !state.logsLoading
+  ) {
+    state.logsTimer = setTimeout(() => void refreshLogs({ silent: true }), 5000);
+  }
+}
+
+async function refreshLogs({ silent = false } = {}) {
+  if (state.activeView !== "logs" || document.hidden) return;
+  if (state.logsLoading) {
+    state.logsRefreshAgain = true;
+    return;
+  }
+  state.logsLoading = true;
+  const request = { controller: new AbortController() };
+  state.logsRequest = request;
+  const status = byId("logsStatus");
+  if (!silent) status.textContent = "Loading server logs…";
+  try {
+    const limit = Number(byId("logsLimit").value) || 250;
+    const result = await api(`/admin/api/logs?limit=${limit}`, {
+      signal: request.controller.signal,
+    });
+    if (state.logsRequest !== request) return;
+    state.logEntries = Array.isArray(result.entries) ? result.entries : [];
+    renderLogs();
+    status.textContent = `Loaded ${state.logEntries.length} recent entries${state.logsAutoRefresh ? " · refreshing every 5 seconds" : ""}.`;
+    status.classList.remove("error");
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      status.textContent = `Could not load server logs: ${error.message}`;
+      status.classList.add("error");
+    }
+  } finally {
+    if (state.logsRequest === request) {
+      state.logsRequest = null;
+      state.logsLoading = false;
+      if (state.logsRefreshAgain) {
+        state.logsRefreshAgain = false;
+        void refreshLogs({ silent: true });
+      } else {
+        scheduleLogsRefresh();
+      }
+    }
+  }
+}
+
+function renderLogs() {
+  const level = byId("logsLevel").value;
+  const query = byId("logsSearch").value.trim().toLowerCase();
+  const entries = state.logEntries.filter((entry) => {
+    if (level !== "all" && entry.level !== level) return false;
+    const searchable = [
+      entry.timestamp,
+      entry.level,
+      entry.source,
+      entry.message,
+      entry.error_type,
+      entry.error,
+      entry.traceback,
+    ].filter(Boolean).join(" ").toLowerCase();
+    return !query || searchable.includes(query);
+  });
+  const errors = state.logEntries.filter((entry) => ["ERROR", "CRITICAL"].includes(entry.level)).length;
+  const text = state.logEntries.map((entry) => `${entry.message || ""} ${entry.error || ""}`).join("\n");
+  byId("logCountTotal").textContent = String(state.logEntries.length);
+  byId("logCountErrors").textContent = String(errors);
+  byId("logCount429").textContent = String((text.match(/\b429\b/g) || []).length);
+  byId("logCount5xx").textContent = String((text.match(/\b5\d\d\b/g) || []).length);
+  const container = byId("logsEntries");
+  container.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "logs-empty";
+    empty.textContent = state.logEntries.length ? "No entries match these filters." : "No log entries were returned.";
+    container.appendChild(empty);
+    return;
+  }
+  entries.forEach((entry) => {
+    const article = document.createElement("article");
+    const normalizedLevel = String(entry.level || "INFO").toLowerCase();
+    article.className = `log-entry log-level-${normalizedLevel}`;
+    const header = document.createElement("div");
+    header.className = "log-entry-header";
+    const timestamp = document.createElement("time");
+    timestamp.textContent = entry.timestamp || "";
+    const badge = document.createElement("span");
+    badge.className = "log-level-badge";
+    badge.textContent = entry.level || "INFO";
+    const source = document.createElement("span");
+    source.className = "log-source";
+    source.textContent = entry.source || "";
+    header.append(timestamp, badge, source);
+    const message = document.createElement("pre");
+    message.className = "log-message";
+    message.textContent = entry.message || "";
+    article.append(header, message);
+    if (entry.error || entry.traceback) {
+      const details = document.createElement("details");
+      details.className = "log-details";
+      const summary = document.createElement("summary");
+      summary.textContent = entry.error_type
+        ? `${entry.error_type}${entry.error ? `: ${entry.error}` : ""}`
+        : "Exception details";
+      const trace = document.createElement("pre");
+      trace.textContent = entry.traceback || entry.error || "";
+      details.append(summary, trace);
+      article.appendChild(details);
+    }
+    container.appendChild(article);
+  });
+}
+
+function visibleLogText() {
+  return [...byId("logsEntries").querySelectorAll(".log-entry")]
+    .map((entry) => entry.innerText)
+    .join("\n\n");
+}
+
+function filterProviders() {
+  const query = byId("providerSearch").value.trim().toLowerCase();
+  const cards = [...document.querySelectorAll("[data-provider]")];
+  let visibleCount = 0;
+  cards.forEach((card) => {
+    const title = card.querySelector(".provider-title")?.textContent || "";
+    const visible = !query || `${card.dataset.provider} ${title}`.toLowerCase().includes(query);
+    card.hidden = !visible;
+    if (visible) visibleCount += 1;
+  });
+  document.querySelectorAll("[data-provider-subgroup]").forEach((group) => {
+    group.hidden = !group.querySelector("[data-provider]:not([hidden])");
+  });
+  document.querySelectorAll("[data-provider-group]").forEach((group) => {
+    const hasVisibleCard = Boolean(group.querySelector("[data-provider]:not([hidden])"));
+    group.hidden = query ? !hasVisibleCard : group.dataset.providerGroup !== "custom" && !hasVisibleCard;
+  });
+  byId("providerSearchCount").textContent = query
+    ? `${visibleCount} match${visibleCount === 1 ? "" : "es"}`
+    : `${cards.length} providers`;
 }
 
 function renderProviders(providerStatus) {
@@ -368,6 +594,7 @@ function renderProviders(providerStatus) {
   custom.append(header, empty, grid);
   container.appendChild(custom);
   providerStatus.forEach(updateProviderCard);
+  filterProviders();
 }
 
 function updateProviderCard(provider) {
@@ -435,6 +662,7 @@ function updateProviderCard(provider) {
     (controls.find((control) => control.textContent === focusedLabel) || actions.querySelector("button:not(:disabled)"))?.focus({ preventScroll: true });
   }
   renderProviderCheckResult(provider.provider_id);
+  filterProviders();
 }
 
 async function refreshProviderConfig() {
@@ -1018,7 +1246,7 @@ function renderField(field) {
 }
 
 function inputForField(field) {
-  if (field.type === "textarea") { const input = document.createElement("textarea"); input.rows = 3; input.value = field.value || ""; return input; }
+  if (field.type === "textarea") { const input = document.createElement("textarea"); input.rows = field.key === "EDITOR_MODEL_PROFILES" ? 7 : 3; input.value = field.value || ""; return input; }
   if (field.type === "boolean") {
     const input = document.createElement("input");
     input.type = "checkbox";
@@ -1758,11 +1986,11 @@ async function loadModelOptions(refresh = false) {
     method: refresh ? "POST" : "GET",
   });
   if (request === state.modelOptionsRequest && config === state.config) { state.modelLabels = new Map(Object.entries(result.model_labels || {})); setModelOptions(result.models); }
-  if (refresh && window.CodeSessions) void window.CodeSessions.refresh();
   return result;
 }
 
 async function refreshModelOptions(button) {
+  void window.CodeSessions.refresh();
   const original = button.textContent;
   button.dataset.operationBusy = "true";
   button.disabled = true;
@@ -1817,6 +2045,37 @@ function showMessage(message, kind = "") {
 }
 
 byId("applyButton").addEventListener("click", () => apply());
+byId("providerSearch").addEventListener("input", filterProviders);
+byId("logsLevel").addEventListener("change", renderLogs);
+byId("logsSearch").addEventListener("input", renderLogs);
+byId("logsLimit").addEventListener("change", () => void refreshLogs());
+byId("refreshLogs").addEventListener("click", () => void refreshLogs());
+byId("autoRefreshLogs").addEventListener("click", (event) => {
+  state.logsAutoRefresh = !state.logsAutoRefresh;
+  event.currentTarget.setAttribute("aria-pressed", String(state.logsAutoRefresh));
+  event.currentTarget.textContent = `Auto refresh: ${state.logsAutoRefresh ? "on" : "off"}`;
+  if (state.logsAutoRefresh) void refreshLogs();
+  else clearTimeout(state.logsTimer);
+});
+byId("copyLogs").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(visibleLogText());
+    byId("logsStatus").textContent = "Visible log entries copied.";
+    byId("logsStatus").classList.remove("error");
+  } catch (error) {
+    byId("logsStatus").textContent = `Could not copy logs: ${error.message}`;
+    byId("logsStatus").classList.add("error");
+  }
+});
+byId("downloadLogs").addEventListener("click", () => {
+  const blob = new Blob([visibleLogText()], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `fcc-logs-${new Date().toISOString().replaceAll(":", "-")}.txt`;
+  link.click();
+  URL.revokeObjectURL(url);
+});
 byId("saveProvider").addEventListener("click", () => apply(state.providerId));
 byId("closeProviderDialog").addEventListener("click", () => byId("providerDialog").close());
 byId("cancelProviderDialog").addEventListener("click", () => byId("providerDialog").close());

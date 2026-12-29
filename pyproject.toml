@@ -9,11 +9,13 @@ description = "Local proxy connecting coding agents to OpenAI-compatible AI prov
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
-requires-python = "==3.14.10"
+requires-python = "==3.15.2"
 dependencies = [
     "packaging>=26.3",
     "anyio>=4.16.0",
-    "fastapi[standard]>=0.141.1",
+    # Keep the synchronous TestClient transport compatible with provider bridge tests.
+    "fastapi[standard]==0.141.1",
+    "starlette==0.52.1",
     "uvicorn>=0.54.0",
     "httpx[socks]>=0.28.1",
     "httpx2[socks]>=2.7.0,<3",
@@ -41,8 +43,10 @@ dependencies = [
     "grpcio-tools>=1.85.1",
     "nvidia-riva-client>=2.28.0",
     "pyperclip>=1.11.0",
+    "pyyaml>=6.0.3",
     "sqlalchemy>=2.1.8",
     "ruamel-yaml>=0.19.1",
+    "textual>=1.0.0",
 ]
 
 [project.scripts]
@@ -120,7 +124,7 @@ dev = [
 ]
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py315"
 line-length = 88
 
 [tool.ruff.lint]
@@ -182,7 +186,7 @@ baseline-matching-mode = "column-ordered"
 baseline-format = "minimal"
 min-severity = "warn"
 enabled-ignores = []
-python-version = "3.14"
+python-version = "3.15"
 search-path = ["src", "."]
 # Optional voice_local extra: torch, transformers, librosa for local whisper transcription
 ignore-missing-imports = [

@@ -1,109 +1,477 @@
-.code-actions {
+.main.session-main {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.session-main .admin-views,
+.session-main .admin-view,
+.code-session-root {
+  height: 100%;
+  min-height: 0;
+}
+
+.code-session-root {
+  min-width: 0;
+  overflow: auto;
+  padding: clamp(24px, 3vw, 44px);
+}
+
+.code-session-page {
+  display: grid;
+  width: min(100%, 1080px);
+  gap: 24px;
+  margin: 0 auto;
+  padding-bottom: 32px;
+}
+
+.code-session-header,
+.code-session-list-header,
+.code-session-group-header,
+.code-session-dialog-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.code-session-header {
+  align-items: flex-start;
+}
+
+.code-session-intro {
+  min-width: 0;
+}
+
+.code-session-eyebrow {
+  margin: 0 0 8px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+}
+
+.code-session-intro h1 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: clamp(25px, 3vw, 34px);
+  line-height: 1.15;
+}
+
+.code-session-description {
+  margin: 8px 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.code-session-refresh {
+  flex: 0 0 auto;
+}
+
+.code-session-toolbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(160px, 0.7fr) minmax(200px, 1fr) auto;
+  align-items: end;
   gap: 12px;
-  flex-wrap: wrap;
-}
-.code-folder {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-  margin: 10px 0 0;
-  font-size: 12px;
-}
-.code-notice {
-  color: var(--muted);
-  white-space: pre-wrap;
-}
-.code-notice:empty {
-  display: none;
-}
-.code-tool,
-.code-prompt {
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 12px 16px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
+  padding: 16px;
 }
-.code-tool summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.code-item-detail,
-.code-prompt pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 10px 0;
-}
-.code-item[data-kind="tool"] .code-prose {
-  white-space: pre-wrap;
-  font-family: monospace;
-}
-.code-prompt {
-  margin: 12px 0;
-}
-.code-prompt fieldset {
-  border: 0;
-  padding: 0;
-  margin: 12px 0;
-  min-width: 0;
-}
-.code-prompt legend {
-  font-weight: 600;
-  margin-bottom: 8px;
-}
-.code-field {
+
+.code-session-field {
   display: grid;
-  gap: 6px;
-  margin: 12px 0;
-}
-.code-field small {
+  min-width: 0;
+  gap: 7px;
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
 }
-.code-folder-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-}
-.code-folder-row input {
-  min-width: 0;
-}
-.code-field input:not([type="checkbox"]):not([type="radio"]),
-.code-field select,
-.code-dialog input,
-.code-dialog select {
+
+.code-session-input {
   width: 100%;
-  min-height: 40px;
+  min-width: 0;
+  min-height: 42px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   background: var(--input);
-  color: inherit;
-  padding: 8px;
+  padding: 9px 11px;
+  color: var(--text);
   font: inherit;
 }
-.code-choice {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin: 8px 0;
-  overflow-wrap: anywhere;
+
+.code-session-input:focus {
+  border-color: var(--accent);
+  background: var(--input-focus);
 }
-.code-dialog {
-  width: min(520px, calc(100vw - 32px));
-  max-height: 90dvh;
-  overflow: auto;
+
+.code-session-scan {
+  min-height: 42px;
+  white-space: nowrap;
+}
+
+.code-session-status {
+  min-height: 20px;
+  margin: -8px 0 -4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.code-session-status:empty {
+  display: none;
+}
+
+.code-session-status.error,
+.code-session-dialog-status.error {
+  color: var(--error);
+}
+
+.code-session-status.loading,
+.code-session-dialog-status.loading {
+  color: var(--info);
+}
+
+.code-session-list-header {
+  margin-top: 2px;
+}
+
+.code-session-list-header h2 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 19px;
+}
+
+.code-session-summary,
+.code-session-group-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-session-groups {
+  display: grid;
+  gap: 18px;
+}
+
+.code-session-editor-group {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  padding: 16px;
+}
+
+.code-session-group-header {
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+.code-session-group-header h3 {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 15px;
+}
+
+.code-session-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 10px;
+}
+
+.code-session-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 16px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  padding: 14px;
+}
+
+.code-session-card-content {
+  min-width: 0;
+}
+
+.code-session-card h4 {
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 14px;
+}
+
+.code-session-location {
+  overflow: hidden;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-session-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1;
+  gap: 8px 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.code-session-card-meta span:first-child {
+  color: var(--accent);
+}
+
+.code-session-card > button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.code-session-empty {
+  display: grid;
+  min-height: 180px;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.code-session-dialog {
+  width: min(900px, calc(100vw - 32px));
+  max-height: min(84dvh, 900px);
+  overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   background: var(--panel);
+  padding: 0;
   color: var(--text);
-  padding: 24px;
+  box-shadow: var(--shadow-sm);
 }
-.code-dialog::backdrop {
-  background: #0008;
+
+.code-session-dialog::backdrop {
+  background: rgba(3, 10, 17, 0.62);
+  backdrop-filter: blur(4px);
 }
-.code-dialog h3 {
-  margin-top: 0;
+
+.code-session-dialog-header {
+  align-items: flex-start;
+  border-bottom: 1px solid var(--line);
+  padding: 18px 20px;
 }
-.code-dialog .code-actions {
-  justify-content: flex-end;
-  margin-top: 20px;
+
+.code-session-dialog-heading {
+  min-width: 0;
+}
+
+.code-session-dialog-header h2 {
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 18px;
+}
+
+.code-session-dialog-meta {
+  overflow-wrap: anywhere;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.code-session-dialog-status {
+  margin: 14px 20px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.code-session-plan-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 20px 0;
+}
+
+.code-session-dialog-content {
+  max-height: 58dvh;
+  min-height: 120px;
+  overflow: auto;
+  margin: 14px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--input);
+  padding: 16px;
+  color: var(--text);
+  font: 12px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-session-dialog > .secondary-button {
+  margin: 0 20px 20px;
+}
+
+@media (max-width: 900px) {
+  .app-shell.session-active {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .app-shell.session-active .sidebar {
+    flex: 0 0 auto;
+  }
+
+  .main.session-main {
+    flex: 1 1 0;
+    height: auto;
+  }
+
+  .code-session-root {
+    padding: 24px 20px 12px;
+  }
+
+  .code-session-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  }
+
+  /* natural auto-placement: 2-column grid fills row-by-row,
+     producing: row 1 = search | editor, row 2 = project | scan */
+}
+
+@media (max-width: 700px) {
+  .code-session-root {
+    padding: 18px 14px 10px;
+  }
+
+  .code-session-page {
+    gap: 18px;
+  }
+
+  .code-session-header {
+    align-items: flex-start;
+  }
+
+  .code-session-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 13px;
+  }
+
+  .code-session-project,
+  .code-session-scan {
+    grid-column: 1;
+  }
+
+  .code-session-scan {
+    width: 100%;
+  }
+
+  .code-session-editor-group {
+    padding: 12px;
+  }
+
+  .code-session-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .code-session-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .code-session-card > button {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+  }
+
+  .code-session-card-meta {
+    grid-column: 1;
+  }
+
+  .code-session-dialog-header {
+    padding: 14px;
+  }
+
+  .code-session-dialog-status {
+    margin-inline: 14px;
+  }
+
+  .code-session-plan-links {
+    padding-inline: 14px;
+  }
+
+  .code-session-dialog-content {
+    max-height: 54dvh;
+    margin: 12px 14px 14px;
+    padding: 12px;
+  }
+
+  .code-session-dialog > .secondary-button {
+    margin: 0 14px 14px;
+  }
+}
+
+@media (max-width: 600px) {
+  .app-shell.session-active .sidebar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .app-shell.session-active .brand {
+    flex-direction: row;
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .app-shell.session-active .brand-mark {
+    width: 34px;
+    height: 34px;
+  }
+
+  .app-shell.session-active .section-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .app-shell.session-active .nav-link {
+    justify-content: center;
+    min-width: 0;
+    min-height: 34px;
+    gap: 4px;
+    padding: 5px 2px;
+    text-align: center;
+    font-size: 11px;
+  }
+
+  .app-shell.session-active .nav-index {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+@media (max-width: 480px) {
+  .code-session-header {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .code-session-refresh {
+    width: 100%;
+  }
+
+  .code-session-list-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .code-session-card-meta {
+    flex-direction: column;
+    gap: 4px;
+  }
 }

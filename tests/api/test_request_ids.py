@@ -20,7 +20,10 @@ from free_claude_code.api.request_lifetime import ClientRequestLifetimeMiddlewar
 from tests.api.support import create_test_app
 
 
-def _http_scope(path: str) -> Scope:
+def _http_scope(path: str, *, launch_id: str | None = None) -> Scope:
+    headers = [(b"x-claude-code-session-id", b"session_test")]
+    if launch_id is not None:
+        headers.append((b"x-fcc-launch-id", launch_id.encode()))
     return cast(
         Scope,
         {
@@ -32,7 +35,7 @@ def _http_scope(path: str) -> Scope:
             "path": path,
             "raw_path": path.encode(),
             "query_string": b"",
-            "headers": [(b"anthropic-session-id", b"session_test")],
+            "headers": headers,
             "client": None,
             "server": None,
         },
@@ -101,7 +104,7 @@ async def test_correlation_context_and_headers_span_the_complete_stream() -> Non
         side_effect=contextualize,
     ):
         request = asyncio.create_task(
-            middleware(_http_scope("/v1/responses"), receive, send)
+            middleware(_http_scope("/v1/responses", launch_id="tmux:%4"), receive, send)
         )
         await response_started.wait()
 
@@ -116,6 +119,7 @@ async def test_correlation_context_and_headers_span_the_complete_stream() -> Non
                 "http_method": "POST",
                 "http_path": "/v1/responses",
                 "claude_session_id": "session_test",
+                "fcc_launch_id": "tmux:%4",
                 "request_id": app_request_id,
             }
         ]

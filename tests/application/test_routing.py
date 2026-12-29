@@ -486,6 +486,61 @@ def test_model_router_appends_global_fallbacks_and_skips_only_primary(
     ]
 
 
+def test_tier_aliases_waterfall_through_overrides_and_their_efforts() -> None:
+    settings = Settings(
+        MODEL="nvidia_nim/default",
+        MODEL_FABLE="nvidia_nim/kimi",
+        MODEL_OPUS="nvidia_nim/kimi",
+        MODEL_SONNET="nvidia_nim/minimax",
+        MODEL_HAIKU="nvidia_nim/minimax",
+        REASONING_POLICY="low",
+        REASONING_FABLE="xhigh",
+        REASONING_OPUS="high",
+        REASONING_SONNET="medium",
+        REASONING_HAIKU="low",
+    )
+
+    route = ModelRouter(settings).resolve("claude-fable-5")
+
+    assert route.primary.provider_model_ref == "nvidia_nim/kimi"
+    assert [
+        (candidate.target.provider_model_ref, candidate.reasoning_preference)
+        for candidate in route.fallbacks
+    ] == [
+        ("nvidia_nim/kimi", ReasoningPreference.HIGH),
+        ("nvidia_nim/minimax", ReasoningPreference.MEDIUM),
+        ("nvidia_nim/minimax", ReasoningPreference.LOW),
+        ("nvidia_nim/default", ReasoningPreference.LOW),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("claude-opus-4", ["sonnet", "haiku", "default"]),
+        ("claude-sonnet-4", ["haiku", "default"]),
+        ("claude-3-haiku", ["default"]),
+    ],
+)
+def test_tier_fallbacks_only_move_down_the_waterfall(
+    model: str, expected: list[str]
+) -> None:
+    settings = Settings(
+        MODEL="groq/default",
+        MODEL_FABLE="nvidia_nim/fable",
+        MODEL_OPUS="nvidia_nim/opus",
+        MODEL_SONNET="open_router/sonnet",
+        MODEL_HAIKU="deepseek/haiku",
+    )
+
+    route = ModelRouter(settings).resolve(model)
+
+    assert [candidate.target.provider_model for candidate in route.fallbacks] == [
+        *expected[:-1],
+        "default",
+    ]
+
+
 @pytest.mark.parametrize(
     "requested", ["claude-2.1", "nvidia_nim/primary", "claude-opus-4"]
 )

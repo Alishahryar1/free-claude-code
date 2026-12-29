@@ -369,6 +369,9 @@ def test_every_credential_and_private_identifier_is_excluded() -> None:
     ]
     private_keys = [ENV_KEY_BY_SETTING[name] for name in diagnostics.EXCLUDED_FIELDS]
     values = dict.fromkeys([*private_keys, *private_provider_keys], "private-canary")
+    values["EDITOR_MODEL_PROFILES"] = json.dumps(
+        {"opencode": {"model": "nvidia_nim/private-canary"}}
+    )
     settings = settings_from_env(values)
     encoded = json.dumps(diagnostics.settings_report(settings, {}))
     # Every canary must reach settings, or the check below is vacuous.

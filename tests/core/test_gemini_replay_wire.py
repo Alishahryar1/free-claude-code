@@ -49,7 +49,12 @@ def test_native_bytes_can_be_reencoded_by_clients(padded: bool, urlsafe: bool) -
 
 
 @pytest.mark.parametrize(
-    "raw", [b"fcc:history:v1:invalid", b"fcc:history:v9:anything", b"fcc:history:\xff"]
+    "raw",
+    [
+        b"fcc:history:v1:invalid",
+        b"fcc:history:v9:anything",
+        b"fcc:history:\xc0\x80",
+    ],
 )
 def test_recognized_malformed_native_replay_is_rejected(raw: bytes) -> None:
     with pytest.raises(HistoryReplayError):

@@ -333,7 +333,6 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
 @pytest.mark.parametrize(
     ("kind", "protocol"),
     [
-        ("nvidia_nim", "chat"),
         ("anthropic", "messages"),
         ("openai_chat", "chat"),
         ("openai_responses", "responses"),

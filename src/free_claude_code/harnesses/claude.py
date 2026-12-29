@@ -1,6 +1,7 @@
 """Shared Claude Code environment policy for FCC client surfaces."""
 
 from collections.abc import Mapping
+from uuid import uuid4
 
 from free_claude_code.harnesses.environment import client_environment
 
@@ -45,11 +46,20 @@ def build_claude_proxy_env(
 ) -> dict[str, str]:
     """Return the canonical environment for Claude Code proxy sessions."""
 
+    tmux_pane = base_env.get("TMUX_PANE", "")
+    launch_id = (
+        f"tmux:{tmux_pane}"
+        if tmux_pane.startswith("%") and tmux_pane[1:].isdigit()
+        else f"launch:{uuid4().hex}"
+    )
     # Claude's aggregate traffic flag also suppresses gateway model discovery.
     return client_environment(
         base_env,
         proxy_root_url=proxy_root_url,
         remove_prefixes=("ANTHROPIC_",),
         remove_keys=("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", HOST_MANAGED),
-        updates=claude_proxy_values(proxy_root_url, auth_token),
+        updates={
+            **claude_proxy_values(proxy_root_url, auth_token),
+            "ANTHROPIC_CUSTOM_HEADERS": f"x-fcc-launch-id: {launch_id}",
+        },
     )

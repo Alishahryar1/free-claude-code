@@ -44,7 +44,11 @@ def upstream(
         rate_window: float = 60.0,
         max_concurrency: int = 5,
         max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT,
+        base_delay: float = 0.1,
+        max_delay: float = 0.1,
+        jitter: float = 0.0,
         capacity: ProviderCapacityLimiter | None = None,
+        session_fair_queue_enabled: bool = False,
     ) -> None:
         build(
             self,
@@ -57,6 +61,7 @@ def upstream(
             max_delay=0.1,
             jitter=0.0,
             capacity=capacity,
+            session_fair_queue_enabled=session_fair_queue_enabled,
         )
 
     monkeypatch.setattr(ProviderAdmissionController, "__init__", fast_backoff)
@@ -170,11 +175,7 @@ def test_fallback_sequence_uses_each_rows_selected_key(
         if index == 0 or token != tokens[index - 1]
     ] == KEYS
     if failure_status == 429:
-        assert tokens == (
-            [KEYS[0]] * PROVIDER_MAX_ATTEMPTS_DEFAULT
-            + [KEYS[1]] * PROVIDER_MAX_ATTEMPTS_DEFAULT
-            + [KEYS[2]]
-        )
+        assert tokens == [KEYS[0], KEYS[1], KEYS[2]]
     assert all(body["model"] == "same-model" for _, body in calls)
     assert all(key not in result.text for key in KEYS)
 

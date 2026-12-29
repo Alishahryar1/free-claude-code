@@ -3,7 +3,7 @@
 from collections.abc import MutableMapping
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import AliasChoices, SecretStr, ValidationError
 
 from free_claude_code.config.admin.manifest import FIELDS
 from free_claude_code.config.loader import (
@@ -114,6 +114,36 @@ def test_env_keys_fill_only_the_providers_that_declare_them() -> None:
     assert _keys(settings, "zai") == _keys(settings, "zai_api") == ["zai-key"]
     assert settings.providers["lmstudio"].base_url == "http://studio.test/v1"
     assert settings.providers["llamacpp"].base_url is None
+
+
+def test_provider_keys_are_nested_while_setting_aliases_stay_at_root() -> None:
+    settings = settings_from_env(
+        {
+            "NVIDIA_NIM_API_KEY": "nim-key",
+            "AUTO_PROMPTER": "true",
+            "AUTO_RESTARTER": "false",
+            "AUTO_PLAN_EVALUATOR": "true",
+        }
+    )
+
+    assert _keys(settings, "nvidia_nim") == ["nim-key"]
+    assert settings.auto_restarter_enabled is False
+    assert settings.auto_prompter_enabled is True
+
+
+def test_setting_aliases_have_unique_canonical_names() -> None:
+    aliases = [
+        (
+            field.validation_alias.choices[0]
+            if isinstance(field.validation_alias, AliasChoices)
+            else field.validation_alias
+        )
+        for name, field in Settings.model_fields.items()
+        if name != "providers"
+    ]
+
+    assert all(isinstance(alias, str) and alias for alias in aliases)
+    assert len(aliases) == len(set(aliases))
 
 
 def test_blank_values_are_unset_and_options_take_their_defaults() -> None:

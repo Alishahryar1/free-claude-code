@@ -8,7 +8,7 @@ import threading
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
-from typing import Never, Protocol, override
+from typing import Never, Protocol, cast, override
 
 import httpx
 import pytest
@@ -543,9 +543,42 @@ def test_historical_database_moves_and_upgrades_without_losing_records(
         assert len(after["code_items"]) == 2
         assert after["code_items"][-1]["kind"] == "prompt"
         with closing(sqlite3.connect(target)) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone() == (6,)
+            assert connection.execute("PRAGMA user_version").fetchone() == (7,)
             assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
             assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_upstream_version_six_database_receives_fork_migrations(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "fcc.db"
+    historical_database(target, 3)
+    with closing(sqlite3.connect(target)) as connection, connection:
+        for version in (4, 5):
+            sqlite_database.MIGRATIONS[version - 1][1](connection)
+        connection.execute(
+            "UPDATE code_sessions SET model = "
+            "'nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b'"
+        ).close()
+        connection.execute("PRAGMA user_version=6").close()
+
+    initialize_database(target)
+
+    with closing(sqlite3.connect(target)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (7,)
+        schema = cast(
+            tuple[object, ...] | None,
+            connection.execute(
+                "SELECT sql FROM sqlite_schema WHERE type='table' AND name='code_sessions'"
+            ).fetchone(),
+        )
+        schema_sql = ""
+        if schema is not None and len(schema) > 0 and isinstance(schema[0], str):
+            schema_sql = schema[0]
+        assert "'claude_code'" in schema_sql
+        assert connection.execute(
+            "SELECT model FROM code_sessions WHERE id='s'"
+        ).fetchone() == ("nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",)
 
 
 @pytest.mark.parametrize(
@@ -620,7 +653,7 @@ def test_orphan_journals_are_not_treated_as_a_fresh_database(
     assert not (tmp_path / "fcc.db").exists()
 
 
-@pytest.mark.parametrize("version", [-1, 7])
+@pytest.mark.parametrize("version", [-1, 8])
 def test_unsupported_version_is_not_moved_or_mutated(
     tmp_path: Path, version: int
 ) -> None:

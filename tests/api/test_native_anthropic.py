@@ -322,7 +322,7 @@ def test_leading_pings_allow_exhausted_primary_to_reach_native_fallback() -> Non
     assert events[0].event == "message_start"
     assert object_payload(events[0].data["message"])["model"] == body["model"]
     assert events[-1].event == "message_stop"
-    assert calls == ["primary", "primary", "backup"]
+    assert calls == ["primary", "backup"]
     assert all(wire.closed for wire in wires)
 
 

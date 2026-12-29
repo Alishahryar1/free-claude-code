@@ -72,3 +72,20 @@ async def test_stream_failure_verbose_traceback_redacts_credentials(
     assert "api_key=<redacted>" in messages
     assert "useful traceback detail" in messages
     assert "SECRET_OPENAI_COMPAT" not in messages
+
+
+@pytest.mark.asyncio
+async def test_http_failure_logs_status_without_upstream_response_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    request = httpx2.Request("POST", "http://localhost:1/v1/chat/completions")
+    error = openai.APIStatusError(
+        "503 upstream unavailable",
+        response=httpx2.Response(503, request=request),
+        body={"error": {"message": "inference queue unavailable", "token": "SECRET"}},
+    )
+    messages = await _failure_logs(caplog, error)
+    assert "http_status=503" in messages
+    assert "inference queue unavailable" not in messages
+    assert "api_key" not in messages
+    assert "SECRET" not in messages

@@ -202,7 +202,8 @@ def test_non_streaming_messages_have_one_outcome(
         ),
         TestClient(create_test_app(Settings())) as client,
         patch(
-            "free_claude_code.api.request_outcomes.monotonic", side_effect=[10.0, 12.5]
+            "free_claude_code.api.request_outcomes.monotonic",
+            side_effect=[10.0, 12.0, 12.25, 12.5],
         ),
     ):
         response = client.post(
@@ -216,6 +217,11 @@ def test_non_streaming_messages_have_one_outcome(
     assert response.status_code == (200 if result == "success" else 429)
     assert len(outcomes) == 1
     assert outcomes[0]["extra"]["duration_ms"] == 2500
+    assert outcomes[0]["extra"]["time_to_first_body_ms"] == 2000
+    assert outcomes[0]["extra"]["response_send_wait_ms"] == 250
+    assert outcomes[0]["extra"]["response_send_max_ms"] == 250
+    assert outcomes[0]["extra"]["response_body_chunks"] == 1
+    assert outcomes[0]["extra"]["response_body_bytes"] > 0
     assert outcomes[0]["extra"]["outcome"] == (
         "success" if result == "success" else "failure"
     )

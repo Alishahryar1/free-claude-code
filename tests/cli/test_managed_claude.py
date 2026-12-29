@@ -148,12 +148,25 @@ def test_managed_claude_env_adds_noninteractive_process_policy() -> None:
         base_env=base_env,
     )
 
-    assert managed_env == {
-        **proxy_env,
-        "DISABLE_TELEMETRY": "1",
-        "TERM": "dumb",
-        "PYTHONIOENCODING": "utf-8",
+    assert {
+        key: value
+        for key, value in managed_env.items()
+        if key != "ANTHROPIC_CUSTOM_HEADERS"
+    } == {
+        key: value
+        for key, value in {
+            **proxy_env,
+            "DISABLE_TELEMETRY": "1",
+            "TERM": "dumb",
+            "PYTHONIOENCODING": "utf-8",
+        }.items()
+        if key != "ANTHROPIC_CUSTOM_HEADERS"
     }
+    launch_header = managed_env["ANTHROPIC_CUSTOM_HEADERS"]
+    assert launch_header.startswith("x-fcc-launch-id: launch:")
+    launch_id = launch_header.removeprefix("x-fcc-launch-id: launch:")
+    assert len(launch_id) == 32
+    assert all(char in "0123456789abcdef" for char in launch_id)
 
 
 def test_managed_claude_stderr_classifier_filters_known_benign_notice() -> None:

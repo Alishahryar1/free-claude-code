@@ -5,9 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Free Claude Code Admin</title>
     <link rel="icon" href="data:," />
+    <script src="/admin/assets/__FCC_VERSION__/appearance.js"></script>
     <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/admin.css" />
     <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/code_sessions.css" />
     <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/session_layout.css" />
+    <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/environment.css" />
+    <link rel="stylesheet" href="/admin/assets/__FCC_VERSION__/appearance.css" />
   </head>
   <body>
     <div class="app-shell">
@@ -28,6 +31,44 @@
           </div>
         </div>
         <nav id="sectionNav" class="section-nav" aria-label="Admin views"></nav>
+        <details id="appearancePanel" class="appearance-panel">
+          <summary>
+            <span class="appearance-mark" aria-hidden="true">~/</span>
+            <span>Appearance</span>
+            <span class="appearance-summary-note">UI</span>
+          </summary>
+          <div class="appearance-controls">
+            <label for="appearanceTheme">Theme</label>
+            <select id="appearanceTheme">
+              <option value="bluebird">Bluebird glass</option>
+              <option value="midnight">Midnight blue</option>
+              <option value="terminal">Terminal green</option>
+              <option value="paper">Warm paper</option>
+            </select>
+            <label for="appearanceAccent">Accent color</label>
+            <input
+              id="appearanceAccent"
+              type="color"
+              value="#176fce"
+              autocomplete="off"
+              data-1p-ignore
+              data-bwignore
+              data-form-type="other"
+              aria-describedby="appearanceStatus"
+            />
+            <label for="appearanceDensity">Layout density</label>
+            <select id="appearanceDensity">
+              <option value="comfortable">Comfortable</option>
+              <option value="compact">Compact</option>
+            </select>
+            <button id="appearanceReset" class="secondary-button" type="button">Reset appearance</button>
+            <span id="appearanceStatus" class="appearance-status" role="status" aria-live="polite"></span>
+          </div>
+        </details>
+        <div class="sidebar-footer">
+          <span class="sidebar-status"><span aria-hidden="true"></span> Local admin</span>
+          <span>LOCAL CONTROL PLANE · PRIVATE</span>
+        </div>
       </aside>
 
       <main class="main">
@@ -36,10 +77,24 @@
             <h2 id="pageTitle">Providers</h2>
             <span id="startupMessage" class="startup-message" role="status" hidden></span>
           </div>
+          <span class="topbar-local"><span aria-hidden="true"></span> Loopback only</span>
         </header>
 
         <div id="adminViews" class="admin-views">
           <section id="view-providers" class="admin-view active" data-view="providers">
+            <div class="provider-browser-toolbar">
+              <label class="sr-only" for="providerSearch">Search providers</label>
+              <input
+                id="providerSearch"
+                type="search"
+                placeholder="Find a provider…"
+                autocomplete="off"
+                data-1p-ignore
+                data-bwignore
+                data-form-type="other"
+              />
+              <span id="providerSearchCount" class="muted" role="status"></span>
+            </div>
             <div id="providerGroups"></div>
             <div
               id="providersSections"
@@ -53,6 +108,37 @@
               id="modelConfigSections"
               class="form-sections"
               aria-label="Model configuration"
+            ></div>
+          </section>
+
+          <section id="view-auto_prompter" class="admin-view" data-view="auto_prompter" hidden>
+            <div
+              id="autoPrompterSections"
+              class="form-sections"
+              aria-label="Auto-Prompter configuration"
+            ></div>
+          </section>
+
+          <section id="view-auto_restarter" class="admin-view" data-view="auto_restarter" hidden>
+            <div
+              id="autoRestarterSections"
+              class="form-sections"
+              aria-label="Auto-Restarter configuration"
+            ></div>
+          </section>
+
+          <section id="view-classifier_settings" class="admin-view" data-view="classifier_settings" hidden>
+            <div
+              id="classifierDisableWarning"
+              class="warning-banner"
+              hidden
+            >
+              <strong>Warning:</strong> All safety checks are disabled. The model can do anything.
+            </div>
+            <div
+              id="classifierSettingsSections"
+              class="form-sections"
+              aria-label="Classifier-Settings configuration"
             ></div>
           </section>
 
@@ -234,10 +320,139 @@
             </dialog>
           </section>
 
+          <section id="view-logs" class="admin-view" data-view="logs" hidden>
+            <article class="logs-panel">
+              <div class="logs-heading">
+                <div>
+                  <h3>Server logs</h3>
+                  <p>Recent FCC activity, provider failures, retries, and model fallbacks.</p>
+                </div>
+                <span class="logs-local-note">Local only · may include request content</span>
+              </div>
+              <div class="logs-toolbar">
+                <label>
+                  <span>Level</span>
+                  <select id="logsLevel">
+                    <option value="all">All levels</option>
+                    <option value="ERROR">Errors</option>
+                    <option value="WARNING">Warnings</option>
+                    <option value="INFO">Info</option>
+                    <option value="DEBUG">Debug</option>
+                    <option value="TRACE">Trace</option>
+                  </select>
+                </label>
+                <label class="logs-search">
+                  <span>Search logs</span>
+                  <input
+                    id="logsSearch"
+                    type="search"
+                    placeholder="Provider, model, status…"
+                    autocomplete="off"
+                    data-1p-ignore
+                    data-bwignore
+                    data-form-type="other"
+                  />
+                </label>
+                <label>
+                  <span>Recent entries</span>
+                  <select id="logsLimit">
+                    <option value="100">100</option>
+                    <option value="250" selected>250</option>
+                    <option value="500">500</option>
+                    <option value="1000">1000</option>
+                  </select>
+                </label>
+                <button id="refreshLogs" class="secondary-button" type="button">Refresh</button>
+                <button id="autoRefreshLogs" class="secondary-button" type="button" aria-pressed="false">Auto refresh: off</button>
+                <button id="copyLogs" class="secondary-button" type="button">Copy visible</button>
+                <button id="downloadLogs" class="secondary-button" type="button">Download visible</button>
+              </div>
+              <div class="logs-summary" aria-label="Log summary">
+                <div><strong id="logCountTotal">0</strong><span>loaded</span></div>
+                <div><strong id="logCountErrors">0</strong><span>errors</span></div>
+                <div><strong id="logCount429">0</strong><span>429s</span></div>
+                <div><strong id="logCount5xx">0</strong><span>5xxs</span></div>
+              </div>
+              <p id="logsStatus" class="logs-status" role="status">Open this view to load the latest server logs.</p>
+              <div id="logsEntries" class="logs-entries" aria-live="polite"></div>
+            </article>
+          </section>
+
           <section id="view-code" class="admin-view" data-view="code" hidden>
-            <div id="codeRoot" class="code-root session-root" aria-live="off"></div>
+            <div id="codeRoot" class="code-session-root" aria-live="off"></div>
+          </section>
+
+          <section id="view-editor-history" class="admin-view" data-view="editor-history" hidden>
+            <div id="editorHistoryRoot" class="code-session-root" aria-live="off"></div>
+          </section>
+
+          <section id="view-environment" class="admin-view" data-view="environment" hidden>
+            <div class="environment-page">
+              <div class="environment-heading">
+                <div>
+                  <h3>Editor environment</h3>
+                  <p>Browse local editor histories, plans, installed skills, and MCP metadata. FCC never launches inventory entries.</p>
+                </div>
+                <button id="refreshEnvironment" class="secondary-button" type="button">Scan again</button>
+              </div>
+              <p id="environmentStatus" class="message-area" role="status">Loading local editor inventory…</p>
+              <div id="environmentEditors" class="environment-editors"></div>
+              <section class="environment-section">
+                <div class="section-heading">
+                  <div>
+                    <h3>Project scope</h3>
+                    <p>Optional: include project skills, MCP definitions, plan files, and Aider history.</p>
+                  </div>
+                </div>
+                <div class="environment-project-picker">
+                  <label for="environmentProjectPath">Project folder path</label>
+                  <input id="environmentProjectPath" type="text" placeholder="/path/to/project" autocomplete="off" data-1p-ignore data-bwignore data-form-type="other" spellcheck="false" />
+                  <button id="scanProjectEnvironment" class="secondary-button" type="button">Scan project</button>
+                </div>
+              </section>
+              <section class="environment-section">
+                <div class="section-heading">
+                  <div>
+                    <h3>Imported editor sessions</h3>
+                    <p>Read-only history from detected local storage. Resume is only offered for FCC-managed sessions.</p>
+                  </div>
+                </div>
+                <div id="environmentSessions" class="environment-session-groups"></div>
+              </section>
+              <div class="environment-inventory-grid">
+                <section class="environment-section">
+                  <div class="section-heading">
+                    <div><h3>Installed skills</h3><p>Names and frontmatter descriptions only.</p></div>
+                  </div>
+                  <div id="environmentSkills" class="environment-list"></div>
+                </section>
+                <section class="environment-section">
+                  <div class="section-heading">
+                    <div><h3>MCP servers</h3><p>Configuration metadata only; credentials and arguments are not displayed.</p></div>
+                  </div>
+                  <div id="environmentMcps" class="environment-list"></div>
+                </section>
+              </div>
+              <section class="environment-section">
+                <div class="section-heading">
+                  <div><h3>Project plan files</h3><p>Read-only files shown only for the selected project.</p></div>
+                </div>
+                <div id="environmentPlans" class="environment-list"></div>
+              </section>
+            </div>
           </section>
         </div>
+
+        <dialog id="environmentDetailDialog" class="integration-dialog environment-detail-dialog" aria-labelledby="environmentDetailTitle">
+          <div class="section-heading">
+            <h3 id="environmentDetailTitle">Editor artifact</h3>
+            <button id="closeEnvironmentDetail" class="ghost-button" type="button" aria-label="Close">×</button>
+          </div>
+          <p id="environmentDetailMeta" class="muted"></p>
+          <div id="environmentDetailArtifacts" class="environment-artifact-links"></div>
+          <pre id="environmentDetailContent" class="environment-detail-content"></pre>
+          <p id="environmentDetailMessage" class="message-area" role="status" hidden></p>
+        </dialog>
       </main>
 
       <footer class="action-bar">
@@ -272,7 +487,9 @@
     <script src="/admin/assets/__FCC_VERSION__/model_combobox.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/api_key_editor.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/session_ui.js"></script>
+    <script src="/admin/assets/__FCC_VERSION__/environment.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/code_sessions.js"></script>
+    <script src="/admin/assets/__FCC_VERSION__/editor_history.js"></script>
     <script src="/admin/assets/__FCC_VERSION__/admin.js"></script>
   </body>
 </html>

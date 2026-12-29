@@ -78,6 +78,17 @@ Windows PowerShell:
 
 When prompted, choose at least one coding agent and optionally enable [RTK](https://github.com/rtk-ai/rtk) + [Headroom](https://github.com/headroomlabs-ai/headroom) token optimization for supported agents.
 
+To install the current checkout instead of the published release, clone the
+repository and run:
+
+```bash
+./scripts/install-local.sh
+```
+
+This installs the checkout into the global `uv` tool environment. Stop FCC and
+its launchers first; `--dry-run` prints the install command without replacing
+anything. Add `--voice-local` to include local Whisper support.
+
 ### 2. Start FCC
 
 #### Windows
@@ -366,6 +377,25 @@ In **Admin UI → Model Config**, add **Fallback Models** in the order FCC shoul
 Choose a model, effort, and API key number in the bottom row, then click **+**. **Key 1**, **Key 2**, and so on refer to the current numbered keys in that provider's settings. Edit the selections in place, drag the handle to change the order, or click the red trash button to remove a fallback.
 
 **Inherit** keeps the original request's resolved reasoning setting. **From client** uses the effort or token budget sent by your coding agent, bypassing the global or tier setting. You can select the same model with another key number.
+
+For editor-specific proxy routing, configure **Editor Model Profiles** in
+**Model Config** as JSON and send the matching `X-FCC-Editor-Profile` request
+header from that editor. For example:
+
+```json
+{
+  "opencode": {
+    "model": "nvidia_nim/provider/model-id",
+    "reasoning_effort": "high"
+  }
+}
+```
+
+The profile applies to FCC-proxied requests using Anthropic Messages, OpenAI
+Chat/Responses, and Gemini APIs. `reasoning_effort` accepts `client`, `off`,
+`low`, `medium`, `high`, `xhigh`, or `max`. Unprofiled clients keep the existing
+shared routing. FCC does not edit native editor configuration; only editors
+that can send custom request headers can select a profile.
 
 </details>
 

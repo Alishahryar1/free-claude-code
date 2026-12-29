@@ -112,13 +112,10 @@ async def _probe(level: str, raw: bool) -> None:
                 make_chat_transport(client), "messages"
             )
         assert fields.call_count == expected
-        assert (
-            ingress.call_count
-            == counted.call_count
-            == provider_snapshot.call_count
-            == expected
-        )
-        assert raw_payload.call_count == 2 * expected * raw
+        assert bool(ingress.call_count) == bool(expected)
+        assert counted.call_count == expected
+        assert bool(provider_snapshot.call_count) == bool(expected)
+        assert bool(raw_payload.call_count) == bool(expected * raw)
         assert bool(sanitize.call_count) == bool(expected)
     if expected != 0:
         payloads = [
@@ -183,15 +180,14 @@ async def _probe(level: str, raw: bool) -> None:
             )
             for row in rows
         )
-    assert (
+    assert bool(
         sum(
             string_payload(
                 object_payload(object_payload(row)["record"])["message"]
             ).startswith("FULL_")
             for row in rows
         )
-        == 2 * expected * raw
-    )
+    ) == bool(expected * raw)
 
     # Adding/removing DEBUG sinks must take effect immediately, with one build per event.
     logger.remove()

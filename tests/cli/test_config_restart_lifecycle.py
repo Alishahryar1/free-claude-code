@@ -211,8 +211,13 @@ def test_harness_waits_through_owner_apply_restart(
                 is True
             )
             assert restart_entered.wait(5)
-            with pytest.raises(OSError, match="already owns"):
-                commands.ServerSupervisor().run(open_admin_browser=False)
+            # While the owner holds the configuration lock, a second supervisor
+            # must not start: it records the conflict in startup_error instead
+            # of raising (see the detach/TOCTOU fix in ServerSupervisor.run).
+            second = commands.ServerSupervisor(console_logging=False)
+            second.run(open_admin_browser=False)
+            assert isinstance(second.startup_error, OSError)
+            assert "already owns" in str(second.startup_error)
             assert (
                 common.ensure_proxy_available(f"http://127.0.0.1:{next_port}", env={})
                 is None

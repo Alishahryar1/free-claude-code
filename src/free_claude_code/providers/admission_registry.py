@@ -29,7 +29,9 @@ class ProviderAdmissionRegistry:
             raise RuntimeError("Provider admission registry is closed")
         if provider_id not in self._controllers:
             self._controllers[provider_id] = {}
-            self._capacities[provider_id] = ProviderCapacityLimiter(self._limits)
+            self._capacities[provider_id] = ProviderCapacityLimiter(
+                self._limits, provider_name=provider_id
+            )
         credential = (
             sha256(api_key.encode()).digest() if api_key not in (None, "") else None
         )
@@ -44,6 +46,13 @@ class ProviderAdmissionRegistry:
                 rate_window=self._limits.rate_window,
                 max_concurrency=self._limits.max_concurrency,
                 max_attempts=self._limits.max_attempts,
+                base_delay=self._limits.base_delay,
+                max_delay=self._limits.max_delay,
+                jitter=self._limits.jitter,
+                session_fair_queue_enabled=(
+                    provider_id == "nvidia_nim"
+                    and self._limits.nim_session_fair_scheduler
+                ),
                 capacity=self._capacities[provider_id],
             )
         return controllers[credential]

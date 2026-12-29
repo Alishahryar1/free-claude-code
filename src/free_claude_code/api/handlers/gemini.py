@@ -48,6 +48,7 @@ class GeminiHandler:
             request_headers=request_headers,
             model_info_lookup=model_info_lookup,
             log_raw_payloads=settings.log_raw_api_payloads,
+            settings=settings,
         )
 
     async def create(

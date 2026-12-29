@@ -1,0 +1,14 @@
+CLASSIFIER BYPASS IMPLEMENTATION COMPLETE
+
+Files modified:
+1. src/free_claude_code/config/settings.py - safety_classifier_bypass field
+2. src/free_claude_code/config/admin/manifest.py - SAFETY_CLASSIFIER_BYPASS field spec
+3. src/free_claude_code/api/handlers/messages.py - Bypass gate + synthetic response method
+
+Bypass behavior when enabled + classifier detected:
+- Immediate <severity>0</severity> allow verdict
+- Zero upstream model calls
+- Both stream=True and stream=False supported
+- Non-classifier requests completely untouched
+
+Ready for testing on running fcc-server.

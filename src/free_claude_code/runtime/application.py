@@ -3,6 +3,8 @@
 import asyncio
 import inspect
 import logging
+import os
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
@@ -57,6 +59,14 @@ RestartCallback = Callable[[], None]
 _PROVIDER_CHECK_FAILURE_MESSAGE = (
     "Could not refresh this provider's models. Verify its configuration and access."
 )
+
+
+def _shutdown_warning_seconds() -> int:
+    """Return the shutdown warning duration, honoring ``FCC_SHUTDOWN_WARNING_SECONDS``."""
+    try:
+        return max(0, int(os.environ.get("FCC_SHUTDOWN_WARNING_SECONDS", 30)))
+    except TypeError, ValueError:
+        return 30
 
 
 def startup_failure_message(settings: Settings, exc: Exception) -> str:
@@ -135,6 +145,7 @@ class ApplicationRuntime:
         self._started = False
         self._instance_id = uuid.uuid4().hex
         self._draining = False
+        self._drain_started_at: float | None = None
         self._closed = False
         self._provider_manager_closed = False
         self._connected_accounts_closed = False
@@ -236,6 +247,7 @@ class ApplicationRuntime:
     def begin_shutdown(self) -> None:
         """Finish indefinite observer responses before the server drains HTTP."""
         self._draining = True
+        self._drain_started_at = time.time()
         self.provider_manager.set_catalog_changed_callback(None)
         self.provider_manager.begin_shutdown()
         self._folder_picker.begin_shutdown()
@@ -390,8 +402,22 @@ class ApplicationRuntime:
     async def admin_status(self) -> JsonObject:
         values = await self.admin_values()
         settings = self.settings
+        warning_seconds = _shutdown_warning_seconds()
+        remaining = 0.0
+        if self._draining and self._drain_started_at is not None:
+            remaining = max(
+                0.0, warning_seconds - (time.time() - self._drain_started_at)
+            )
+        drain_started_at: str | None = None
+        if self._drain_started_at is not None:
+            drain_started_at = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(self._drain_started_at)
+            )
         return {
             "status": "stopping" if self._draining else "running",
+            "shutdown_warning_seconds": warning_seconds,
+            "wrap_up_seconds_remaining": round(remaining, 1),
+            "drain_started_at": drain_started_at,
             "instance_id": self._instance_id,
             "startup": {
                 **self.provider_manager.catalog_status(),

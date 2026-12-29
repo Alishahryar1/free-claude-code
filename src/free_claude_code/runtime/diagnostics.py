@@ -43,6 +43,8 @@ RUNTIME_FIELDS = (
     "provider_rate_limit",
     "provider_rate_window",
     "provider_max_concurrency",
+    "nim_session_fair_scheduler",
+    "provider_auto_recovery",
     "provider_max_attempts",
     "http_read_timeout",
     "http_write_timeout",
@@ -71,6 +73,29 @@ ROUTING_FIELDS = (
     "model_sonnet",
     "model_haiku",
     "model_fallbacks",
+    "auto_restarter_model",
+    "auto_prompter_model",
+    "safety_classifier_model",
+)
+AUTOMATION_FIELDS = (
+    "auto_restarter_enabled",
+    "auto_restarter_base_delay_seconds",
+    "auto_restarter_max_delay_seconds",
+    "auto_restarter_max_consecutive_5xx",
+    "auto_restarter_restart_server",
+    "auto_prompter_enabled",
+    "auto_prompter_base_delay_seconds",
+    "auto_prompter_max_delay_seconds",
+    "auto_prompter_plan_enabled",
+    "auto_prompter_plan_discovery_mode",
+    "auto_prompter_plan_max_iterations",
+)
+SAFETY_FIELDS = (
+    "safety_classifier_enabled",
+    "safety_classifier_policy",
+    "safety_classifier_routing",
+    "safety_classifier_disable_all_checks",
+    "safety_classifier_bypass",
 )
 REASONING_FIELDS = (
     "reasoning_policy",
@@ -91,6 +116,8 @@ EXCLUDED_FIELDS = {
     "discord_bot_token",
     "allowed_discord_channels",
     "allowed_dir",
+    "editor_model_profiles",
+    "safety_classifier_allow_list",
 }
 URL_FIELDS = {"telegram_proxy_url"}
 HARNESS_NAMES = (
@@ -112,7 +139,14 @@ _VERSION = re.compile(
 
 def classified_settings() -> set[str]:
     return (
-        set(RUNTIME_FIELDS + ROUTING_FIELDS + REASONING_FIELDS + WEB_FIELDS)
+        set(
+            RUNTIME_FIELDS
+            + ROUTING_FIELDS
+            + AUTOMATION_FIELDS
+            + SAFETY_FIELDS
+            + REASONING_FIELDS
+            + WEB_FIELDS
+        )
         | EXCLUDED_FIELDS
         | URL_FIELDS
         | {"providers", "custom_providers"}
@@ -181,6 +215,8 @@ def settings_report(settings: Settings, accounts: dict[str, str]) -> JsonObject:
         "providers": providers,
         "runtime": runtime,
         "model_routing": settings.model_dump(mode="json", include=set(ROUTING_FIELDS)),
+        "automation": {name: getattr(settings, name) for name in AUTOMATION_FIELDS},
+        "safety": {name: getattr(settings, name) for name in SAFETY_FIELDS},
         "reasoning": {name: getattr(settings, name) for name in REASONING_FIELDS},
         "web_tools": {name: getattr(settings, name) for name in WEB_FIELDS},
     }

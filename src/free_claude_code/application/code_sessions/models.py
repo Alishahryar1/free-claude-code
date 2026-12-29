@@ -13,6 +13,7 @@ type RunStatus = Literal[
 ]
 ACTIVE_RUN_STATUSES = frozenset({"preparing", "running", "stopping"})
 type CodeMode = Literal["config", "ask", "auto_review", "full_access"]
+type HarnessId = Literal["codex", "claude_code"]
 
 
 def now_ms() -> int:
@@ -29,7 +30,7 @@ class CodeSession(Record):
     model: str
     reasoning_effort: str | None = None
     mode: CodeMode = "config"
-    harness: Literal["codex"] = "codex"
+    harness: HarnessId = "codex"
     title: str = "New code session"
     auto_title: bool = True
     native_thread_id: str | None = None
@@ -150,6 +151,15 @@ class CodeModel(Record):
 class CodeCatalog:
     default_model: str
     models: tuple[CodeModel, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessInfo:
+    id: HarnessId
+    name: str
+    available: bool
+    message: str | None
+    catalog: CodeCatalog
 
 
 @dataclass(frozen=True, slots=True)

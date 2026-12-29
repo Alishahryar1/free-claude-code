@@ -11,15 +11,18 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.async_iterators import AsyncCloseable
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningCapability, ReasoningPolicy
-from free_claude_code.core.stream_delivery import current_stream_delivery
+from free_claude_code.core.stream_delivery import (
+    StreamDeliveryState,
+    bind_stream_delivery,
+)
 from free_claude_code.core.stream_output import StreamOutput
 from tests.application.execution_support import (
-    ControlledProvider,
     EmptyForever,
     FakeProvider,
     ResponsesFakeProvider,
@@ -37,6 +40,50 @@ from tests.assertions import (
 from tests.provider_calls import provider_call
 
 EMPTY_FOREVER = EmptyForever()
+
+
+class DelayStep:
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+
+
+type StreamStep = str | WaitStep | DelayStep | EmptyForever | BaseException
+
+
+class ControlledProvider(FakeProvider):
+    def __init__(self, steps: list[StreamStep]) -> None:
+        super().__init__()
+        self._steps = steps
+        self.fallback_availability: list[bool] = []
+
+    @override
+    async def stream_messages(
+        self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        self.fallback_availability.append(call.fallback_available)
+        self._record_stream_call(
+            request,
+            input_tokens=call.input_tokens,
+            request_id=call.request_id,
+            response_model=call.response_model,
+            reasoning=call.reasoning,
+        )
+        try:
+            for step in self._steps:
+                if isinstance(step, str):
+                    yield StreamOutput((step,))
+                elif isinstance(step, WaitStep):
+                    step.started.set()
+                    await step.release.wait()
+                elif isinstance(step, DelayStep):
+                    await asyncio.sleep(step.seconds)
+                elif isinstance(step, EmptyForever):
+                    while True:
+                        yield StreamOutput(("",))
+                else:
+                    raise step
+        finally:
+            self.stream_close_calls += 1
 
 
 class FailingValidationProvider(FakeProvider):
@@ -207,6 +254,10 @@ def _executor_stream(
     executor = ProviderExecutor(
         AsyncMock(side_effect=resolve_provider),
         token_counter=lambda _messages, _system, _tools: 17,
+        settings=Settings(
+            auto_prompter_enabled=False,
+            auto_restarter_enabled=False,
+        ),
     )
     return executor.stream_messages(
         routed_messages_request(),
@@ -365,6 +416,8 @@ async def test_retryable_preframe_failure_selects_fallback_after_closing_primary
     assert order == ["fallback-resolved"]
     assert primary.stream_close_calls == 1
     assert fallback.stream_close_calls == 1
+    assert primary.fallback_availability == [True]
+    assert fallback.fallback_availability == [False]
     fallback_request = fallback.stream_calls[0]["request"]
     assert isinstance(fallback_request, MessagesRequest)
     assert fallback_request.model == "fallback-model"
@@ -660,13 +713,12 @@ async def test_failure_after_first_frame_never_selects_fallback() -> None:
         raw_log_payload=dict,
         request_id="req_committed",
     )
-
-    assert await anext(stream) == StreamOutput(("first-frame",))
-    state = current_stream_delivery()
-    assert state is not None
-    state.release_content()
-    with pytest.raises(ExecutionFailure) as exc_info:
-        await anext(stream)
+    state = StreamDeliveryState()
+    with bind_stream_delivery(state):
+        assert await anext(stream) == StreamOutput(("first-frame",))
+        state.release_content()
+        with pytest.raises(ExecutionFailure) as exc_info:
+            await anext(stream)
 
     assert exc_info.value is primary_failure
     assert resolved_ids == ["provider"]

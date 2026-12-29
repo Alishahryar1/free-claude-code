@@ -232,7 +232,15 @@ async def test_last_attempt_outside_the_probe_leaves_the_episode_alone(
     assert [row["event"] for row in rows] == ["provider.retry.exhausted"]
     assert rows[0]["episode_exhausted"] is False
     assert leader.last_failure is leader_error
-    await _recover_at(leader, recovery_clock, 102.0, opened[0]["generation"])
+    retry = next(row for row in opened if row["event"] == "provider.retry.scheduled")
+    delay = retry["delay_s"]
+    assert isinstance(delay, int | float)
+    await _recover_at(
+        leader,
+        recovery_clock,
+        recovery_clock.now + float(delay) + 0.01,
+        opened[0]["generation"],
+    )
 
 
 @pytest.mark.asyncio
@@ -364,6 +372,45 @@ async def test_shorter_cooldown_takes_the_covering_one(
 
 
 @pytest.mark.asyncio
+async def test_retry_after_extends_past_the_capped_backoff(
+    recovery_clock: RecoveryClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller = ProviderAdmissionController(
+        provider_name="TEST",
+        max_attempts=1,
+        base_delay=60.0,
+        max_delay=60.0,
+        jitter=10.0,
+    )
+
+    def replace_uniform(low: float, high: float) -> float:
+        del low
+        return high
+
+    monkeypatch.setattr(admission.random, "uniform", replace_uniform)
+    first = await _attempt(controller.start_execution(model="m"))
+    second = await _attempt(controller.start_execution(model="m"))
+    exhausted_error = http_status_error(503)
+    await _fail(first, exhausted_error)
+    episode = controller.recovery_snapshot("m")
+    assert episode is not None
+    assert episode.terminal_until == 160.0
+
+    cooldown_error = http_status_error(429, retry_after="65")
+    decision, rows = await _fail(second, cooldown_error)
+
+    assert [row["event"] for row in rows] == ["provider.recovery.cooldown"]
+    assert rows[0]["delay_s"] == 65.0
+    episode = controller.recovery_snapshot("m")
+    assert episode is not None
+    assert episode.terminal_until == 165.0
+    assert episode.reports_cooldown
+    assert episode.last_error is cooldown_error
+    assert isinstance(decision.error, ProviderRecoveryExhausted)
+    assert decision.error.retry_not_before == 165.0
+
+
+@pytest.mark.asyncio
 async def test_cooldown_inside_an_exhausted_window_reports_that_window(
     recovery_clock: RecoveryClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -388,13 +435,14 @@ async def test_cooldown_inside_an_exhausted_window_reports_that_window(
     assert blocked.value.last_error is exhausted_error
     assert blocked.value.retry_not_before is None
 
-    decision, rows = await _fail(second, http_status_error(429, retry_after="65"))
+    cooldown_error = http_status_error(429, retry_after="65")
+    decision, rows = await _fail(second, cooldown_error)
 
     assert [row["event"] for row in rows] == ["provider.recovery.cooldown"]
-    assert rows[0]["delay_s"] == 70.0
+    assert rows[0]["delay_s"] == 65.0
     assert isinstance(decision.error, ProviderRecoveryExhausted)
-    assert decision.error.last_error is exhausted_error
-    assert decision.error.retry_not_before == 170.0
+    assert decision.error.last_error is cooldown_error
+    assert decision.error.retry_not_before == 165.0
 
 
 @pytest.mark.asyncio

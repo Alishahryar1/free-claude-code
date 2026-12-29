@@ -44,6 +44,7 @@ from .tool_schema import (
 )
 
 _DEGRADED_FUNCTION_STATE = "degraded function cannot be invoked"
+_FIRST_FRAME_TIMEOUT_SECONDS = 45.0
 _DEGRADED_FUNCTION_MESSAGE = (
     "NVIDIA cannot run this model right now. Choose another model if this continues."
 )
@@ -71,6 +72,21 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
     @override
     def reasoning_off_fields(self) -> tuple[tuple[str, ...], ...]:
         return (("reasoning_effort",),)
+
+    @property
+    @override
+    def fallback_client_errors(self) -> bool:
+        return True
+
+    @property
+    @override
+    def fallback_zero_frame_timeouts(self) -> bool:
+        return True
+
+    @property
+    @override
+    def trace_request_payload(self) -> bool:
+        return False
 
     @override
     def build_messages_body(
@@ -169,6 +185,8 @@ class NvidiaNimProvider(OpenAIChatProvider):
             behavior=NvidiaNimChatBehavior(),
             admission=admission,
             history_cache=history_cache,
+            first_frame_timeout_s=_FIRST_FRAME_TIMEOUT_SECONDS,
+            track_connections=True,
         )
 
     @override

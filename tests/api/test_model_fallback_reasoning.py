@@ -19,6 +19,52 @@ from tests.api.model_fallback_support import (
 )
 
 
+def test_tier_waterfall_executes_each_override_with_its_effort() -> None:
+    primary = ControlledFallbackProvider(failure=execution_failure("fable busy"))
+    sonnet = ControlledFallbackProvider(failure=execution_failure("sonnet busy"))
+    haiku = ControlledFallbackProvider(failure=execution_failure("haiku busy"))
+    default = ControlledFallbackProvider(text="default recovered")
+    settings = Settings(
+        MODEL="groq/default",
+        MODEL_FABLE="nvidia_nim/fable",
+        MODEL_OPUS="nvidia_nim/opus",
+        MODEL_SONNET="open_router/sonnet",
+        MODEL_HAIKU="deepseek/haiku",
+        PROVIDER_MAX_ATTEMPTS=1,
+        REASONING_POLICY="low",
+        REASONING_FABLE="xhigh",
+        REASONING_OPUS="high",
+        REASONING_SONNET="medium",
+        REASONING_HAIKU="low",
+    )
+    payload = messages_payload(stream=True) | {"model": "claude-fable-5"}
+
+    with fallback_client(
+        primary,
+        default,
+        settings=settings,
+        extra_providers={"open_router": sonnet, "deepseek": haiku},
+    ) as client:
+        response = client.post("/v1/messages", json=payload)
+
+    assert response.status_code == 200 and "default recovered" in response.text
+    assert primary.stream_models == ["fable", "opus"]
+    assert sonnet.stream_models == ["sonnet"]
+    assert haiku.stream_models == ["haiku"]
+    assert default.stream_models == ["default"]
+    assert primary.reasoning_policies == [
+        ReasoningPolicy.on(effort=ReasoningEffort.XHIGH),
+        ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+    ]
+    assert sonnet.reasoning_policies == [
+        ReasoningPolicy.on(effort=ReasoningEffort.MEDIUM)
+    ]
+    assert haiku.reasoning_policies == [ReasoningPolicy.on(effort=ReasoningEffort.LOW)]
+    assert default.reasoning_policies == [
+        ReasoningPolicy.on(effort=ReasoningEffort.LOW)
+    ]
+
+
 @pytest.mark.parametrize("wire_api", ["messages", "responses"])
 @pytest.mark.parametrize("client_effort", [None, "high"])
 def test_from_client_default_reaches_primary_and_inherited_fallback(
