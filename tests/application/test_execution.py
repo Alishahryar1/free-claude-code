@@ -953,7 +953,7 @@ def test_provider_call_repr_omits_client_headers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_executor_combines_only_conflicting_session_header_lines() -> None:
+async def test_executor_combines_only_session_and_beta_header_lines() -> None:
     received: list[dict[str, str]] = []
 
     class HeaderRecordingProvider(FakeProvider):
@@ -976,6 +976,8 @@ async def test_executor_combines_only_conflicting_session_header_lines() -> None
             raw=[
                 (b"anthropic-version", b"2023-06-01"),
                 (b"anthropic-version", b"2024-01-01"),
+                (b"anthropic-beta", b"first-beta"),
+                (b"anthropic-beta", b"second-beta"),
                 (b"session-id", b"same"),
                 (b"session-id", b"SAME"),
                 (b"x-claude-code-session-id", b"one"),
@@ -992,6 +994,7 @@ async def test_executor_combines_only_conflicting_session_header_lines() -> None
     assert received == [
         {
             "anthropic-version": "2023-06-01",
+            "anthropic-beta": "first-beta, second-beta",
             "session-id": "same",
             "x-claude-code-session-id": "one, two",
         }

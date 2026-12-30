@@ -50,22 +50,23 @@ from .routing import (
 ResponsesTokenCounter = Callable[[OpenAIResponsesRequest], int]
 
 
-# Two different values under one of these names do not identify a conversation.
-_SESSION_HEADER_NAMES = frozenset(
-    {"x-claude-code-session-id", "session-id", "session_id"}
+# Repeated lines that readers must see together: beta names form a list, and two
+# different session values do not identify a conversation.
+_COMBINED_HEADER_NAMES = frozenset(
+    {"anthropic-beta", "x-claude-code-session-id", "session-id", "session_id"}
 )
 
 
 def _copy_request_headers(headers: Mapping[str, str]) -> dict[str, str]:
-    """Keep the first line of a repeated header, except for conflicting sessions.
+    """Keep the first line of a repeated header, unless its name is combined.
 
-    Conflicting session lines are combined into one field value, so that neither
-    silently wins. Case alone does not make two session values different.
+    Combined lines become one field value, so that none is silently dropped.
+    Case alone does not make two of their values different.
     """
     copied: dict[str, str] = {}
     for name, value in headers.items():
         kept = copied.setdefault(name, value)
-        if name.lower() not in _SESSION_HEADER_NAMES:
+        if name.lower() not in _COMBINED_HEADER_NAMES:
             continue
         if value.lower() not in kept.lower().split(", "):
             copied[name] = f"{kept}, {value}"
