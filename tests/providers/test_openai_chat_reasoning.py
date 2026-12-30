@@ -123,6 +123,37 @@ def test_named_effort_without_disabled_value_clears_stale_field_on_off() -> None
     assert body == {"model": "vendor/model"}
 
 
+def test_named_effort_without_disabled_value_preserves_client_none_on_off() -> None:
+    body: JsonObject = {"model": "vendor/model", "reasoning_effort": "none"}
+    extra_disabled_body: JsonObject = {
+        "model": "vendor/model",
+        "extra_body": {"enable_thinking": False},
+    }
+    extra_stale_body: JsonObject = {
+        "model": "vendor/model",
+        "extra_body": {"enable_thinking": True},
+    }
+
+    NamedEffortReasoning(_EFFORTS, enabled_value="high").encode(
+        body, ReasoningPolicy.off()
+    )
+    extra_encoder = NamedEffortReasoning(
+        (),
+        enabled_value=True,
+        field="enable_thinking",
+        use_extra_body=True,
+    )
+    extra_encoder.encode(extra_disabled_body, ReasoningPolicy.off())
+    extra_encoder.encode(extra_stale_body, ReasoningPolicy.off())
+
+    assert body == {"model": "vendor/model", "reasoning_effort": "none"}
+    assert extra_disabled_body == {
+        "model": "vendor/model",
+        "extra_body": {"enable_thinking": False},
+    }
+    assert extra_stale_body == {"model": "vendor/model"}
+
+
 def test_model_prefix_reasoning_routes_encoding_and_off_field_by_prefix() -> None:
     encoder = ModelPrefixReasoning(
         routes=(

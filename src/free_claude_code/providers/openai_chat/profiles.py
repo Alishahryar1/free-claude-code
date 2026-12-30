@@ -11,9 +11,14 @@ from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue, wire_field
 from free_claude_code.core.model_capabilities import ModelInputModality
-from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.reasoning import (
+    ReasoningCapability,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.model_listing import (
     InputModalityBooleanPaths,
+    ModelReasoningCapabilityResolver,
     ModelTokenLimitResolver,
     RequiredPathValues,
     live_provider_context_window_consensus,
@@ -69,6 +74,20 @@ _BF16_EFFORTS = (
     (ReasoningEffort.XHIGH, "xhigh"),
     (ReasoningEffort.MAX, "max"),
 )
+_BF16_DISABLEABLE_PREFIXES = ("deepseek/", "qwen/")
+
+
+def _bf16_reasoning_capability(item: object) -> ReasoningCapability | None:
+    model_id = wire_field(item, "id")
+    if (
+        wire_field(item, "supports_reasoning") is True
+        and isinstance(model_id, str)
+        and model_id.strip().lower().startswith(_BF16_DISABLEABLE_PREFIXES)
+    ):
+        return ReasoningCapability.OPTIONAL
+    return None
+
+
 _KIMI_CODE_EFFORTS = (
     (ReasoningEffort.MINIMAL, "low"),
     (ReasoningEffort.LOW, "low"),
@@ -117,6 +136,7 @@ class OpenAIModelListing:
     context_window_tokens_path: tuple[str, ...] | None = None
     max_output_tokens_path: tuple[str, ...] | None = None
     context_window_tokens_resolver: ModelTokenLimitResolver | None = None
+    reasoning_capability_resolver: ModelReasoningCapabilityResolver | None = None
     pagination: OpenAIModelPagination | None = None
 
 
@@ -823,7 +843,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ModelPrefixReasoning(
             routes=(
                 (
-                    ("deepseek/", "qwen/"),
+                    _BF16_DISABLEABLE_PREFIXES,
                     NamedEffortReasoning(
                         _BF16_EFFORTS,
                         disabled_value="none",
@@ -845,6 +865,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             ),
             context_window_tokens_path=("context_length",),
             max_output_tokens_path=("max_output_tokens",),
+            reasoning_capability_resolver=_bf16_reasoning_capability,
         ),
     ),
     "ollama_cloud": OpenAIChatProfile(

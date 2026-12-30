@@ -217,20 +217,113 @@ async def test_preserves_explicit_max_tokens_and_handles_prefer_off_limits_by_mo
     assert "reasoning_effort" not in glm_unknown
     assert "max_tokens" not in glm_unknown
 
-    captured: list[JsonObject] = []
+    live_payload: JsonObject = {
+        "object": "list",
+        "data": [
+            {
+                "id": "bf16/auto",
+                "object": "model",
+                "owned_by": "bf16",
+                "context_length": 1048576,
+                "max_output_tokens": 131072,
+                "supports_reasoning": True,
+                "supports_tools": True,
+                "supports_vision": True,
+                "bf16": {"family": "router"},
+            },
+            {
+                "id": "deepseek/deepseek-v4.1-flash-uncensored",
+                "object": "model",
+                "owned_by": "bf16",
+                "context_length": 1048576,
+                "max_output_tokens": 131072,
+                "supports_reasoning": True,
+                "supports_tools": True,
+                "supports_vision": True,
+                "bf16": {"family": "deepseek"},
+            },
+            {
+                "id": _MODEL,
+                "object": "model",
+                "owned_by": "bf16",
+                "context_length": 1048576,
+                "max_output_tokens": 131072,
+                "supports_reasoning": True,
+                "supports_tools": True,
+                "supports_vision": True,
+                "bf16": {"family": "deepseek"},
+            },
+            {
+                "id": "qwen/qwen4-35b-a3b-uncensored",
+                "object": "model",
+                "owned_by": "bf16",
+                "context_length": 1048576,
+                "max_output_tokens": 131072,
+                "supports_reasoning": True,
+                "supports_tools": True,
+                "supports_vision": True,
+                "bf16": {"family": "qwen"},
+            },
+            {
+                "id": "zai-org/glm-5.3-uncensored",
+                "object": "model",
+                "owned_by": "bf16",
+                "context_length": 1048576,
+                "max_output_tokens": 131072,
+                "supports_reasoning": True,
+                "supports_tools": True,
+                "supports_vision": False,
+                "bf16": {"family": "glm"},
+            },
+            {
+                "id": "moonshotai/kimi-k3.1-pro-uncensored",
+                "object": "model",
+                "owned_by": "bf16",
+                "context_length": 1048576,
+                "max_output_tokens": 131072,
+                "supports_reasoning": True,
+                "supports_tools": True,
+                "supports_vision": True,
+                "bf16": {"family": "kimi"},
+            },
+            {
+                "id": "test/non-reasoning-vision",
+                "object": "model",
+                "owned_by": "bf16",
+                "context_length": 1048576,
+                "max_output_tokens": 131072,
+                "supports_reasoning": False,
+                "supports_tools": True,
+                "supports_vision": True,
+            },
+        ],
+    }
+    captured: dict[str, JsonObject] = {}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        captured.append(decode_object(request.content))
+        if request.url.path.endswith("/models"):
+            return httpx2.Response(200, json=live_payload)
+        body = decode_object(request.content)
+        model = body["model"]
+        assert isinstance(model, str)
+        captured[model] = body
         return chat_response([{"content": "ok"}])
 
     async with _wire_provider(handler) as provider:
-        for model in (_MODEL, "zai-org/glm-5.3-uncensored"):
+        infos = {info.model_id: info for info in await provider.list_model_infos()}
+        for model in (
+            "deepseek/deepseek-v4.1-flash-uncensored",
+            _MODEL,
+            "qwen/qwen4-35b-a3b-uncensored",
+            "zai-org/glm-5.3-uncensored",
+            "moonshotai/kimi-k3.1-pro-uncensored",
+            "bf16/auto",
+            "test/non-reasoning-vision",
+        ):
             call = provider_call(
                 model,
                 reasoning=ReasoningPolicy.prefer_off(),
-                model_info=ProviderModelInfo(
-                    model, reasoning_capability=ReasoningCapability.OPTIONAL
-                ),
+                model_info=infos[model],
             )
             _ = [
                 frame
@@ -240,12 +333,24 @@ async def test_preserves_explicit_max_tokens_and_handles_prefer_off_limits_by_mo
                 for frame in event.frames
             ]
 
-    assert len(captured) == 2
-    deepseek_optional, glm_optional = captured
-    assert deepseek_optional.get("reasoning_effort") == "none"
-    assert deepseek_optional.get("max_tokens") == 64
-    assert "reasoning_effort" not in glm_optional
-    assert "max_tokens" not in glm_optional
+    for model in (
+        "deepseek/deepseek-v4.1-flash-uncensored",
+        _MODEL,
+        "qwen/qwen4-35b-a3b-uncensored",
+    ):
+        assert captured[model].get("reasoning_effort") == "none"
+        assert captured[model].get("max_tokens") == 64
+
+    for model in (
+        "zai-org/glm-5.3-uncensored",
+        "moonshotai/kimi-k3.1-pro-uncensored",
+        "bf16/auto",
+    ):
+        assert "reasoning_effort" not in captured[model]
+        assert "max_tokens" not in captured[model]
+
+    assert "reasoning_effort" not in captured["test/non-reasoning-vision"]
+    assert captured["test/non-reasoning-vision"].get("max_tokens") == 64
 
 
 @pytest.mark.asyncio
@@ -411,6 +516,13 @@ async def test_lists_catalog_metadata_for_text_vision_and_router_models(
                     "supports_vision": True,
                 },
                 {
+                    "id": "qwen/qwen4-35b-a3b-uncensored",
+                    "context_length": 1048576,
+                    "max_output_tokens": 131072,
+                    "supports_reasoning": True,
+                    "supports_vision": True,
+                },
+                {
                     "id": "zai-org/glm-5.3-uncensored",
                     "context_length": 1048576,
                     "max_output_tokens": 131072,
@@ -418,11 +530,25 @@ async def test_lists_catalog_metadata_for_text_vision_and_router_models(
                     "supports_vision": False,
                 },
                 {
+                    "id": "moonshotai/kimi-k3.1-pro-uncensored",
+                    "context_length": 1048576,
+                    "max_output_tokens": 131072,
+                    "supports_reasoning": True,
+                    "supports_vision": True,
+                },
+                {
                     "id": "test/non-reasoning-vision",
                     "context_length": 1048576,
                     "max_output_tokens": 131072,
                     "supports_reasoning": False,
                     "supports_vision": True,
+                },
+                {
+                    "id": "deepseek/non-reasoning-model",
+                    "context_length": 1048576,
+                    "max_output_tokens": 131072,
+                    "supports_reasoning": False,
+                    "supports_vision": False,
                 },
             ]
         },
@@ -432,6 +558,7 @@ async def test_lists_catalog_metadata_for_text_vision_and_router_models(
     assert infos["bf16/auto"] == ProviderModelInfo(
         "bf16/auto",
         supports_thinking=True,
+        reasoning_capability=ReasoningCapability.UNKNOWN,
         input_modalities=frozenset({ModelInputModality.TEXT, ModelInputModality.IMAGE}),
         context_window_tokens=1048576,
         max_output_tokens=131072,
@@ -439,6 +566,15 @@ async def test_lists_catalog_metadata_for_text_vision_and_router_models(
     assert infos[_MODEL] == ProviderModelInfo(
         _MODEL,
         supports_thinking=True,
+        reasoning_capability=ReasoningCapability.OPTIONAL,
+        input_modalities=frozenset({ModelInputModality.TEXT, ModelInputModality.IMAGE}),
+        context_window_tokens=1048576,
+        max_output_tokens=131072,
+    )
+    assert infos["qwen/qwen4-35b-a3b-uncensored"] == ProviderModelInfo(
+        "qwen/qwen4-35b-a3b-uncensored",
+        supports_thinking=True,
+        reasoning_capability=ReasoningCapability.OPTIONAL,
         input_modalities=frozenset({ModelInputModality.TEXT, ModelInputModality.IMAGE}),
         context_window_tokens=1048576,
         max_output_tokens=131072,
@@ -446,7 +582,16 @@ async def test_lists_catalog_metadata_for_text_vision_and_router_models(
     assert infos["zai-org/glm-5.3-uncensored"] == ProviderModelInfo(
         "zai-org/glm-5.3-uncensored",
         supports_thinking=True,
+        reasoning_capability=ReasoningCapability.UNKNOWN,
         input_modalities=frozenset({ModelInputModality.TEXT}),
+        context_window_tokens=1048576,
+        max_output_tokens=131072,
+    )
+    assert infos["moonshotai/kimi-k3.1-pro-uncensored"] == ProviderModelInfo(
+        "moonshotai/kimi-k3.1-pro-uncensored",
+        supports_thinking=True,
+        reasoning_capability=ReasoningCapability.UNKNOWN,
+        input_modalities=frozenset({ModelInputModality.TEXT, ModelInputModality.IMAGE}),
         context_window_tokens=1048576,
         max_output_tokens=131072,
     )
@@ -455,6 +600,14 @@ async def test_lists_catalog_metadata_for_text_vision_and_router_models(
         supports_thinking=False,
         reasoning_capability=ReasoningCapability.NONE,
         input_modalities=frozenset({ModelInputModality.TEXT, ModelInputModality.IMAGE}),
+        context_window_tokens=1048576,
+        max_output_tokens=131072,
+    )
+    assert infos["deepseek/non-reasoning-model"] == ProviderModelInfo(
+        "deepseek/non-reasoning-model",
+        supports_thinking=False,
+        reasoning_capability=ReasoningCapability.NONE,
+        input_modalities=frozenset({ModelInputModality.TEXT}),
         context_window_tokens=1048576,
         max_output_tokens=131072,
     )

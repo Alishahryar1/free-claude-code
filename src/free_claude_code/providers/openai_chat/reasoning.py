@@ -56,12 +56,16 @@ class NamedEffortReasoning:
             if self.disabled_value is not None:
                 target = _extra_body(body) if self.use_extra_body else body
                 target[self.field] = self.disabled_value
-            elif self.use_extra_body:
-                extra = body.get("extra_body")
-                if isinstance(extra, dict):
-                    _ = extra.pop(self.field, None)
             else:
-                _ = body.pop(self.field, None)
+                target = body.get("extra_body") if self.use_extra_body else body
+                if (
+                    isinstance(target, dict)
+                    and self.field in target
+                    and not _is_disabled_value(target[self.field])
+                ):
+                    _ = target.pop(self.field, None)
+                    if self.use_extra_body and len(target) == 0:
+                        _ = body.pop("extra_body", None)
             return
 
         target = _extra_body(body) if self.use_extra_body else body
@@ -194,6 +198,12 @@ class ModelPrefixReasoning:
 
     def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
         self.for_model(body.get("model")).encode(body, policy)
+
+
+def _is_disabled_value(value: JsonValue) -> bool:
+    return value is False or (
+        isinstance(value, str) and value.strip().lower() == "none"
+    )
 
 
 def _extra_body(body: JsonObject) -> JsonObject:

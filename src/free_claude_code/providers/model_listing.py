@@ -22,6 +22,7 @@ type RequiredPathValues = tuple[
 ]
 type InputModalityBooleanPaths = tuple[tuple[ModelInputModality, tuple[str, ...]], ...]
 type ModelTokenLimitResolver = Callable[[object], int | None]
+type ModelReasoningCapabilityResolver = Callable[[object], ReasoningCapability | None]
 
 
 class ModelListResponseError(ValueError):
@@ -66,6 +67,7 @@ def extract_openai_model_infos(
     context_window_tokens_path: tuple[str, ...] | None = None,
     max_output_tokens_path: tuple[str, ...] | None = None,
     context_window_tokens_resolver: ModelTokenLimitResolver | None = None,
+    reasoning_capability_resolver: ModelReasoningCapabilityResolver | None = None,
 ) -> frozenset[_ProviderModelInfo]:
     """Extract routable IDs from an OpenAI-compatible model-list response."""
     model_infos: dict[str, _ProviderModelInfo] = {}
@@ -190,11 +192,20 @@ def extract_openai_model_infos(
         if not included:
             continue
 
+        resolved_reasoning_capability = (
+            reasoning_capability_resolver(item)
+            if reasoning_capability_resolver is not None
+            else None
+        )
         model_info = _ProviderModelInfo(
             model_id=model_id,
-            reasoning_capability=ReasoningCapability.NONE
-            if intrinsic_facts == {False}
-            else ReasoningCapability.UNKNOWN,
+            reasoning_capability=resolved_reasoning_capability
+            if resolved_reasoning_capability is not None
+            else (
+                ReasoningCapability.NONE
+                if intrinsic_facts == {False}
+                else ReasoningCapability.UNKNOWN
+            ),
             supports_thinking=supports_thinking,
             input_modalities=input_modalities,
             context_window_tokens=context_window_tokens,
