@@ -12,8 +12,10 @@ from openai import AsyncOpenAI
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import BF16_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
+from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import (
     ReasoningCapability,
     ReasoningEffort,
@@ -22,6 +24,7 @@ from free_claude_code.core.reasoning import (
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import (
     OPENAI_CHAT_PROFILES,
+    OpenAIChatBehavior,
     OpenAIChatProvider,
 )
 from tests.provider_calls import provider_call
@@ -97,10 +100,20 @@ def _request(**overrides: JsonValue) -> MessagesRequest:
 def test_constructs_standard_openai_chat_provider(
     bf16_provider: OpenAIChatProvider,
 ) -> None:
+    behavior = OpenAIChatBehavior(bf16_provider.profile)
     assert isinstance(bf16_provider, OpenAIChatProvider)
     assert bf16_provider.profile.provider_name == "BF16"
     assert bf16_provider.profile.request_policy.default_max_tokens is None
     assert bf16_provider.profile.reasoning.off_field is None
+    assert behavior.reasoning_off_fields_for(_MODEL) == (("reasoning_effort",),)
+    assert behavior.reasoning_off_fields_for("qwen/qwen4-35b-a3b-uncensored") == (
+        ("reasoning_effort",),
+    )
+    assert behavior.reasoning_off_fields_for("zai-org/glm-5.3-uncensored") == ()
+    assert (
+        behavior.reasoning_off_fields_for("moonshotai/kimi-k3.1-pro-uncensored") == ()
+    )
+    assert behavior.reasoning_off_fields_for("bf16/auto") == ()
     assert_chat_client(
         bf16_provider, api_key="test-bf16-key", base_url=BF16_DEFAULT_BASE
     )
@@ -110,8 +123,8 @@ def test_constructs_standard_openai_chat_provider(
     ("reasoning", "expected"),
     [
         (REASONING_DEFAULT, None),
-        (REASONING_OFF, None),
-        (ReasoningPolicy.prefer_off(), None),
+        (REASONING_OFF, "none"),
+        (ReasoningPolicy.prefer_off(), "none"),
         (REASONING_ON, "medium"),
         (ReasoningPolicy.on(effort=ReasoningEffort.MINIMAL), "low"),
         (ReasoningPolicy.on(effort=ReasoningEffort.LOW), "low"),
@@ -141,21 +154,146 @@ def test_reasoning_effort_mapping_and_omitted_default_max_tokens(
     assert "extra_body" not in body
 
 
-def test_preserves_explicit_max_tokens_and_drops_tiny_limit_on_prefer_off(
+@pytest.mark.parametrize(
+    ("model", "expected_off"),
+    [
+        ("deepseek/deepseek-v4.1-flash-uncensored", "none"),
+        ("deepseek/deepseek-v4.1-flash-uncensored-fast", "none"),
+        ("deepseek/deepseek-v4.1-flash-1214-uncensored", "none"),
+        ("qwen/qwen4-35b-a3b-uncensored", "none"),
+        ("zai-org/glm-5.3-uncensored", None),
+        ("zai-org/glm-5.3-flash-uncensored", None),
+        ("zai-org/glm-5.4-uncensored", None),
+        ("moonshotai/kimi-k3.1-pro-uncensored", None),
+        ("bf16/auto", None),
+        ("bf16/auto:fast", None),
+    ],
+)
+@pytest.mark.parametrize(
+    "policy",
+    [REASONING_OFF, ReasoningPolicy.prefer_off()],
+    ids=["off", "prefer_off"],
+)
+def test_disables_reasoning_only_for_models_supporting_none(
+    bf16_provider: OpenAIChatProvider,
+    model: str,
+    expected_off: str | None,
+    policy: ReasoningPolicy,
+) -> None:
+    off_body = messages_chat_body(
+        bf16_provider, _request(model=model), reasoning=policy
+    )
+    xhigh_body = messages_chat_body(
+        bf16_provider,
+        _request(model=model),
+        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.XHIGH),
+    )
+
+    assert off_body.get("reasoning_effort") == expected_off
+    assert xhigh_body.get("reasoning_effort") == "xhigh"
+
+
+@pytest.mark.asyncio
+async def test_preserves_explicit_max_tokens_and_handles_prefer_off_limits_by_model(
     bf16_provider: OpenAIChatProvider,
 ) -> None:
     explicit = messages_chat_body(
         bf16_provider, _request(max_tokens=2048), reasoning=REASONING_ON
     )
-    prefer_off = messages_chat_body(
+    deepseek_unknown = messages_chat_body(
         bf16_provider,
         _request(max_tokens=64),
         reasoning=ReasoningPolicy.prefer_off(),
     )
+    glm_unknown = messages_chat_body(
+        bf16_provider,
+        _request(model="zai-org/glm-5.3-uncensored", max_tokens=64),
+        reasoning=ReasoningPolicy.prefer_off(),
+    )
 
     assert explicit["max_tokens"] == 2048
-    assert "max_tokens" not in prefer_off
-    assert "reasoning_effort" not in prefer_off
+    assert deepseek_unknown.get("reasoning_effort") == "none"
+    assert "max_tokens" not in deepseek_unknown
+    assert "reasoning_effort" not in glm_unknown
+    assert "max_tokens" not in glm_unknown
+
+    captured: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        captured.append(decode_object(request.content))
+        return chat_response([{"content": "ok"}])
+
+    async with _wire_provider(handler) as provider:
+        for model in (_MODEL, "zai-org/glm-5.3-uncensored"):
+            call = provider_call(
+                model,
+                reasoning=ReasoningPolicy.prefer_off(),
+                model_info=ProviderModelInfo(
+                    model, reasoning_capability=ReasoningCapability.OPTIONAL
+                ),
+            )
+            _ = [
+                frame
+                async for event in provider.stream_messages(
+                    _request(model=model, max_tokens=64), call
+                )
+                for frame in event.frames
+            ]
+
+    assert len(captured) == 2
+    deepseek_optional, glm_optional = captured
+    assert deepseek_optional.get("reasoning_effort") == "none"
+    assert deepseek_optional.get("max_tokens") == 64
+    assert "reasoning_effort" not in glm_optional
+    assert "max_tokens" not in glm_optional
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "expected_effort"),
+    [
+        ("deepseek/deepseek-v4.1-flash-uncensored", "none"),
+        ("zai-org/glm-5.3-uncensored", None),
+        ("moonshotai/kimi-k3.1-pro-uncensored", None),
+    ],
+)
+async def test_off_reasoning_is_model_aware_across_chat_gemini_and_responses(
+    model: str,
+    expected_effort: str | None,
+) -> None:
+    captured: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        captured.append(decode_object(request.content))
+        return chat_response([{"content": "ok"}])
+
+    chat_req = ChatRequest.model_validate(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning_effort": "high",
+            "stream": True,
+        }
+    )
+    gem_req = gemini_request(model=model)
+    resp_req = OpenAIResponsesRequest.model_validate(
+        {"model": model, "input": "hi", "stream": True}
+    )
+    call = provider_call(model, reasoning=REASONING_OFF)
+
+    async with _wire_provider(handler) as provider:
+        for stream in (
+            provider.stream_chat(chat_req, call),
+            provider.stream_gemini(gem_req, call),
+            provider.stream_responses(resp_req, call),
+        ):
+            _ = [frame async for event in stream for frame in event.frames]
+
+    assert [body.get("reasoning_effort") for body in captured] == [
+        expected_effort,
+        expected_effort,
+        expected_effort,
+    ]
 
 
 @pytest.mark.asyncio

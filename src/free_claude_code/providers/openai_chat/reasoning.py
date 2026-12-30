@@ -52,11 +52,19 @@ class NamedEffortReasoning:
         return ("extra_body", self.field) if self.use_extra_body else (self.field,)
 
     def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
-        target = _extra_body(body) if self.use_extra_body else body
         if policy.control is ReasoningControl.OFF:
             if self.disabled_value is not None:
+                target = _extra_body(body) if self.use_extra_body else body
                 target[self.field] = self.disabled_value
+            elif self.use_extra_body:
+                extra = body.get("extra_body")
+                if isinstance(extra, dict):
+                    _ = extra.pop(self.field, None)
+            else:
+                _ = body.pop(self.field, None)
             return
+
+        target = _extra_body(body) if self.use_extra_body else body
 
         if policy.budget_tokens is not None and self.budget_field is not None:
             target[self.budget_field] = policy.budget_tokens
@@ -157,6 +165,35 @@ class SplitReasoningOutput:
 
     def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
         _extra_body(body)["reasoning_split"] = True
+
+
+@dataclass(frozen=True, slots=True)
+class ModelPrefixReasoning:
+    """Select one reasoning encoder by case-insensitive model-ID prefix."""
+
+    routes: tuple[tuple[tuple[str, ...], ReasoningEncoder], ...]
+    default: ReasoningEncoder
+
+    def for_model(self, model: object) -> ReasoningEncoder:
+        if isinstance(model, str):
+            normalized = model.strip().lower()
+            for prefixes, encoder in self.routes:
+                if any(normalized.startswith(prefix.lower()) for prefix in prefixes):
+                    return encoder
+        return self.default
+
+    @property
+    def off_field(self) -> tuple[str, ...] | None:
+        return self.default.off_field
+
+    def off_field_for_model(self, model: str | None) -> tuple[str, ...] | None:
+        selected = self.for_model(model)
+        if isinstance(selected, ModelPrefixReasoning):
+            return selected.off_field_for_model(model)
+        return selected.off_field
+
+    def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
+        self.for_model(body.get("model")).encode(body, policy)
 
 
 def _extra_body(body: JsonObject) -> JsonObject:

@@ -19,6 +19,7 @@ from .provider import OpenAIChatProvider
 from .reasoning import (
     NO_REASONING,
     ChatTemplateReasoning,
+    ModelPrefixReasoning,
     NamedEffortReasoning,
     ReasoningEncoder,
     ReasoningObject,
@@ -74,6 +75,7 @@ __all__ = [
     "ChatStreamUsage",
     "ChatTemplateReasoning",
     "CompletedToolCall",
+    "ModelPrefixReasoning",
     "NamedEffortReasoning",
     "NativeChatStreamOutput",
     "OpenAIAsyncCredentialProvider",

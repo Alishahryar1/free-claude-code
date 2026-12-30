@@ -277,7 +277,7 @@ class OpenAIChatTransport:
             request,
             reasoning,
             model_info=model_info,
-            can_disable=bool(self._behavior.reasoning_off_fields),
+            can_disable=bool(self._behavior.reasoning_off_fields_for(request.model)),
             normal_max_tokens=self._behavior.normal_max_tokens,
         )
 
@@ -353,7 +353,7 @@ class OpenAIChatTransport:
         body, wire_reasoning = self._build_request_body(
             request, reasoning=reasoning, model_info=call.model_info
         )
-        off_fields = self._behavior.reasoning_off_fields
+        off_fields = self._behavior.reasoning_off_fields_for(request.model)
         correction = (
             ReasoningCorrection(
                 off_fields,

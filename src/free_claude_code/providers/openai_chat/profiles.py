@@ -28,6 +28,7 @@ from .reasoning import (
     NO_REASONING,
     SPLIT_REASONING_OUTPUT,
     ChatTemplateReasoning,
+    ModelPrefixReasoning,
     NamedEffortReasoning,
     ReasoningEncoder,
     ReasoningObject,
@@ -58,6 +59,14 @@ _LOW_TO_MAX = (
     (ReasoningEffort.MEDIUM, "medium"),
     (ReasoningEffort.HIGH, "high"),
     (ReasoningEffort.XHIGH, "max"),
+    (ReasoningEffort.MAX, "max"),
+)
+_BF16_EFFORTS = (
+    (ReasoningEffort.MINIMAL, "low"),
+    (ReasoningEffort.LOW, "low"),
+    (ReasoningEffort.MEDIUM, "medium"),
+    (ReasoningEffort.HIGH, "high"),
+    (ReasoningEffort.XHIGH, "xhigh"),
     (ReasoningEffort.MAX, "max"),
 )
 _KIMI_CODE_EFFORTS = (
@@ -801,25 +810,31 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
     ),
     # BF16 reserves credit upfront for max_tokens and defaults to 32,768 (or
     # less when balance is low) if omitted, so default_max_tokens is left unset.
-    # DeepSeek V4.1 Flash 1214, Qwen4, and GLM-5.3 distinguish xhigh from max,
-    # while GLM and Kimi K3.1 Pro cannot disable reasoning (silently mapping
-    # none/off to low), so "off" omits reasoning_effort rather than claiming
-    # provider-wide disable support.
+    # DeepSeek V4.1 Flash 1214 and Qwen4 35B-A3B default to "low" when omitted
+    # and honor reasoning_effort="none" to disable reasoning, whereas GLM, Kimi
+    # K3.1 Pro, and smart-router aliases (bf16/auto*, which may route to GLM or
+    # Kimi) cannot guarantee disabling reasoning (BF16 maps none/off to low on
+    # GLM and Kimi), so disable support is scoped to deepseek/* and qwen/*.
     "bf16": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "BF16",
             ReasoningReplayMode.REASONING_CONTENT,
         ),
-        NamedEffortReasoning(
-            (
-                (ReasoningEffort.MINIMAL, "low"),
-                (ReasoningEffort.LOW, "low"),
-                (ReasoningEffort.MEDIUM, "medium"),
-                (ReasoningEffort.HIGH, "high"),
-                (ReasoningEffort.XHIGH, "xhigh"),
-                (ReasoningEffort.MAX, "max"),
+        ModelPrefixReasoning(
+            routes=(
+                (
+                    ("deepseek/", "qwen/"),
+                    NamedEffortReasoning(
+                        _BF16_EFFORTS,
+                        disabled_value="none",
+                        enabled_value="medium",
+                    ),
+                ),
             ),
-            enabled_value="medium",
+            default=NamedEffortReasoning(
+                _BF16_EFFORTS,
+                enabled_value="medium",
+            ),
         ),
         model_listing=OpenAIModelListing(
             path="/models",

@@ -3,6 +3,7 @@ from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.openai_chat.reasoning import (
     ChatTemplateReasoning,
     LlamaCppReasoning,
+    ModelPrefixReasoning,
     NamedEffortReasoning,
     ReasoningObject,
     SplitReasoningOutput,
@@ -110,3 +111,43 @@ def test_split_reasoning_output_does_not_invent_compute_control() -> None:
     SplitReasoningOutput().encode(body, ReasoningPolicy.off())
 
     assert body == {"extra_body": {"reasoning_split": True}}
+
+
+def test_named_effort_without_disabled_value_clears_stale_field_on_off() -> None:
+    body: JsonObject = {"model": "vendor/model", "reasoning_effort": "high"}
+
+    NamedEffortReasoning(_EFFORTS, enabled_value="high").encode(
+        body, ReasoningPolicy.off()
+    )
+
+    assert body == {"model": "vendor/model"}
+
+
+def test_model_prefix_reasoning_routes_encoding_and_off_field_by_prefix() -> None:
+    encoder = ModelPrefixReasoning(
+        routes=(
+            (
+                ("deepseek/", "qwen/"),
+                NamedEffortReasoning(
+                    _EFFORTS,
+                    disabled_value="none",
+                    enabled_value="high",
+                ),
+            ),
+        ),
+        default=NamedEffortReasoning(_EFFORTS, enabled_value="high"),
+    )
+
+    assert encoder.off_field is None
+    assert encoder.off_field_for_model("DeepSeek/v4") == ("reasoning_effort",)
+    assert encoder.off_field_for_model("qwen/qwen4") == ("reasoning_effort",)
+    assert encoder.off_field_for_model("zai-org/glm-5.3") is None
+    assert encoder.off_field_for_model(None) is None
+
+    deepseek_body: JsonObject = {"model": "DeepSeek/v4"}
+    glm_body: JsonObject = {"model": "zai-org/glm-5.3", "reasoning_effort": "high"}
+    encoder.encode(deepseek_body, ReasoningPolicy.off())
+    encoder.encode(glm_body, ReasoningPolicy.off())
+
+    assert deepseek_body == {"model": "DeepSeek/v4", "reasoning_effort": "none"}
+    assert glm_body == {"model": "zai-org/glm-5.3"}
