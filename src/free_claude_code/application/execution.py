@@ -50,6 +50,16 @@ from .routing import (
 ResponsesTokenCounter = Callable[[OpenAIResponsesRequest], int]
 
 
+def _combine_repeated_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    """Copy headers without silently picking one of several conflicting lines."""
+    values: dict[str, list[str]] = {}
+    for name, value in headers.items():
+        seen = values.setdefault(name, [])
+        if value not in seen:
+            seen.append(value)
+    return {name: ", ".join(seen) for name, seen in values.items()}
+
+
 class ProviderExecutor:
     """Prepare routed requests and compose their model execution streams."""
 
@@ -75,7 +85,9 @@ class ProviderExecutor:
         self._generation_id = generation_id
         self._log_raw_payloads = log_raw_payloads
         self._request_headers = MappingProxyType(
-            dict(request_headers) if request_headers is not None else {}
+            _combine_repeated_headers(
+                request_headers if request_headers is not None else {}
+            )
         )
 
     def stream_native_messages(
