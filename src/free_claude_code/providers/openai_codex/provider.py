@@ -187,8 +187,16 @@ class OpenAICodexProvider(BaseProvider):
     def stream_messages(
         self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
+        session_id = _stable_session_id(
+            call, ("x-claude-code-session-id",), scope="messages"
+        )
         return self._responses.stream_messages(
-            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+            request,
+            call,
+            endpoint_context=self._endpoint(
+                session_id=str(uuid.uuid4()) if session_id is None else session_id
+            ),
+            prompt_cache_key=session_id,
         )
 
     @override
@@ -210,9 +218,40 @@ class OpenAICodexProvider(BaseProvider):
     def stream_responses(
         self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._responses.stream_responses(
-            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+        # The client's own prompt_cache_key already travels in the request body.
+        session_id = _stable_session_id(
+            call, ("session-id", "session_id"), scope="responses"
         )
+        return self._responses.stream_responses(
+            request,
+            call,
+            endpoint_context=self._endpoint(
+                session_id=str(uuid.uuid4()) if session_id is None else session_id
+            ),
+        )
+
+
+def _stable_session_id(
+    call: ProviderCall, header_names: tuple[str, ...], *, scope: str
+) -> str | None:
+    """Derive a Codex session ID from the client's conversation header."""
+    values = {
+        value.lower()
+        for key, value in call.request_headers.items()
+        if key.lower() in header_names
+    }
+    if len(values) != 1:
+        return None
+    value = values.pop()
+    if len(value) != 36:
+        return None
+    try:
+        session = uuid.UUID(value)
+    except ValueError:
+        return None
+    if session.int == 0 or str(session) != value:
+        return None
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"fcc:codex:{scope}:{session}"))
 
 
 def _model_list_client_version() -> str:

@@ -50,6 +50,29 @@ from .routing import (
 ResponsesTokenCounter = Callable[[OpenAIResponsesRequest], int]
 
 
+# Repeated lines that readers must see together: beta names form a list, and two
+# different session values do not identify a conversation.
+_COMBINED_HEADER_NAMES = frozenset(
+    {"anthropic-beta", "x-claude-code-session-id", "session-id", "session_id"}
+)
+
+
+def _copy_request_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    """Keep the first line of a repeated header, unless its name is combined.
+
+    Combined lines become one field value, so that none is silently dropped.
+    Case alone does not make two of their values different.
+    """
+    copied: dict[str, str] = {}
+    for name, value in headers.items():
+        kept = copied.setdefault(name, value)
+        if name.lower() not in _COMBINED_HEADER_NAMES:
+            continue
+        if value.lower() not in kept.lower().split(", "):
+            copied[name] = f"{kept}, {value}"
+    return copied
+
+
 class ProviderExecutor:
     """Prepare routed requests and compose their model execution streams."""
 
@@ -75,7 +98,9 @@ class ProviderExecutor:
         self._generation_id = generation_id
         self._log_raw_payloads = log_raw_payloads
         self._request_headers = MappingProxyType(
-            dict(request_headers) if request_headers is not None else {}
+            _copy_request_headers(
+                request_headers if request_headers is not None else {}
+            )
         )
 
     def stream_native_messages(

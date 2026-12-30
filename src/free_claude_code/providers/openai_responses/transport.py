@@ -146,6 +146,7 @@ class OpenAIResponsesTransport:
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
         can_disable_reasoning: bool = True,
+        prompt_cache_key: str | None = None,
     ) -> AsyncIterator[StreamOutput]:
         reasoning = call.reasoning
         prepared, wire_reasoning = prepare_messages_reasoning(
@@ -156,6 +157,8 @@ class OpenAIResponsesTransport:
             normal_max_tokens=None,
         )
         body = self._build_messages_body(prepared, reasoning=wire_reasoning)
+        if prompt_cache_key is not None:
+            body["prompt_cache_key"] = prompt_cache_key
         correction = (
             ReasoningCorrection((("reasoning",),), "max_output_tokens", None)
             if reasoning.control is ReasoningControl.PREFER_OFF

@@ -360,6 +360,109 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
 
 
 @pytest.mark.asyncio
+async def test_messages_keep_codex_affinity_per_claude_code_session() -> None:
+    sessions: list[str] = []
+    cache_keys: list[object] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sessions.append(request.headers["session_id"])
+        body = decode_object(request.content)
+        cache_keys.append(body.get("prompt_cache_key"))
+        return httpx2.Response(200, content=complete_stream("hello").encode())
+
+    first = "f19abefa-dc13-432e-9217-7af3aa386525"
+    second = "b62620a5-75a1-4ae1-9963-96d3f3334350"
+    key = "x-claude-code-session-id"
+    provider = OpenAICodexProvider(
+        codex_config(),
+        auth=FakeCodexAuth(),
+        admission=_admission(),
+        transport=httpx2.MockTransport(handler),
+    )
+    header_cases: tuple[dict[str, str], ...] = (
+        {key: first},
+        {key.upper(): first.upper()},
+        {key: second},
+        {},
+        {},
+        {key: "invalid"},
+        {key: "invalid"},
+        {key: first, key.upper(): second},
+        {key: first, key.upper(): second},
+    )
+    try:
+        for headers in header_cases:
+            await collect_stream(
+                provider.stream_messages(
+                    _request(), provider_call("gpt-test", request_headers=headers)
+                )
+            )
+    finally:
+        await provider.cleanup()
+
+    assert len(sessions) == 9
+    assert sessions[0] == sessions[1]
+    assert first not in sessions and second not in sessions
+    assert len(set(sessions)) == 8
+    # Without a usable session header no cache key is invented.
+    assert cache_keys == sessions[:3] + [None] * 6
+
+
+@pytest.mark.asyncio
+async def test_responses_keep_codex_affinity_per_client_session() -> None:
+    sessions: list[str] = []
+    cache_keys: list[object] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sessions.append(request.headers["session_id"])
+        body = decode_object(request.content)
+        cache_keys.append(body.get("prompt_cache_key"))
+        return httpx2.Response(200, content=complete_stream("hello").encode())
+
+    first = "f19abefa-dc13-432e-9217-7af3aa386525"
+    second = "b62620a5-75a1-4ae1-9963-96d3f3334350"
+    provider = OpenAICodexProvider(
+        codex_config(),
+        auth=FakeCodexAuth(),
+        admission=_admission(),
+        transport=httpx2.MockTransport(handler),
+    )
+    header_cases: tuple[dict[str, str], ...] = (
+        {"session-id": first},
+        {"Session_ID": first.upper()},
+        {"session-id": second},
+        {},
+        {"session-id": "invalid"},
+        {"session-id": first, "session_id": second},
+    )
+    try:
+        for headers in header_cases:
+            await collect_stream(
+                provider.stream_responses(
+                    _responses_request(),
+                    provider_call("gpt-test", request_headers=headers),
+                )
+            )
+        await collect_stream(
+            provider.stream_messages(
+                _request(),
+                provider_call(
+                    "gpt-test", request_headers={"x-claude-code-session-id": first}
+                ),
+            )
+        )
+    finally:
+        await provider.cleanup()
+
+    assert len(sessions) == 7
+    assert sessions[0] == sessions[1]
+    assert first not in sessions and second not in sessions
+    assert len(set(sessions)) == 6
+    # Responses requests keep the client's own cache key (none in this request).
+    assert cache_keys[:6] == [None] * 6
+
+
+@pytest.mark.asyncio
 async def test_generation_close_failure_preserves_success_and_permit() -> None:
     responses: list[_CloseTrackingResponse] = []
 
