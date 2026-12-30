@@ -50,14 +50,26 @@ from .routing import (
 ResponsesTokenCounter = Callable[[OpenAIResponsesRequest], int]
 
 
-def _combine_repeated_headers(headers: Mapping[str, str]) -> dict[str, str]:
-    """Copy headers without silently picking one of several conflicting lines."""
-    values: dict[str, list[str]] = {}
+# Two different values under one of these names do not identify a conversation.
+_SESSION_HEADER_NAMES = frozenset(
+    {"x-claude-code-session-id", "session-id", "session_id"}
+)
+
+
+def _copy_request_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    """Keep the first line of a repeated header, except for conflicting sessions.
+
+    Conflicting session lines are combined into one field value, so that neither
+    silently wins. Case alone does not make two session values different.
+    """
+    copied: dict[str, str] = {}
     for name, value in headers.items():
-        seen = values.setdefault(name, [])
-        if value not in seen:
-            seen.append(value)
-    return {name: ", ".join(seen) for name, seen in values.items()}
+        kept = copied.setdefault(name, value)
+        if name.lower() not in _SESSION_HEADER_NAMES:
+            continue
+        if value.lower() not in kept.lower().split(", "):
+            copied[name] = f"{kept}, {value}"
+    return copied
 
 
 class ProviderExecutor:
@@ -85,7 +97,7 @@ class ProviderExecutor:
         self._generation_id = generation_id
         self._log_raw_payloads = log_raw_payloads
         self._request_headers = MappingProxyType(
-            _combine_repeated_headers(
+            _copy_request_headers(
                 request_headers if request_headers is not None else {}
             )
         )

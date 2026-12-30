@@ -6,6 +6,7 @@ from typing import override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from starlette.datastructures import Headers
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
@@ -949,3 +950,49 @@ def test_provider_call_repr_omits_client_headers() -> None:
     call = provider_call("model", request_headers={"x-api-key": "client-secret"})
 
     assert "client-secret" not in repr(call)
+
+
+@pytest.mark.asyncio
+async def test_executor_combines_only_conflicting_session_header_lines() -> None:
+    received: list[dict[str, str]] = []
+
+    class HeaderRecordingProvider(FakeProvider):
+        @override
+        async def stream_messages(
+            self, request: MessagesRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
+            received.append(dict(call.request_headers))
+            yield StreamOutput(("event: message_stop\ndata: {}\n\n",))
+
+    provider = HeaderRecordingProvider()
+
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> FakeProvider:
+        return provider
+
+    executor = ProviderExecutor(
+        AsyncMock(side_effect=resolve_provider),
+        token_counter=lambda _messages, _system, _tools: 17,
+        request_headers=Headers(
+            raw=[
+                (b"anthropic-version", b"2023-06-01"),
+                (b"anthropic-version", b"2024-01-01"),
+                (b"session-id", b"same"),
+                (b"session-id", b"SAME"),
+                (b"x-claude-code-session-id", b"one"),
+                (b"x-claude-code-session-id", b"two"),
+                (b"x-claude-code-session-id", b"ONE"),
+            ]
+        ),
+    )
+    stream = executor.stream_messages(
+        routed_messages_request(), raw_log_payload=dict, request_id="req_headers"
+    )
+    _ = [chunk async for chunk in stream]
+
+    assert received == [
+        {
+            "anthropic-version": "2023-06-01",
+            "session-id": "same",
+            "x-claude-code-session-id": "one, two",
+        }
+    ]

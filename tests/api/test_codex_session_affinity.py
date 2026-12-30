@@ -55,6 +55,7 @@ async def test_conflicting_session_headers_do_not_select_a_session(
             for headers in (
                 [(header, first)],
                 [(header, first), (header, first)],
+                [(header, first), (header, first.upper())],
                 conflicting,
                 conflicting,
             ):
@@ -65,7 +66,8 @@ async def test_conflicting_session_headers_do_not_select_a_session(
     finally:
         await provider_manager_for_app(app).close()
 
-    assert len(sessions) == 4
-    assert sessions[0] == sessions[1]
+    assert len(sessions) == 5
+    # Repeating one UUID, in any case, still names the same conversation.
+    assert sessions[0] == sessions[1] == sessions[2]
     # A conflict falls back to a fresh session for every request.
-    assert len(set(sessions[1:])) == 3
+    assert len(set(sessions[2:])) == 3
