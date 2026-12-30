@@ -6,6 +6,15 @@ import httpx2
 import pytest
 from openai import BadRequestError
 
+from free_claude_code.core.history_replay import (
+    HistoryPath,
+    HistoryProtocol,
+    ReplayOrigin,
+    ReplayRecord,
+    encode_replay,
+    prepare_history,
+)
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.history_replay import history_retry_body, replay_origin
 from tests.wire_payload import array_payload, object_payload, string_payload
@@ -14,7 +23,7 @@ from tests.wire_payload import array_payload, object_payload, string_payload
 def _error(
     message: str,
     *,
-    code: str = "invalid_request_error",
+    code: str | None = "invalid_request_error",
     param: str | None = None,
     status: int = 400,
 ) -> BadRequestError:
@@ -75,6 +84,201 @@ def test_legacy_invalid_id_then_ciphertext_rejection_keeps_original() -> None:
     }
     assert array_payload(cleaned["input"])[2:] == original["input"][2:]
     assert body == original
+
+
+@pytest.mark.parametrize("code", [None, "invalid_request_error"])
+def test_named_ciphertext_rejection_without_specific_error_code(
+    code: str | None,
+) -> None:
+    body = {
+        "input": [
+            {"type": "reasoning", "id": "rs_other", "encrypted_content": "keep"},
+            {
+                "type": "reasoning",
+                "id": "rs_rejected",
+                "encrypted_content": "rejected",
+                "summary": [{"type": "summary_text", "text": "Saved context"}],
+            },
+            {"role": "assistant", "content": "Answer"},
+        ]
+    }
+    original = deepcopy(body)
+    corrected = history_retry_body(
+        _error(
+            "The encrypted content for item rs_rejected could not be verified. "
+            "Reason: Encrypted content could not be decrypted or parsed.",
+            code=code,
+        ),
+        body,
+        "responses",
+    )
+    assert corrected is not None
+    items = array_payload(corrected["input"])
+    assert items[0] == original["input"][0]
+    assert items[1] == {"role": "assistant", "content": "Saved context"}
+    assert items[2] == original["input"][2]
+    assert body == original
+
+
+@pytest.mark.parametrize("protocol", ["responses", "messages"])
+def test_rejected_replay_keeps_text_held_only_by_its_wrapper(
+    protocol: HistoryProtocol,
+) -> None:
+    origin = replay_origin("openai", protocol, "synthetic")
+    native: JsonObject
+    wrapper: JsonObject
+    expected: JsonObject
+    source: JsonObject
+    if protocol == "responses":
+        native = {
+            "type": "reasoning",
+            "id": "rs_rejected",
+            "encrypted_content": "rejected",
+            "summary": [],
+        }
+        wrapper = {
+            "type": "reasoning",
+            "id": "rs_wrapper",
+            "content": [{"type": "reasoning_text", "text": "Saved context"}],
+            "summary": [],
+            "encrypted_content": encode_replay(ReplayRecord(origin, native)),
+        }
+        expected = {"role": "assistant", "content": "Saved context"}
+        source = {"model": "synthetic", "input": [wrapper]}
+    else:
+        native = {"type": "thinking", "thinking": "", "signature": "rejected"}
+        wrapper = {
+            "type": "thinking",
+            "thinking": "Saved context",
+            "signature": encode_replay(ReplayRecord(origin, native)),
+        }
+        expected = {"type": "text", "text": "Saved context"}
+        source = {
+            "model": "synthetic",
+            "messages": [{"role": "assistant", "content": [wrapper]}],
+        }
+    original = deepcopy(source)
+    paths: dict[HistoryPath, HistoryPath] = {}
+    wire = prepare_history(source, origin, source_paths=paths)
+    message = (
+        "The encrypted content for item rs_rejected could not be verified."
+        if protocol == "responses"
+        else "messages.0.content.0: Invalid signature in thinking block"
+    )
+    corrected = history_retry_body(
+        _error(message), wire, protocol, source=source, source_paths=paths
+    )
+    assert corrected is not None
+    items = (
+        array_payload(corrected["input"])
+        if protocol == "responses"
+        else array_payload(
+            object_payload(array_payload(corrected["messages"])[0])["content"]
+        )
+    )
+    assert items == [expected]
+    assert source == original
+
+
+@pytest.mark.parametrize("native_text", ["", "Saved context"])
+def test_repaired_context_never_precedes_following_thinking(
+    native_text: str,
+) -> None:
+    origin = replay_origin("anthropic", "messages", "synthetic")
+    native: JsonObject = {
+        "type": "thinking",
+        "thinking": native_text,
+        "signature": "rejected",
+    }
+    wrapper: JsonObject = {
+        "type": "thinking",
+        "thinking": "Saved context",
+        "signature": encode_replay(ReplayRecord(origin, native)),
+    }
+    kept: JsonObject = {"type": "thinking", "thinking": "Next", "signature": "valid"}
+    call: JsonObject = {"type": "tool_use", "id": "t1", "name": "Read", "input": {}}
+    source: JsonObject = {
+        "model": "synthetic",
+        "messages": [{"role": "assistant", "content": [wrapper, kept, call]}],
+    }
+    paths: dict[HistoryPath, HistoryPath] = {}
+    wire = prepare_history(source, origin, source_paths=paths)
+    corrected = history_retry_body(
+        _error("messages.0.content.0: Invalid signature in thinking block"),
+        wire,
+        "messages",
+        source=source,
+        source_paths=paths,
+    )
+    assert corrected is not None
+    message = object_payload(array_payload(corrected["messages"])[0])
+    assert array_payload(message["content"]) == [
+        kept,
+        {"type": "text", "text": "Saved context"},
+        call,
+    ]
+
+
+@pytest.mark.parametrize(
+    "following,expected",
+    [
+        (["foreign"], ["A", "B"]),
+        (["dropped", "native"], ["native", "A"]),
+    ],
+)
+def test_repaired_context_moves_only_past_blocks_not_sent_as_text(
+    following: list[str],
+    expected: list[str],
+) -> None:
+    here = replay_origin("anthropic", "messages", "synthetic")
+    there = replay_origin("other", "messages", "synthetic")
+
+    def wrapper(origin: ReplayOrigin, text: str, signature: str) -> JsonObject:
+        native: JsonObject = {
+            "type": "thinking",
+            "thinking": "",
+            "signature": signature,
+        }
+        return {
+            "type": "thinking",
+            "thinking": text,
+            "signature": encode_replay(ReplayRecord(origin, native)),
+        }
+
+    blocks: dict[str, JsonObject] = {
+        "foreign": wrapper(there, "B", "foreign"),
+        "dropped": wrapper(there, "", "unreadable"),
+        "native": {"type": "thinking", "thinking": "native", "signature": "valid"},
+    }
+    source: JsonObject = {
+        "model": "synthetic",
+        "messages": [
+            {
+                "role": "assistant",
+                "content": [
+                    wrapper(here, "A", "rejected"),
+                    *(blocks[name] for name in following),
+                ],
+            }
+        ],
+    }
+    paths: dict[HistoryPath, HistoryPath] = {}
+    wire = prepare_history(source, here, source_paths=paths)
+    corrected = history_retry_body(
+        _error("messages.0.content.0: Invalid signature in thinking block"),
+        wire,
+        "messages",
+        source=source,
+        source_paths=paths,
+    )
+    assert corrected is not None
+    sent = object_payload(
+        array_payload(prepare_history(corrected, here)["messages"])[0]
+    )
+    assert [
+        block.get("text", block.get("thinking"))
+        for block in map(object_payload, array_payload(sent["content"]))
+    ] == expected
 
 
 @pytest.mark.parametrize(

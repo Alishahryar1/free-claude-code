@@ -205,7 +205,8 @@ def history_retry_body(
             "invalid_signature",
         ) or bool(
             re.search(
-                r"invalid signature in thinking block|referenced reasoning item .+ (?:not found|expired)",
+                r"invalid signature in thinking block|referenced reasoning item .+ (?:not found|expired)"
+                r"|encrypted content.*(?:could not be verified|could not be decrypted or parsed)",
                 message,
                 re.I,
             )
@@ -255,6 +256,7 @@ def history_retry_body(
                         holder = {"item": native}
                         parent, target_key = holder, "item"
                     break
+        context = ""
         if invalid_id:
             value = original.get("id")
             if (
@@ -280,6 +282,12 @@ def history_retry_body(
                     else {"reasoning_details": [original]}
                 )
             )
+            if context == "" and protocol != "chat" and replay is not None:
+                # The client wrapper can hold the only readable copy, and it is
+                # replaced together with the rejected native record.
+                context = "\n\n".join(
+                    text for text, _ in readable_reasoning(json_object(stored))
+                )
             if protocol == "responses" and context != "":
                 _replace_history_child(
                     parent, target_key, {"role": "assistant", "content": context}
@@ -321,8 +329,42 @@ def history_retry_body(
                     _replace_history_child(source_parent, source_key, replacement)
             else:
                 stored[carrier_key] = encode_replay(ReplayRecord(replay.origin, holder))
+        if protocol == "messages" and context != "":
+            _move_past_thinking(
+                json_array(source_parent),
+                path,
+                [sent_path for sent_path, _ in candidates],
+                source_paths if source is not None else None,
+            )
         return result
     return None
+
+
+def _move_past_thinking(
+    blocks: list[JsonValue],
+    path: HistoryPath,
+    reasoning: list[HistoryPath],
+    source_paths: Mapping[HistoryPath, HistoryPath] | None,
+) -> None:
+    """Anthropic rejects a tool-use turn that starts with text instead of thinking.
+
+    Pass only the following blocks that are sent as thinking or not sent at all.
+    Another connection's reasoning goes out as text and keeps its place.
+    """
+    thinking = (
+        set(reasoning)
+        if source_paths is None
+        else {source_paths.get(sent_path) for sent_path in reasoning}
+    )
+    sent = None if source_paths is None else set(source_paths.values())
+    index = json_index(path[-1])
+    end = index + 1
+    while end < len(blocks):
+        following = (*path[:-1], end)
+        if following not in thinking and (sent is None or following in sent):
+            break
+        end += 1
+    blocks.insert(end - 1, blocks.pop(index))
 
 
 def _history_child(parent: JsonValue, key: str | int) -> JsonValue:
