@@ -78,7 +78,9 @@ def _http_status(
     module: ModuleType, status_code: int, body: object | None = None
 ) -> Callable[[], Exception]:
     def build() -> Exception:
-        payload = body or {"error": {"message": "upstream said no"}}
+        payload = (
+            body if body is not None else {"error": {"message": "upstream said no"}}
+        )
         if module is httpx:
             request = httpx.Request("POST", _URL)
             response = httpx.Response(status_code, request=request, json=payload)

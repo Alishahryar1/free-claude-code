@@ -15,7 +15,7 @@ _BETA = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 def api_headers(api_key: str, workspace_id: str | None = None) -> dict[str, str]:
     headers = {"Authorization": f"Bearer {api_key}", "anthropic-version": API_VERSION}
-    if workspace_id:
+    if workspace_id not in (None, ""):
         headers["anthropic-workspace-id"] = workspace_id
     return headers
 
@@ -25,8 +25,8 @@ def native_request(
     headers: Mapping[str, str] | None,
 ) -> tuple[JsonObject, dict[str, str]]:
     result = deepcopy(body)
-    result.pop("original_model", None)
-    result.pop("resolved_provider_model", None)
+    _ = result.pop("original_model", None)
+    _ = result.pop("resolved_provider_model", None)
     extra = result.pop("extra_body", None)
     if extra is not None:
         if not isinstance(extra, dict):
@@ -37,14 +37,17 @@ def native_request(
                     f"Messages extra_body cannot override {key!r}."
                 )
             result[key] = value
-    incoming = {key.lower(): value for key, value in (headers or {}).items()}
+    incoming = {
+        key.lower(): value
+        for key, value in (headers if headers is not None else {}).items()
+    }
     protocol: dict[str, str] = {}
     version = incoming.get("anthropic-version")
     if version is not None:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version) is None:
             raise InvalidRequestError("Invalid anthropic-version header.")
         try:
-            date.fromisoformat(version)
+            _ = date.fromisoformat(version)
         except ValueError as error:
             raise InvalidRequestError("Invalid anthropic-version header.") from error
         protocol["anthropic-version"] = version
@@ -54,7 +57,7 @@ def native_request(
     values = [
         value.strip()
         for value in incoming.get("anthropic-beta", "").split(",")
-        if value.strip()
+        if value.strip() != ""
     ]
     valid_betas: dict[str, None] = {}
     for beta in [*values, *betas]:
@@ -63,6 +66,6 @@ def native_request(
                 "Messages beta names must be valid header tokens."
             )
         valid_betas[beta] = None
-    if valid_betas:
+    if len(valid_betas) > 0:
         protocol["anthropic-beta"] = ",".join(valid_betas)
     return result, protocol

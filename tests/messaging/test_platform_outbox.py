@@ -1,10 +1,14 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from unittest.mock import AsyncMock, MagicMock, patch
+from gc import collect
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from weakref import ref
 
 import pytest
 
+from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.platforms.outbox import PlatformOutbox
+from tests.messaging.doubles import run_immediately
 
 
 def _noop_outbox(
@@ -33,23 +37,18 @@ def _noop_outbox(
         return None
 
     return PlatformOutbox(
-        limiter=limiter or MagicMock(),
+        limiter=limiter if limiter is not None else MagicMock(),
         send=send,
         edit=edit,
-        delete_many=delete_many or default_delete_many,
+        delete_many=delete_many if delete_many is not None else default_delete_many,
     )
 
 
 @pytest.mark.asyncio
 async def test_queue_send_awaits_required_limiter() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
 
-    async def enqueue(
-        operation: Callable[[], Awaitable[object]], dedup_key: object = None
-    ):
-        return await operation()
-
-    limiter.enqueue = AsyncMock(side_effect=enqueue)
+    limiter.enqueue = AsyncMock(side_effect=run_immediately)
     outbox = _noop_outbox(limiter=limiter)
 
     result = await outbox.queue_send_message(
@@ -67,7 +66,7 @@ async def test_queue_send_awaits_required_limiter() -> None:
 
 @pytest.mark.asyncio
 async def test_queue_edit_awaits_limiter_with_dedup_key() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
     limiter.enqueue = AsyncMock()
     outbox = _noop_outbox(limiter=limiter)
 
@@ -80,14 +79,15 @@ async def test_queue_edit_awaits_limiter_with_dedup_key() -> None:
     )
 
     limiter.enqueue.assert_awaited_once()
-    operation: Callable[[], Awaitable[str]] = limiter.enqueue.call_args.args[0]
+    operation: Callable[[], Awaitable[None]] = limiter.enqueue.call_args.args[0]
     assert limiter.enqueue.call_args.kwargs["dedup_key"] == "edit:chat:message"
     await operation()
 
 
 @pytest.mark.asyncio
 async def test_queue_delete_many_skips_empty_batches() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     outbox = _noop_outbox(limiter=limiter)
 
     await outbox.queue_delete_messages("chat", [], fire_and_forget=True)
@@ -97,7 +97,8 @@ async def test_queue_delete_many_skips_empty_batches() -> None:
 
 @pytest.mark.asyncio
 async def test_queue_delete_many_dedups_by_batch() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     outbox = _noop_outbox(limiter=limiter)
 
     await outbox.queue_delete_messages("chat", ["1", "2"], fire_and_forget=True)
@@ -111,7 +112,8 @@ async def test_queue_delete_many_dedups_by_batch() -> None:
 
 @pytest.mark.asyncio
 async def test_queue_delete_many_snapshots_ids_before_queueing() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     deleted: list[list[str]] = []
 
     async def delete_many(_chat_id: str, message_ids: list[str]) -> None:
@@ -122,7 +124,8 @@ async def test_queue_delete_many_snapshots_ids_before_queueing() -> None:
 
     await outbox.queue_delete_messages("chat", message_ids, fire_and_forget=True)
     message_ids.append("3")
-    operation = limiter.fire_and_forget.call_args.args[0]
+    limiter.fire_and_forget.assert_called_once()
+    operation: Callable[[], Awaitable[None]] = limiter.fire_and_forget.call_args.args[0]
     await operation()
 
     assert deleted == [["1", "2"]]
@@ -141,13 +144,14 @@ async def test_close_cancels_and_settles_owned_background_work() -> None:
         finally:
             cancelled.set()
 
-    outbox.fire_and_forget(pending())
+    delivery = asyncio.create_task(pending())
+    outbox.fire_and_forget(delivery)
     await started.wait()
 
     await outbox.close()
 
     assert cancelled.is_set()
-    assert outbox._background_tasks == set()
+    assert delivery.cancelled()
 
 
 @pytest.mark.asyncio
@@ -158,11 +162,15 @@ async def test_completed_background_failure_is_observed_and_released() -> None:
         raise RuntimeError("background failed")
 
     with patch("free_claude_code.messaging.platforms.outbox.logger.error") as error_log:
-        outbox.fire_and_forget(fail())
+        delivery = asyncio.create_task(fail())
+        reference = ref(delivery)
+        outbox.fire_and_forget(delivery)
+        del delivery
         await asyncio.sleep(0)
         await asyncio.sleep(0)
 
-    assert outbox._background_tasks == set()
+    _ = collect()
+    assert reference() is None
     error_log.assert_called_once_with(
         "Outbound background task failed: exc_type={}",
         "RuntimeError",
@@ -171,7 +179,8 @@ async def test_completed_background_failure_is_observed_and_released() -> None:
 
 @pytest.mark.asyncio
 async def test_close_rejects_all_later_work() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     outbox = _noop_outbox(limiter=limiter)
     await outbox.close()
 
@@ -184,10 +193,11 @@ async def test_close_rejects_all_later_work() -> None:
         nonlocal ran
         ran = True
 
+    delivery = asyncio.create_task(late_task())
     with pytest.raises(RuntimeError, match="outbox is closed"):
-        outbox.fire_and_forget(late_task())
+        outbox.fire_and_forget(delivery)
     await asyncio.sleep(0)
 
     assert not ran
-    assert outbox._background_tasks == set()
+    assert delivery.cancelled()
     limiter.fire_and_forget.assert_not_called()

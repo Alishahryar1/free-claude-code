@@ -11,13 +11,11 @@ HOST_MANAGED = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 
 def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
-    """Settings shared by launched Claude sessions and the VS Code extension."""
+    """Settings shared by launched Claude sessions and IDE integrations."""
     return {
         "ANTHROPIC_BASE_URL": proxy_root_url,
         "ANTHROPIC_AUTH_TOKEN": auth_token,
         "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
-        # FCC uses Claude's separate classifier requests, not Anthropic server checks.
-        "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": CLAUDE_CODE_AUTO_COMPACT_WINDOW,
         # Keep Claude waiting while FCC handles provider recovery.
@@ -28,6 +26,14 @@ def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
         "API_TIMEOUT_MS": "2147483647",
         "DISABLE_FEEDBACK_COMMAND": "1",
         "DISABLE_ERROR_REPORTING": "1",
+    }
+
+
+def claude_ide_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
+    """Replace the server review opt-out older FCC versions saved in IDE settings."""
+    return {
+        **claude_proxy_values(proxy_root_url, auth_token),
+        "CLAUDE_CODE_AUTO_MODE_SERVER": "1",
     }
 
 

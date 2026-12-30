@@ -2,13 +2,12 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
-from typing import Any, cast
+from typing import Self
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
-from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
 
 from free_claude_code.api.request_ids import RequestCorrelationMiddleware
@@ -20,11 +19,16 @@ from free_claude_code.api.response_streams import (
 )
 from free_claude_code.core.anthropic import (
     anthropic_error_payload,
-    anthropic_failure_payload,
 )
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from tests.assertions import record_extra, require_exception_info
+from tests.api.asgi_support import http_scope, json_error, serve_response
+from tests.assertions import (
+    cancel_and_assert_cancelled,
+    cancel_pending,
+    record_extra,
+    require_exception_info,
+)
 from tests.stream_packets import packets
 from tests.wire_payload import decode_object, object_payload
 
@@ -47,63 +51,12 @@ async def _body_then_raises(
     raise exc
 
 
-def _json_error(exc: BaseException) -> JSONResponse:
-    if isinstance(exc, ExecutionFailure):
-        return terminal_execution_error_response(
-            status_code=exc.status_code,
-            content=anthropic_failure_payload(exc),
-        )
-    return JSONResponse(
-        status_code=500,
-        content={
-            "type": "error",
-            "error": {"type": "api_error", "message": "failed"},
-        },
-    )
-
-
 async def _drain(response: StreamingResponse) -> str:
     parts = [
         chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
         async for chunk in response.body_iterator
     ]
     return "".join(parts)
-
-
-def _http_scope() -> Scope:
-    return cast(
-        Scope,
-        {
-            "type": "http",
-            "asgi": {"version": "3.0", "spec_version": "2.4"},
-            "http_version": "1.1",
-            "method": "POST",
-            "scheme": "http",
-            "path": "/v1/messages",
-            "raw_path": b"/v1/messages",
-            "query_string": b"",
-            "headers": [],
-            "client": None,
-            "server": None,
-        },
-    )
-
-
-async def _serve(
-    response: Response,
-    *,
-    send: Any | None = None,
-) -> list[Message]:
-    messages: list[Message] = []
-
-    async def receive() -> Message:
-        raise AssertionError("ASGI spec 2.4 responses must not read receive")
-
-    async def collect(message: Message) -> None:
-        messages.append(message)
-
-    await response(_http_scope(), receive, send or collect)
-    return messages
 
 
 @pytest.mark.asyncio
@@ -117,7 +70,7 @@ async def test_anthropic_response_waits_for_first_chunk_before_returning() -> No
     task = asyncio.create_task(
         anthropic_sse_streaming_response(
             packets(body()),
-            pre_start_error_response=_json_error,
+            pre_start_error_response=json_error,
             request_id="req_test",
         )
     )
@@ -144,7 +97,7 @@ async def test_anthropic_pre_start_provider_error_returns_non_200_json() -> None
                 )
             )
         ),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="req_test",
     )
 
@@ -161,7 +114,7 @@ async def test_pre_start_failure_closes_body_before_response_release() -> None:
     lifecycle: list[str] = []
 
     class FailingBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -175,7 +128,7 @@ async def test_pre_start_failure_closes_body_before_response_release() -> None:
 
     response = await anthropic_sse_streaming_response(
         packets(FailingBody()),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="req_pre_start_order",
     )
     await bind_response_lifetime(response, release)
@@ -212,7 +165,7 @@ async def test_anthropic_post_start_exception_emits_terminal_error_frame() -> No
                 RuntimeError("socket cut"),
             )
         ),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="req_test",
     )
 
@@ -240,7 +193,7 @@ async def test_unmanaged_stream_is_closed_and_released_before_rejection() -> Non
     close = AsyncMock()
 
     class Body:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -267,7 +220,7 @@ async def test_streaming_response_releases_after_normal_completion() -> None:
 
     assert result is response
     release.assert_not_awaited()
-    messages = await _serve(response)
+    messages = await serve_response(response)
     assert b"".join(message.get("body", b"") for message in messages) == b"onetwo"
     release.assert_awaited_once()
 
@@ -281,7 +234,7 @@ async def test_streaming_response_releases_after_body_failure() -> None:
     await bind_response_lifetime(response, release)
 
     with pytest.raises(RuntimeError, match="stream failed"):
-        await _serve(response)
+        await serve_response(response)
 
     release.assert_awaited_once()
 
@@ -300,7 +253,7 @@ async def test_streaming_response_releases_when_consumer_closes_early() -> None:
 
     response = await anthropic_sse_streaming_response(
         packets(body()),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="req_test",
     )
     assert isinstance(response, ManagedStreamingResponse)
@@ -331,12 +284,10 @@ async def test_streaming_response_releases_when_consumer_is_cancelled() -> None:
 
     response = ManagedStreamingResponse(body())
     await bind_response_lifetime(response, release)
-    drain_task = asyncio.create_task(_serve(response))
+    drain_task = asyncio.create_task(serve_response(response))
     await entered.wait()
 
-    drain_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await drain_task
+    await cancel_and_assert_cancelled(drain_task)
 
     assert source_closed.is_set()
     release.assert_awaited_once()
@@ -358,7 +309,7 @@ async def test_response_start_send_failure_closes_prefetched_tail_and_releases()
 
     response = await anthropic_sse_streaming_response(
         packets(body()),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="req_test",
     )
     assert isinstance(response, ManagedStreamingResponse)
@@ -369,7 +320,7 @@ async def test_response_start_send_failure_closes_prefetched_tail_and_releases()
         raise RuntimeError("send start failed")
 
     with pytest.raises(RuntimeError, match="send start failed"):
-        await _serve(response, send=fail_on_start)
+        await serve_response(response, send=fail_on_start)
 
     assert source_closed.is_set()
     release.assert_awaited_once()
@@ -389,7 +340,7 @@ async def test_first_body_send_failure_closes_prefetched_tail_and_releases() -> 
 
     response = await anthropic_sse_streaming_response(
         packets(body()),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="req_test",
     )
     assert isinstance(response, ManagedStreamingResponse)
@@ -400,7 +351,7 @@ async def test_first_body_send_failure_closes_prefetched_tail_and_releases() -> 
             raise RuntimeError("send body failed")
 
     with pytest.raises(RuntimeError, match="send body failed"):
-        await _serve(response, send=fail_on_first_body)
+        await serve_response(response, send=fail_on_first_body)
 
     assert source_closed.is_set()
     release.assert_awaited_once()
@@ -420,7 +371,7 @@ async def test_asgi_23_correlation_boundary_preserves_response_start_cleanup() -
 
     response = await anthropic_sse_streaming_response(
         packets(body()),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="req_test",
     )
     assert isinstance(response, ManagedStreamingResponse)
@@ -437,7 +388,7 @@ async def test_asgi_23_correlation_boundary_preserves_response_start_cleanup() -
         assert message["type"] == "http.response.start"
         raise OSError("client disconnected")
 
-    scope = _http_scope()
+    scope = http_scope()
     scope["asgi"]["spec_version"] = "2.3"
 
     with pytest.raises(OSError, match="client disconnected"):
@@ -454,7 +405,7 @@ async def test_first_body_source_failure_releases_response_lifetime() -> None:
     await bind_response_lifetime(response, release)
 
     with pytest.raises(RuntimeError, match="source failed"):
-        await _serve(response)
+        await serve_response(response)
 
     release.assert_awaited_once()
 
@@ -469,7 +420,7 @@ async def test_repeated_cancellation_waits_for_close_and_release_completion() ->
     release_finished = asyncio.Event()
 
     class GatedBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -490,10 +441,10 @@ async def test_repeated_cancellation_waits_for_close_and_release_completion() ->
     closing = asyncio.create_task(response.aclose())
     await close_started.wait()
 
-    closing.cancel()
+    cancel_pending(closing)
     allow_close.set()
     await release_started.wait()
-    closing.cancel()
+    cancel_pending(closing)
     allow_release.set()
 
     with pytest.raises(asyncio.CancelledError):
@@ -511,7 +462,7 @@ async def test_repeated_pre_start_cancellation_waits_for_body_close() -> None:
     close_finished = asyncio.Event()
 
     class GatedPreStartBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -527,15 +478,15 @@ async def test_repeated_pre_start_cancellation_waits_for_body_close() -> None:
     response_task = asyncio.create_task(
         anthropic_sse_streaming_response(
             packets(GatedPreStartBody()),
-            pre_start_error_response=_json_error,
+            pre_start_error_response=json_error,
             request_id="req_pre_start_cancel",
         )
     )
     await iteration_started.wait()
 
-    response_task.cancel()
+    cancel_pending(response_task)
     await close_started.wait()
-    response_task.cancel()
+    cancel_pending(response_task)
     allow_close.set()
 
     with pytest.raises(asyncio.CancelledError):
@@ -551,7 +502,7 @@ async def test_cancellation_during_pre_start_error_cleanup_waits_for_close() -> 
     close_finished = asyncio.Event()
 
     class FailingPreStartBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -565,13 +516,13 @@ async def test_cancellation_during_pre_start_error_cleanup_waits_for_close() -> 
     response_task = asyncio.create_task(
         anthropic_sse_streaming_response(
             packets(FailingPreStartBody()),
-            pre_start_error_response=_json_error,
+            pre_start_error_response=json_error,
             request_id="req_pre_start_error_cancel",
         )
     )
     await close_started.wait()
 
-    response_task.cancel()
+    cancel_pending(response_task)
     allow_close.set()
 
     with pytest.raises(asyncio.CancelledError):
@@ -591,7 +542,7 @@ async def test_cleanup_failures_warn_once_and_do_not_replace_success(
         def __init__(self) -> None:
             self._yielded = False
 
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -608,7 +559,7 @@ async def test_cleanup_failures_warn_once_and_do_not_replace_success(
     await bind_response_lifetime(response, release)
 
     with logger.contextualize(request_id="req_cleanup"):
-        messages = await _serve(response)
+        messages = await serve_response(response)
         await response.aclose()
 
     assert b"".join(message.get("body", b"") for message in messages) == b"ok"
@@ -631,7 +582,7 @@ async def test_body_close_cancellation_propagates_without_releasing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class CloseIsCancelled:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -648,7 +599,7 @@ async def test_body_close_cancellation_propagates_without_releasing(
         await response.aclose()
 
     release.assert_not_awaited()
-    assert not [record for record in caplog.records if record.levelname == "WARNING"]
+    assert [record for record in caplog.records if record.levelname == "WARNING"] == []
 
 
 @pytest.mark.asyncio

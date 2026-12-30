@@ -76,7 +76,10 @@ def test_decide(failure: DeliveryFailure, state: CallState, expected: Decision) 
 
 def test_every_kind_is_decided() -> None:
     for kind in FailureKind:
-        decide(DeliveryFailure(kind), _state())
+        assert isinstance(
+            decide(DeliveryFailure(kind), _state()),
+            (Ignore, RetryPlain, Retry, RateLimited, Raise),
+        )
 
 
 @pytest.mark.parametrize(

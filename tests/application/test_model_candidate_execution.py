@@ -1,5 +1,6 @@
 """Independent candidate execution with request-local delivery evidence."""
 
+from collections.abc import AsyncIterator, Awaitable, Callable
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -26,7 +27,7 @@ from free_claude_code.core.stream_recovery import (
 from tests.assertions import require_present
 
 
-def _candidates(count: int = 1):
+def _candidates(count: int = 1) -> tuple[ProviderModelCandidate, ...]:
     return tuple(
         ProviderModelCandidate(
             ProviderModelTarget("provider", f"m{i}", f"provider/m{i}")
@@ -46,14 +47,16 @@ async def test_delivery_and_opening_are_deferred_and_packets_preserved() -> None
     seen = []
     closed = []
 
-    async def body():
+    async def body() -> AsyncIterator[StreamOutput]:
         try:
             for packet in packets:
                 yield packet
         finally:
             closed.append(current_stream_delivery())
 
-    async def open_candidate(index: object, candidate: object, continuation: object):
+    async def open_candidate(
+        index: object, candidate: object, continuation: object
+    ) -> AsyncIterator[StreamOutput]:
         seen.append(current_stream_delivery())
         return body()
 
@@ -95,7 +98,7 @@ async def test_missing_delivery_never_opens_a_candidate() -> None:
     open_candidate.assert_not_awaited()
 
 
-def _prefix(text: str):
+def _prefix(text: str) -> DeliveredPrefix:
     return DeliveredPrefix(
         text=text,
         thinking="",
@@ -116,8 +119,12 @@ async def test_interleaved_sequences_use_their_own_latest_delivered_prefix() -> 
     opened = []
     closed = []
 
-    def opener(label: str):
-        async def body(index: int):
+    def opener(
+        label: str,
+    ) -> Callable[
+        [int, object, ContinuationSeed | None], Awaitable[AsyncIterator[StreamOutput]]
+    ]:
+        async def body(index: int) -> AsyncIterator[StreamOutput]:
             try:
                 yield StreamOutput((f"{label}-{index}",))
                 if index < 2:
@@ -133,7 +140,7 @@ async def test_interleaved_sequences_use_their_own_latest_delivered_prefix() -> 
 
         async def open_candidate(
             index: int, candidate: object, continuation: ContinuationSeed | None
-        ):
+        ) -> AsyncIterator[StreamOutput]:
             opened.append((label, index, continuation))
             return body(index)
 
@@ -167,7 +174,9 @@ async def test_interleaved_sequences_use_their_own_latest_delivered_prefix() -> 
         right_prefix = _prefix("right extended")
         assert (await anext(right)).frames == ("right-2",)
         assert [
-            require_present(row[2]).readable_text("text") for row in opened if row[1]
+            require_present(row[2]).readable_text("text")
+            for row in opened
+            if row[1] != 0
         ] == [
             "left",
             "left extended",

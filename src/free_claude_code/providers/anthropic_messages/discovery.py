@@ -1,15 +1,14 @@
 """Authenticated cursor discovery shared by Messages endpoint owners."""
 
 from collections.abc import Mapping
-from typing import cast
 
 import httpx
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.model_listing import (
@@ -35,7 +34,7 @@ def messages_model_info(item: JsonObject, provider_name: str) -> ProviderModelIn
 
 async def list_messages_models(
     client: httpx.AsyncClient,
-    admission: ProviderAdmissionController,
+    admission: ProviderAdmission,
     *,
     base_url: str,
     headers: Mapping[str, str],
@@ -45,12 +44,12 @@ async def list_messages_models(
     records: dict[str, JsonObject] = {}
     for _ in range(100):
 
-        async def fetch(params: dict[str, str] = params) -> object:
+        async def fetch(params: dict[str, str] = params) -> JsonValue:
             response = await client.get(
                 base_url.rstrip("/") + "/models", headers=headers, params=params
             )
-            response.raise_for_status()
-            return response.json()
+            page: JsonValue = response.raise_for_status().json()
+            return page
 
         page = await admission.start_execution(model=None).run_call(
             fetch, operation_kind=ProviderOperationKind.MODEL_DISCOVERY
@@ -66,11 +65,11 @@ async def list_messages_models(
             if (
                 not isinstance(item, dict)
                 or not isinstance(item.get("id"), str)
-                or not item["id"].strip()
+                or item["id"].strip() == ""
             ):
                 raise ModelListResponseError("Invalid Messages model identifier")
             ids.add(item["id"])
-            records[item["id"]] = cast(JsonObject, item)
+            records[item["id"]] = item
         if not page["has_more"]:
             return tuple(records.values())
         cursor = page.get("last_id")

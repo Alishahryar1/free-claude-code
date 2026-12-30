@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+from collections.abc import Generator
 from pathlib import Path
 from typing import override
 
@@ -22,11 +23,13 @@ LATEST = {"current": INSTALLED, "newer-installed": "0.9.0"}
 
 
 @contextlib.contextmanager
-def installer_server(body: str, status: int, latest: str):
+def installer_server(
+    body: str, status: int, latest: str
+) -> Generator[tuple[str, list[str]]]:
     requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_GET(self) -> None:
             requests.append(self.path)
             base = f"http://127.0.0.1:{server.server_port}"
             payload = (
@@ -50,10 +53,10 @@ def installer_server(body: str, status: int, latest: str):
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(payload)
+            _ = self.wfile.write(payload)
 
         @override
-        def log_message(self, format: object, *args: object):
+        def log_message(self, format: object, *args: object) -> None:
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -69,7 +72,7 @@ def installer_server(body: str, status: int, latest: str):
         thread.join()
 
 
-def fixture_wheel(area: Path, url: str):
+def fixture_wheel(area: Path, url: str) -> Path:
     wheel = area / f"free_claude_code-{INSTALLED}-py3-none-any.whl"
     dist = f"free_claude_code-{INSTALLED}"
     with zipfile.ZipFile(wheel, "w") as archive:
@@ -109,7 +112,7 @@ def fixture_wheel(area: Path, url: str):
 )
 def test_installed_update_delegates_and_survives_replacement(
     tmp_path: Path, outcome: str, powershell_module_paths: dict[str, str]
-):
+) -> None:
     uv = shutil.which("uv")
     if uv is None:
         pytest.skip("uv is required for native script lifecycle coverage")

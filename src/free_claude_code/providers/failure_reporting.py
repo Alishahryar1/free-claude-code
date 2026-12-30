@@ -49,8 +49,10 @@ def finalize_provider_failure(
                 request_id=request_id,
             )
             return replace(failure, message=message)
-        request_id_line = f"Request ID: {request_id}" if request_id else None
-        if request_id_line and request_id_line not in message:
+        request_id_line = (
+            f"Request ID: {request_id}" if request_id not in (None, "") else None
+        )
+        if request_id_line not in (None, "") and request_id_line not in message:
             message = f"{message}\n\n{request_id_line}"
         return replace(exc, message=message)
 
@@ -65,7 +67,8 @@ def finalize_provider_failure(
             kind=verdict.kind,
             status_code=verdict.status_code,
             message=verdict.message
-            or _describe_transport_error(exc, read_timeout_s=read_timeout_s),
+            if verdict.message not in (None, "")
+            else _describe_transport_error(exc, read_timeout_s=read_timeout_s),
             retryable=verdict.retryable,
         )
     failure = replace(failure, message=_with_cooldown(failure.message, remaining))

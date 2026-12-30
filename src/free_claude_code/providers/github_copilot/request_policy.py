@@ -29,7 +29,7 @@ REPLAY_SCOPE = "github_copilot/anthropic_messages"
 
 
 def chat_profile(model: CopilotModel) -> OpenAIChatProfile:
-    advertised = model.supported_efforts or ()
+    advertised = model.advertised_efforts
     return OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             provider_name=PROVIDER_NAME,
@@ -64,19 +64,27 @@ def non_messages_reasoning(
             request,
             policy,
             model_info=model.info,
-            can_disable="none" in (model.supported_efforts or ()),
+            can_disable="none" in model.advertised_efforts,
             normal_max_tokens=None,
         )
-        non_messages_reasoning(prepared, wire_policy, model)
+        _ = non_messages_reasoning(prepared, wire_policy, model)
         return policy
     raw_effort = (
         request.reasoning_effort
         if isinstance(request, ChatRequest)
         else None
         if isinstance(request, GeminiRequest)
-        else (request.output_config.get("effort") if request.output_config else None)
+        else (
+            request.output_config.get("effort")
+            if (request.output_config is not None and len(request.output_config) > 0)
+            else None
+        )
         if isinstance(request, MessagesRequest)
-        else (request.reasoning.get("effort") if request.reasoning else None)
+        else (
+            request.reasoning.get("effort")
+            if (request.reasoning is not None and len(request.reasoning) > 0)
+            else None
+        )
     )
     if raw_effort is not None and (
         not isinstance(raw_effort, str)
@@ -93,7 +101,7 @@ def non_messages_reasoning(
         raise InvalidRequestError(
             "This Copilot endpoint cannot represent an exact thinking token budget."
         )
-    advertised = model.supported_efforts or ()
+    advertised = model.advertised_efforts
     if policy.control is ReasoningControl.OFF:
         if "none" not in advertised:
             raise InvalidRequestError(

@@ -1,5 +1,7 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +22,9 @@ ROOT = "/admin/api/integrations/claude-vscode"
 
 
 @pytest.fixture
-def integration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def integration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, Path, ApplicationRuntime]]:
     path = tmp_path / "settings.json"
     monkeypatch.setattr(claude_integration, "settings_path", lambda: path)
     monkeypatch.setattr(
@@ -55,10 +59,10 @@ def test_routes_read_actual_file_connect_and_disconnect(
     assert response_object(client.get(ROOT))["connected"] is True
     state_path = path.parent / ".claude.json"
     assert decode_object(state_path.read_text())["hasCompletedOnboarding"] is True
-    state_path.write_text('{"hasCompletedOnboarding":false}')
+    _ = state_path.write_text('{"hasCompletedOnboarding":false}')
     assert response_object(client.get(ROOT))["connected"] is True
     assert response_payload(client.post(f"{ROOT}/connect")) == {"connected": True}
-    path.write_text("{}")
+    _ = path.write_text("{}")
     assert response_object(client.get(ROOT))["connected"] is False
     assert response_payload(client.post(f"{ROOT}/disconnect")) == {"connected": False}
     assert decode_object(state_path.read_text())["hasCompletedOnboarding"] is True
@@ -76,7 +80,7 @@ def test_connection_status_ignores_global_onboarding(
     if source is None:
         state_path.unlink()
     else:
-        state_path.write_text(source)
+        _ = state_path.write_text(source)
     response = client.get(ROOT)
     assert response.status_code == 200
     assert response.json()["connected"] is True
@@ -102,7 +106,7 @@ def test_status_reports_resolved_file_paths_without_creating_files(
     assert not state_path.exists()
     link = path if field == "vscode_settings" else state_path
     target = path.parent / "actual-settings.json"
-    target.write_text("{}")
+    _ = target.write_text("{}")
     try:
         link.symlink_to(target.name)
     except OSError as exc:
@@ -122,8 +126,8 @@ def test_invalid_file_returns_safe_uncached_error(
     source = '{"integration-secret": malformed}'
     if target == "state":
         path = path.parent / ".claude.json"
-    path.write_text(source)
-    response = client.request("GET" if not action else "POST", ROOT + action)
+    _ = path.write_text(source)
+    response = client.request("GET" if action == "" else "POST", ROOT + action)
     expected_error = target == "settings" or action == "/connect"
     assert response.status_code == (400 if expected_error else 200)
     assert response.headers["cache-control"] == "no-store"
@@ -144,7 +148,7 @@ def test_local_admin_security_applies(
 ) -> None:
     client, path, _ = integration
     response = client.request(
-        "GET" if not action else "POST", ROOT + action, headers=headers
+        "GET" if action == "" else "POST", ROOT + action, headers=headers
     )
     assert response.status_code == 403
     assert not path.exists()
@@ -167,7 +171,7 @@ def test_io_failure_returns_safe_error(
 ) -> None:
     client, _, _ = integration
 
-    def fail(*args: object):
+    def fail(*args: object) -> Never:
         raise PermissionError("integration-secret")
 
     monkeypatch.setattr(claude_integration, "configure", fail)
@@ -184,10 +188,10 @@ def test_connect_partial_write_is_retryable(
 ) -> None:
     client, path, _ = integration
     state = claude_onboarding.state_path()
-    path.write_text('{"keep":true}')
+    _ = path.write_text('{"keep":true}')
     original_replace = Path.replace
 
-    def fail(self: Path, target: Path):
+    def fail(self: Path, target: Path) -> Path:
         if target == (state if failed_file == "state" else path):
             raise PermissionError("denied")
         return original_replace(self, target)
@@ -208,9 +212,9 @@ def test_invalid_vscode_preflight_does_not_complete_onboarding(
     integration: tuple[TestClient, Path, ApplicationRuntime],
 ) -> None:
     client, path, _ = integration
-    path.write_text('{"claudeCode.environmentVariables":{}}')
+    _ = path.write_text('{"claudeCode.environmentVariables":{}}')
     state = claude_onboarding.state_path()
-    state.write_text('{"hasCompletedOnboarding":false}')
+    _ = state.write_text('{"hasCompletedOnboarding":false}')
     assert client.post(f"{ROOT}/connect").status_code == 400
     assert state.read_text() == '{"hasCompletedOnboarding":false}'
 
@@ -224,7 +228,7 @@ def test_connection_status_does_not_resolve_global_state(
     state = claude_onboarding.state_path()
     resolve = Path.resolve
 
-    def fail_global(self: Path, *, strict: bool = False):
+    def fail_global(self: Path, *, strict: bool = False) -> Path:
         if self == state:
             raise OSError("global state is inaccessible")
         return resolve(self, strict=strict)

@@ -8,16 +8,16 @@ import os
 import re
 import subprocess
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TypedDict, TypeGuard, cast
 
 from .ci_shards import MAX_SHARDS, RUNNERS
 
 
-class _WorkflowRun(TypedDict):
+class WorkflowRun(TypedDict):
     id: int
     created_at: str
     status: str
@@ -25,18 +25,18 @@ class _WorkflowRun(TypedDict):
     run_attempt: int
 
 
-class _Artifact(TypedDict):
+class WorkflowArtifact(TypedDict):
     id: int
     name: str
     expired: bool
 
 
 class _RunPage(TypedDict):
-    workflow_runs: list[_WorkflowRun]
+    workflow_runs: list[WorkflowRun]
 
 
 class _ArtifactPage(TypedDict):
-    artifacts: list[_Artifact]
+    artifacts: list[WorkflowArtifact]
 
 
 SUITES = ("pytest", "playwright")
@@ -55,16 +55,37 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def load_json(raw: str | bytes) -> object:
-    return json.loads(raw, object_pairs_hook=unique_object)
+# The decoder guarantees string keys. Each consumer validates its nested values.
+_JsonDocument = dict[str, object] | list[object] | str | int | float | bool | None
+
+
+def load_json(raw: str | bytes) -> _JsonDocument:
+    document: _JsonDocument = json.loads(raw, object_pairs_hook=unique_object)
+    return document
+
+
+def _is_record(value: object) -> TypeGuard[Mapping[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_array(value: object) -> TypeGuard[Sequence[object]]:
+    return isinstance(value, list)
+
+
+def _is_rows(value: object) -> TypeGuard[Sequence[Mapping[object, object]]]:
+    return _is_array(value) and all(_is_record(row) for row in value)
 
 
 def durations(value: object) -> dict[str, float]:
-    if not isinstance(value, dict):
+    if not _is_record(value):
         raise ValueError("Expected a test duration map")
     result = {}
     for node, seconds in value.items():
-        if not isinstance(node, str) or not node or type(seconds) not in (int, float):
+        if (
+            not isinstance(node, str)
+            or node == ""
+            or (type(seconds) is not int and type(seconds) is not float)
+        ):
             raise ValueError("Invalid test duration entry")
         try:
             seconds = float(seconds)
@@ -84,33 +105,33 @@ def effective_durations(value: object) -> dict[str, float]:
 
 
 def expected_shards(matrices: object) -> dict[tuple[str, str, int], int]:
-    if not isinstance(matrices, dict) or set(matrices) != set(SUITES):
+    if not _is_record(matrices) or set(matrices) != set(SUITES):
         raise ValueError("Expected both CI suite matrices")
     expected = {}
     for suite in SUITES:
-        if not isinstance(matrices[suite], dict):
+        matrix = matrices[suite]
+        if not _is_record(matrix):
             raise ValueError("Invalid suite matrix")
-        rows = matrices[suite].get("include", [])
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        rows = matrix.get("include", [])
+        if not _is_rows(rows):
             raise ValueError("Invalid matrix rows")
         for system, runner in RUNNERS.items():
             group = [row for row in rows if row.get("os") == system]
-            if not group or len(group) > MAX_SHARDS:
+            if not 1 <= len(group) <= MAX_SHARDS:
                 raise ValueError("Invalid shard count")
             for row in group:
                 shard = row.get("shard")
                 count = row.get("shards")
-                key = (suite, system, shard)
                 if (
                     type(shard) is not int
                     or type(count) is not int
                     or count != len(group)
                     or not 1 <= shard <= count
                     or row.get("runner") != runner
-                    or key in expected
+                    or (suite, system, shard) in expected
                 ):
                     raise ValueError("Invalid shard matrix")
-                expected[key] = count
+                expected[suite, system, shard] = count
         if len(rows) != sum(key[0] == suite for key in expected):
             raise ValueError("Unexpected OS in matrix")
     return expected
@@ -130,10 +151,10 @@ class Run:
             or type(self.attempt) is not int
             or self.attempt < 1
             or not isinstance(self.sha, str)
-            or not re.fullmatch(r"[0-9a-f]{40}", self.sha)
+            or re.fullmatch(r"[0-9a-f]{40}", self.sha) is None
         ):
             raise ValueError("Invalid CI run identity")
-        expected_shards(self.matrices)
+        _ = expected_shards(self.matrices)
 
     def manifest(self, kind: str) -> dict[str, object]:
         return {
@@ -158,7 +179,7 @@ class Run:
 
 def manifest_run(value: object, kind: str | None = None) -> Run:
     if (
-        not isinstance(value, dict)
+        not _is_record(value)
         or type(value.get("schema")) is not int
         or value["schema"] != 1
         or value.get("kind") not in ("input", "complete", "shard")
@@ -166,12 +187,14 @@ def manifest_run(value: object, kind: str | None = None) -> Run:
         or not {"run_id", "attempt", "sha", "matrices"} <= value.keys()
     ):
         raise ValueError("Incompatible timing manifest")
-    return Run(
-        value["run_id"],
-        value["attempt"],
-        value["sha"],
-        value["matrices"],
-    )
+    run_id, attempt, sha = value["run_id"], value["attempt"], value["sha"]
+    if (
+        not isinstance(run_id, int)
+        or not isinstance(attempt, int)
+        or not isinstance(sha, str)
+    ):
+        raise ValueError("Invalid CI run identity")
+    return Run(run_id, attempt, sha, value["matrices"])
 
 
 def read_archive(raw: bytes) -> tuple[dict[str, object], dict[str, dict[str, float]]]:
@@ -192,7 +215,7 @@ def read_archive(raw: bytes) -> tuple[dict[str, object], dict[str, dict[str, flo
             }
     except (zipfile.BadZipFile, UnicodeError, RuntimeError) as error:
         raise ValueError("Invalid timing archive") from error
-    manifest_run(manifest)
+    _ = manifest_run(manifest)
     assert isinstance(manifest, dict)
     return manifest, maps
 
@@ -201,7 +224,7 @@ def read_bundle(
     directory: Path,
 ) -> tuple[dict[str, object], dict[str, dict[str, float]]]:
     manifest = load_json((directory / "manifest.json").read_bytes())
-    manifest_run(manifest)
+    _ = manifest_run(manifest)
     assert isinstance(manifest, dict)
     return manifest, {
         name: durations(load_json((directory / name).read_bytes()))
@@ -211,7 +234,7 @@ def read_bundle(
 
 def write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    _ = path.write_text(
         json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
@@ -227,7 +250,7 @@ def write_bundle(
 
 class GitHub:
     def __init__(self, repository: str):
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) is None:
             raise ValueError("Expected owner/repository")
         self.repository = repository
 
@@ -239,7 +262,7 @@ class GitHub:
             timeout=30,
         ).stdout
 
-    def successful_runs(self) -> list[_WorkflowRun]:
+    def successful_runs(self) -> list[WorkflowRun]:
         page = cast(
             _RunPage,
             load_json(
@@ -250,7 +273,7 @@ class GitHub:
         )
         return page["workflow_runs"]
 
-    def artifacts(self, run_id: int) -> list[_Artifact]:
+    def artifacts(self, run_id: int) -> list[WorkflowArtifact]:
         pages = cast(
             list[_ArtifactPage],
             load_json(
@@ -278,7 +301,7 @@ def prepare(run: Run, directory: Path, github: GitHub) -> int | None:
             ]
             if len(originals) > 1:
                 raise ValueError("Multiple original input artifacts")
-            if originals:
+            if len(originals) == 1:
                 artifact_id = originals[0]["id"]
                 manifest, maps = read_archive(github.download(artifact_id))
                 run.check_input(manifest)
@@ -314,7 +337,7 @@ def prepare(run: Run, directory: Path, github: GitHub) -> int | None:
                     match = re.fullmatch(
                         re.escape(COMPLETE_PREFIX) + r"([1-9][0-9]*)", artifact["name"]
                     )
-                    if match and not artifact["expired"]:
+                    if match is not None and not artifact["expired"]:
                         candidates.append((int(match[1]), artifact["id"]))
                 for attempt, artifact_id in sorted(candidates, reverse=True):
                     try:
@@ -368,7 +391,7 @@ def merge(
     for record in records:
         identity = manifest_run(record, "shard")
         if (
-            not isinstance(record, dict)
+            not _is_record(record)
             or not {"suite", "os", "shard", "shards"} <= record.keys()
         ):
             raise ValueError("Missing timing shard identity")
@@ -392,7 +415,7 @@ def merge(
         seen.add(key)
         values = durations(record.get("durations"))
         target = maps[f"{key[0]}-{key[1]}.json"]
-        if target.keys() & values.keys():
+        if not target.keys().isdisjoint(values):
             raise ValueError("Duplicate test node IDs across timing shards")
         target.update(values)
     if seen != expected.keys():
@@ -405,7 +428,7 @@ def merge(
 
 def output(name: str, value: str | int) -> None:
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as file:
-        file.write(f"{name}={value}\n")
+        _ = file.write(f"{name}={value}\n")
 
 
 class _Arguments(argparse.Namespace):
@@ -414,9 +437,8 @@ class _Arguments(argparse.Namespace):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "start", "record", "merge"))
-    args = _Arguments()
-    parser.parse_args(namespace=args)
+    _ = parser.add_argument("command", choices=("prepare", "start", "record", "merge"))
+    args = parser.parse_args(namespace=_Arguments())
     run = Run(
         int(os.environ["GITHUB_RUN_ID"]),
         int(os.environ["GITHUB_RUN_ATTEMPT"]),
@@ -430,7 +452,7 @@ def main() -> None:
     baseline = root / "baseline"
     if args.command == "prepare":
         original = prepare(run, baseline, GitHub(os.environ["GITHUB_REPOSITORY"]))
-        output("artifact_id", original or "")
+        output("artifact_id", original if original is not None else "")
         return
     input_id = int(os.environ["CI_TIMINGS_INPUT_ID"])
     manifest, maps = read_bundle(baseline)

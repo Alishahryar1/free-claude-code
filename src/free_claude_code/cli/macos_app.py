@@ -32,7 +32,7 @@ def runtime_settings() -> tuple[dict[str, str], str]:
         )
     version = platform.python_version()
     requirement = metadata("free-claude-code")["Requires-Python"]
-    if not requirement or version not in SpecifierSet(requirement):
+    if requirement == "" or version not in SpecifierSet(requirement):
         raise ValueError(
             "The installed Python version does not match Free Claude Code."
         )
@@ -94,10 +94,10 @@ def install() -> Path:
         resources.mkdir(parents=True)
         (contents / "MacOS").mkdir()
         executable = contents / "MacOS/fcc-desktop"
-        executable.write_bytes(template)
+        _ = executable.write_bytes(template)
         executable.chmod(0o755)
         export_app_icon(resources / "AppIcon.icns")
-        (resources / OWNER_FILE).write_text(BUNDLE_ID + "\n", encoding="utf-8")
+        _ = (resources / OWNER_FILE).write_text(BUNDLE_ID + "\n", encoding="utf-8")
         with (resources / "runtime.plist").open("wb") as stream:
             plistlib.dump(settings, stream)
         with (contents / "Info.plist").open("wb") as stream:
@@ -114,19 +114,19 @@ def install() -> Path:
                 },
                 stream,
             )
-        subprocess.run(
+        _ = subprocess.run(
             ["/usr/bin/codesign", "--force", "--sign", "-", str(staged)], check=True
         )
-        subprocess.run(
+        _ = subprocess.run(
             ["/usr/bin/codesign", "--verify", "--strict", str(staged)], check=True
         )
         if app.exists():
-            app.rename(backup)
+            _ = app.rename(backup)
         try:
-            staged.rename(app)
+            _ = staged.rename(app)
         except OSError:
             if backup.exists():
-                backup.rename(app)
+                _ = backup.rename(app)
             raise
         published = True
     finally:

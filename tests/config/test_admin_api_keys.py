@@ -20,16 +20,23 @@ from tests.wire_payload import (
 
 
 @pytest.fixture
-def service(monkeypatch: pytest.MonkeyPatch):
+def store(monkeypatch: pytest.MonkeyPatch) -> ManagedConfigStore:
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.credential_env:
+        if descriptor.credential_env not in (None, ""):
             monkeypatch.delenv(descriptor.credential_env, raising=False)
-    store = ManagedConfigStore()
-    store.initialize()
+    config = ManagedConfigStore()
+    config.initialize()
+    return config
+
+
+@pytest.fixture
+def service(store: ManagedConfigStore) -> ConfigurationService:
     return ConfigurationService(store)
 
 
-async def key_edit(service: ConfigurationService, key: str, entries: list[JsonObject]):
+async def key_edit(
+    service: ConfigurationService, key: str, entries: list[JsonObject]
+) -> JsonObject:
     public = await service.admin_config()
     field = next(
         item
@@ -42,31 +49,32 @@ async def key_edit(service: ConfigurationService, key: str, entries: list[JsonOb
     }
 
 
-async def save_keys(service: ConfigurationService, values: list[str]):
+async def save_keys(
+    service: ConfigurationService, store: ManagedConfigStore, values: list[str]
+) -> None:
     edit = await key_edit(
         service, "OPENAI_API_KEY", [{"value": value} for value in values]
     )
-    prepared = await service.prepare(
-        {"OPENAI_API_KEY": edit}, service._store.read().settings
-    )
+    prepared = await service.prepare({"OPENAI_API_KEY": edit}, store.read().settings)
     assert prepared.valid
     await service.commit(prepared)
-    assert "private-first" not in repr(service._store.read())
+    assert "private-first" not in repr(store.read())
 
 
 @pytest.mark.asyncio
 async def test_reorder_replace_and_clear_masked_keys_round_trip(
     service: ConfigurationService,
+    store: ManagedConfigStore,
 ) -> None:
-    await save_keys(service, ["private-first", "private-second", "private-third"])
+    await save_keys(
+        service, store, ["private-first", "private-second", "private-third"]
+    )
     edit = await key_edit(
         service,
         "OPENAI_API_KEY",
         [{"retain": 2}, {"value": "replacement"}, {"retain": 0}],
     )
-    prepared = await service.prepare(
-        {"OPENAI_API_KEY": edit}, service._store.read().settings
-    )
+    prepared = await service.prepare({"OPENAI_API_KEY": edit}, store.read().settings)
     assert prepared.valid
     assert require_present(prepared.settings).providers["openai_api"].api_keys == tuple(
         map(SecretStr, ("private-third", "replacement", "private-first"))
@@ -77,55 +85,54 @@ async def test_reorder_replace_and_clear_masked_keys_round_trip(
     assert "private-third" not in json.dumps(public)
     assert "replacement" not in json.dumps(public)
     edit = await key_edit(service, "OPENAI_API_KEY", [])
-    prepared = await service.prepare(
-        {"OPENAI_API_KEY": edit}, service._store.read().settings
-    )
+    prepared = await service.prepare({"OPENAI_API_KEY": edit}, store.read().settings)
     assert prepared.valid
     await service.commit(prepared)
-    assert service._store.read().settings.providers["openai_api"].api_keys == ()
-    assert "OPENAI_API_KEY" not in service._store.read().managed
+    assert store.read().settings.providers["openai_api"].api_keys == ()
+    assert "OPENAI_API_KEY" not in store.read().managed
 
 
 @pytest.mark.asyncio
 async def test_stale_masked_reference_cannot_replace_another_saved_key(
     service: ConfigurationService,
+    store: ManagedConfigStore,
 ) -> None:
-    await save_keys(service, ["one", "two"])
+    await save_keys(service, store, ["one", "two"])
     stale = await key_edit(service, "OPENAI_API_KEY", [{"retain": 1}])
-    await save_keys(service, ["new-one", "new-two"])
-    before = service._store.path.read_bytes()
+    await save_keys(service, store, ["new-one", "new-two"])
+    before = store.path.read_bytes()
     with pytest.raises(ValueError, match="changed"):
-        await service.prepare({"OPENAI_API_KEY": stale}, service._store.read().settings)
-    assert service._store.path.read_bytes() == before
+        await service.prepare({"OPENAI_API_KEY": stale}, store.read().settings)
+    assert store.path.read_bytes() == before
 
 
 @pytest.mark.asyncio
 async def test_references_are_bound_to_owner_and_server_lifetime(
     service: ConfigurationService,
+    store: ManagedConfigStore,
 ) -> None:
     edit = await key_edit(service, "OPENAI_API_KEY", [{"value": "one"}])
     with pytest.raises(ValueError, match="changed"):
-        await service.prepare({"GROQ_API_KEY": edit}, service._store.read().settings)
-    replacement_service = ConfigurationService(service._store)
+        await service.prepare({"GROQ_API_KEY": edit}, store.read().settings)
+    replacement_service = ConfigurationService(store)
     with pytest.raises(ValueError, match="changed"):
         await replacement_service.prepare(
-            {"OPENAI_API_KEY": edit}, service._store.read().settings
+            {"OPENAI_API_KEY": edit}, store.read().settings
         )
 
 
 @pytest.mark.asyncio
 async def test_duplicate_retained_and_new_keys_highlights_both_rows(
     service: ConfigurationService,
+    store: ManagedConfigStore,
 ) -> None:
-    await save_keys(service, ["private-first"])
+    await save_keys(service, store, ["private-first"])
     edit = await key_edit(
         service,
         "OPENAI_API_KEY",
         [{"retain": 0}, {"value": " private-first "}, {"value": " "}],
     )
-    prepared = await service.prepare(
-        {"OPENAI_API_KEY": edit}, service._store.read().settings
-    )
+    prepared = await service.prepare({"OPENAI_API_KEY": edit}, store.read().settings)
     assert not prepared.valid
     response = prepared.applied_response()
     assert {
@@ -147,14 +154,12 @@ async def test_duplicate_retained_and_new_keys_highlights_both_rows(
     ],
 )
 async def test_invalid_entries_do_not_change_managed_credentials(
-    service: ConfigurationService, entry: JsonObject
+    service: ConfigurationService, store: ManagedConfigStore, entry: JsonObject
 ) -> None:
-    await save_keys(service, ["one"])
+    await save_keys(service, store, ["one"])
     edit = await key_edit(service, "OPENAI_API_KEY", [entry])
-    before = service._store.path.read_bytes()
-    prepared = await service.prepare(
-        {"OPENAI_API_KEY": edit}, service._store.read().settings
-    )
+    before = store.path.read_bytes()
+    prepared = await service.prepare({"OPENAI_API_KEY": edit}, store.read().settings)
     assert not prepared.valid
     assert (
         object_payload(
@@ -162,17 +167,19 @@ async def test_invalid_entries_do_not_change_managed_credentials(
         )["index"]
         == 0
     )
-    assert service._store.path.read_bytes() == before
+    assert store.path.read_bytes() == before
 
 
 @pytest.mark.asyncio
 async def test_locked_lists_allow_check_submission_but_reject_mutation(
-    service: ConfigurationService, monkeypatch: pytest.MonkeyPatch
+    service: ConfigurationService,
+    store: ManagedConfigStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", '["one","two"]')
     edit = await key_edit(service, "OPENAI_API_KEY", [{"retain": 0}, {"retain": 1}])
     prepared = await service.prepare(
-        {"OPENAI_API_KEY": edit, "PORT": "8123"}, service._store.read().settings
+        {"OPENAI_API_KEY": edit, "PORT": "8123"}, store.read().settings
     )
     assert prepared.valid
     assert "OPENAI_API_KEY" not in prepared.target_values
@@ -180,45 +187,45 @@ async def test_locked_lists_allow_check_submission_but_reject_mutation(
         SecretStr("one"),
         SecretStr("two"),
     )
-    edit["entries"].reverse()
-    rejected = await service.prepare(
-        {"OPENAI_API_KEY": edit}, service._store.read().settings
-    )
+    array_payload(edit["entries"]).reverse()
+    rejected = await service.prepare({"OPENAI_API_KEY": edit}, store.read().settings)
     assert not rejected.valid
 
 
 @pytest.mark.asyncio
 async def test_commit_rejects_other_prepared_write_and_preserves_newer_settings(
     service: ConfigurationService,
+    store: ManagedConfigStore,
 ) -> None:
-    active = service._store.read().settings
+    active = store.read().settings
     first = await service.prepare({"PORT": "8123"}, active)
     second = await service.prepare({"HOST": "localhost"}, active)
     await service.commit(first)
     with pytest.raises(ValueError, match="changed"):
         await service.commit(second)
-    assert service._store.read().settings.port == 8123
+    assert store.read().settings.port == 8123
 
 
 @pytest.mark.asyncio
 async def test_commit_rejects_changed_process_ownership(
-    service: ConfigurationService, monkeypatch: pytest.MonkeyPatch
+    service: ConfigurationService,
+    store: ManagedConfigStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    await save_keys(service, ["managed"])
+    await save_keys(service, store, ["managed"])
     edit = await key_edit(service, "OPENAI_API_KEY", [{"value": "replacement"}])
-    prepared = await service.prepare(
-        {"OPENAI_API_KEY": edit}, service._store.read().settings
-    )
-    before = service._store.path.read_bytes()
+    prepared = await service.prepare({"OPENAI_API_KEY": edit}, store.read().settings)
+    before = store.path.read_bytes()
     monkeypatch.setenv("OPENAI_API_KEY", "process")
     with pytest.raises(ValueError, match="changed"):
         await service.commit(prepared)
-    assert service._store.path.read_bytes() == before
+    assert store.path.read_bytes() == before
 
 
 @pytest.mark.asyncio
 async def test_custom_list_uses_same_masked_protocol(
     service: ConfigurationService,
+    store: ManagedConfigStore,
 ) -> None:
     mutation = CustomProviderMutation(
         action="create",
@@ -231,7 +238,7 @@ async def test_custom_list_uses_same_masked_protocol(
             },
         },
     )
-    prepared = await service.prepare({}, service._store.read().settings, mutation)
+    prepared = await service.prepare({}, store.read().settings, mutation)
     assert prepared.valid
     await service.commit(prepared)
     public = await service.admin_config()
@@ -243,7 +250,7 @@ async def test_custom_list_uses_same_masked_protocol(
     }
     prepared = await service.prepare(
         {},
-        service._store.read().settings,
+        store.read().settings,
         CustomProviderMutation(
             action="update",
             provider_id=string_payload(object_payload(definition)["provider_id"]),
@@ -262,18 +269,18 @@ async def test_custom_list_uses_same_masked_protocol(
     "device,key", [("nvidia_nim", "NVIDIA_NIM_API_KEY"), ("cpu", "HUGGINGFACE_API_KEY")]
 )
 async def test_voice_restart_uses_first_key_and_ignores_tail_edits(
-    service: ConfigurationService, device: str, key: str
+    service: ConfigurationService, store: ManagedConfigStore, device: str, key: str
 ) -> None:
     edit = await key_edit(
         service, key, [{"value": "voice-first"}, {"value": "voice-tail"}]
     )
     prepared = await service.prepare(
         {key: edit, "VOICE_NOTE_ENABLED": "true", "WHISPER_DEVICE": device},
-        service._store.read().settings,
+        store.read().settings,
     )
     assert prepared.valid
     await service.commit(prepared)
-    active = service._store.read().settings
+    active = store.read().settings
     edit = await key_edit(service, key, [{"retain": 0}, {"value": "new-tail"}])
     prepared = await service.prepare({key: edit}, active)
     assert prepared.valid and key not in prepared.pending_fields

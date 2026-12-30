@@ -1,10 +1,7 @@
 """Tests for the Lightning AI Model APIs OpenAI-chat provider profile."""
 
-from unittest.mock import AsyncMock
-
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -15,13 +12,16 @@ from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
-from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
 from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -66,9 +66,9 @@ def _catalog_model(
     *,
     context_length: int | None = None,
     max_tokens: int | None = None,
-    input_modalities: object = ("text",),
-) -> dict[str, object]:
-    model: dict[str, object] = {"id": model_id}
+    input_modalities: tuple[str, ...] | None = ("text",),
+) -> JsonObject:
+    model: JsonObject = {"id": model_id}
     if input_modalities is not None:
         model["architecture"] = {"input_modalities": input_modalities}
     if context_length is not None:
@@ -82,9 +82,12 @@ def test_constructs_standard_openai_chat_provider(
     lightning_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(lightning_provider, OpenAIChatProvider)
-    assert lightning_provider._provider_name == "LIGHTNING"
-    assert lightning_provider._api_key == "test-lightning-key"
-    assert lightning_provider._base_url == LIGHTNING_DEFAULT_BASE
+    assert lightning_provider.profile.provider_name == "LIGHTNING"
+    assert_chat_client(
+        lightning_provider,
+        api_key="test-lightning-key",
+        base_url=LIGHTNING_DEFAULT_BASE,
+    )
 
 
 @pytest.mark.parametrize(
@@ -100,7 +103,7 @@ def test_encodes_documented_reasoning_effort_and_standard_request_fields(
     reasoning: ReasoningPolicy,
     expected_reasoning_effort: str | None,
 ) -> None:
-    body = lightning_provider._chat._build_request_body(_request(), reasoning=reasoning)
+    body = messages_chat_body(lightning_provider, _request(), reasoning=reasoning)
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
     assert body["model"] == _MODEL
@@ -135,35 +138,27 @@ def test_reasoning_uses_lightning_documented_effort_vocabulary(
     policy: ReasoningPolicy,
     expected: str,
 ) -> None:
-    body = lightning_provider._chat._build_request_body(_request(), reasoning=policy)
+    body = messages_chat_body(lightning_provider, _request(), reasoning=policy)
 
     assert body["reasoning_effort"] == expected
 
 
 @pytest.mark.asyncio
 async def test_extracts_catalog_metadata(
-    monkeypatch: pytest.MonkeyPatch,
     lightning_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        lightning_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value={
-                "data": [
-                    _catalog_model(
-                        "openai/gpt-5-mini",
-                        context_length=400_000,
-                        max_tokens=128_000,
-                        input_modalities=("text", "image"),
-                    ),
-                    _catalog_model("bare-model", input_modalities=None),
-                ]
-            }
-        ),
-    )
-
-    model_infos = await lightning_provider.list_model_infos()
+    payload: JsonObject = {
+        "data": [
+            _catalog_model(
+                "openai/gpt-5-mini",
+                context_length=400000,
+                max_tokens=128000,
+                input_modalities=("text", "image"),
+            ),
+            _catalog_model("bare-model", input_modalities=None),
+        ]
+    }
+    model_infos = await list_standard_models(lightning_provider, payload)
 
     assert model_infos == frozenset(
         {
@@ -182,31 +177,20 @@ async def test_extracts_catalog_metadata(
 
 @pytest.mark.asyncio
 async def test_rejects_catalog_item_without_model_id(
-    monkeypatch: pytest.MonkeyPatch,
     lightning_provider: OpenAIChatProvider,
 ) -> None:
     item = _catalog_model()
-    item.pop("id")
-    monkeypatch.setattr(
-        lightning_provider._client.models,
-        "list",
-        AsyncMock(return_value={"data": [item]}),
-    )
-
+    del item["id"]
+    payload: JsonObject = {"data": [item]}
     with pytest.raises(ModelListResponseError, match="include id"):
-        await lightning_provider.list_model_infos()
+        await list_standard_models(lightning_provider, payload)
 
 
 @pytest.mark.asyncio
-async def test_empty_catalog_rejected(
-    monkeypatch: pytest.MonkeyPatch, lightning_provider: OpenAIChatProvider
-) -> None:
-    monkeypatch.setattr(
-        lightning_provider._client.models, "list", AsyncMock(return_value={"data": []})
-    )
-
+async def test_empty_catalog_rejected(lightning_provider: OpenAIChatProvider) -> None:
+    payload: JsonObject = {"data": []}
     with pytest.raises(ModelListResponseError, match="did not include any model ids"):
-        await lightning_provider.list_model_infos()
+        await list_standard_models(lightning_provider, payload)
 
 
 @pytest.mark.asyncio
@@ -216,32 +200,19 @@ async def test_empty_catalog_rejected(
 async def test_model_catalog_uses_documented_url_and_bearer_auth(
     content_type: str,
 ) -> None:
-    requests: list[httpx2.Request] = []
+    provider = profiled_provider(
+        "lightning",
+        make_provider_config(
+            api_key="wire-lightning-key", base_url=LIGHTNING_DEFAULT_BASE
+        ),
+    )
+    response = httpx2.Response(
+        200,
+        headers={"content-type": content_type},
+        json={"data": [_catalog_model()]},
+    )
 
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            headers={"content-type": content_type},
-            json={"data": [_catalog_model()]},
-        )
-
-    async with AsyncOpenAI(
-        api_key="wire-lightning-key",
-        base_url=LIGHTNING_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
-    ) as client:
-        lightning_provider = OpenAIChatProvider(
-            make_provider_config(
-                api_key="wire-lightning-key",
-                base_url=LIGHTNING_DEFAULT_BASE,
-            ),
-            profile=OPENAI_CHAT_PROFILES["lightning"],
-            admission=immediate_admission(provider_name="lightning"),
-            client=client,
-        )
-        model_infos = await lightning_provider.list_model_infos()
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -251,6 +222,5 @@ async def test_model_catalog_uses_documented_url_and_bearer_auth(
             )
         }
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://lightning.ai/api/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-lightning-key"
+    assert str(response.request.url) == "https://lightning.ai/api/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-lightning-key"

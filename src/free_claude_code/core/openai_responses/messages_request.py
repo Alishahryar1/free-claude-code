@@ -1,7 +1,7 @@
 """Direct Responses-to-Messages conversion with explicit replay and tool identity."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, cast
@@ -65,14 +65,14 @@ def _fields(value: Mapping[str, JsonValue], allowed: set[str], context: str) -> 
     unsupported = sorted(
         key for key, item in value.items() if key not in allowed and item is not None
     )
-    if unsupported:
+    if len(unsupported) > 0:
         raise ResponsesConversionError(
             f"{context} cannot represent field(s): {', '.join(unsupported)}."
         )
 
 
 def _string(value: JsonValue, context: str, *, empty: bool = False) -> str:
-    if not isinstance(value, str) or (not empty and not value.strip()):
+    if not isinstance(value, str) or (not empty and value.strip() == ""):
         raise ResponsesConversionError(
             f"{context} must be a {'string' if empty else 'nonempty string'}."
         )
@@ -124,11 +124,11 @@ def _arguments(value: JsonValue) -> JsonObject:
 
 
 class _ToolScope:
-    def __init__(self, tools: list[JsonObject] | None, items: list[JsonValue]) -> None:
+    def __init__(self, tools: Sequence[JsonObject], items: Sequence[JsonValue]) -> None:
         self._flat: dict[str, ResponsesToolIdentity] = {}
         self._declared: set[ResponsesToolIdentity] = set()
         definitions: list[tuple[ResponsesToolIdentity, JsonObject]] = []
-        for tool in tools or ():
+        for tool in tools:
             if tool.get("type") == "namespace":
                 _fields(tool, {"type", "name", "description", "tools"}, "Namespace")
                 namespace = _string(tool.get("name"), "namespace.name")
@@ -146,7 +146,7 @@ class _ToolScope:
                             "Namespace tool must be an object."
                         )
                     identity, body = self._definition(child, namespace)
-                    if description:
+                    if description not in (None, ""):
                         own = body.get("description", "")
                         body["description"] = (
                             f"Namespace {namespace}: {description}\n\n{own}".rstrip()
@@ -263,16 +263,21 @@ class _ToolScope:
                 choice = {"type": "tool", "name": self.alias(identity)}
             else:
                 raise ResponsesConversionError("Unsupported Responses tool choice.")
-        if choice is not None and choice["type"] in {"any", "tool"} and not self.tools:
+        if (
+            choice is not None
+            and choice["type"] in {"any", "tool"}
+            and len(self.tools) == 0
+        ):
             raise ResponsesConversionError(
                 "Forced tool choice requires declared tools."
             )
         if (
             parallel is False
-            and self.tools
+            and len(self.tools) > 0
             and (choice is None or choice["type"] != "none")
         ):
-            choice = choice or {"type": "auto"}
+            if choice is None:
+                choice = {"type": "auto"}
             choice["disable_parallel_tool_use"] = True
         return choice
 
@@ -290,7 +295,7 @@ def _image(value: Mapping[str, JsonValue]) -> JsonObject:
     url = _string(value.get("image_url"), "input_image.image_url")
     if url.lower().startswith("data:"):
         prefix, separator, data = url.partition(";base64,")
-        if not separator:
+        if separator == "":
             raise ResponsesConversionError(
                 "Image data URL must contain base64 content."
             )
@@ -303,7 +308,7 @@ def _image(value: Mapping[str, JsonValue]) -> JsonObject:
         source["media_type"] = prefix[5:].lower()
     else:
         parsed = urlsplit(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        if parsed.scheme not in {"http", "https"} or parsed.hostname in (None, ""):
             raise ResponsesConversionError("Image URL must use HTTP or HTTPS.")
         source = {"type": "url", "url": url}
     return {"type": "image", "source": source}
@@ -312,7 +317,7 @@ def _image(value: Mapping[str, JsonValue]) -> JsonObject:
 def _content(value: JsonValue, *, images: bool, empty: bool = False) -> list[JsonValue]:
     if isinstance(value, str):
         text = _string(value, "content", empty=empty)
-        return [{"type": "text", "text": text}] if text else []
+        return [{"type": "text", "text": text}] if text != "" else []
     if not isinstance(value, list):
         raise ResponsesConversionError(
             "Message content must be text or a list of supported blocks."
@@ -324,12 +329,12 @@ def _content(value: JsonValue, *, images: bool, empty: bool = False) -> list[Jso
         kind = item.get("type")
         if kind in ("input_text", "output_text", "text"):
             _fields(item, {"type", "text", "annotations", "logprobs"}, "Text block")
-            if item.get("annotations") or item.get("logprobs"):
+            if bool(item.get("annotations")) or bool(item.get("logprobs")):
                 raise ResponsesConversionError(
                     "Messages history cannot represent text annotations or logprobs."
                 )
             text = _string(item.get("text"), "content.text", empty=empty)
-            if text:
+            if text != "":
                 blocks.append({"type": "text", "text": text})
         elif kind == "input_image" and images:
             blocks.append(_image(item))
@@ -356,21 +361,21 @@ class _MessagesInput:
         *,
         result: bool = False,
     ) -> None:
-        if self._assistant_fragment and role == "assistant" and not parts:
+        if self._assistant_fragment and role == "assistant" and len(parts) == 0:
             return
         if (
-            self._pending
+            len(self._pending) > 0
             and not result
             and (
                 role == "user"
-                or not self.messages
+                or len(self.messages) == 0
                 or self.messages[-1]["role"] != "assistant"
             )
         ):
             raise ResponsesConversionError(
                 "Tool results must immediately follow their assistant call group."
             )
-        if self.messages and self.messages[-1]["role"] == role:
+        if len(self.messages) > 0 and self.messages[-1]["role"] == role:
             content = self.messages[-1]["content"]
             if not isinstance(content, list):
                 raise AssertionError("Native content must be a list.")
@@ -391,7 +396,7 @@ class _MessagesInput:
             _fields(value, {"type", "role", "content", "id", "status"}, "Message")
             role = value.get("role", "user")
             if role in ("system", "developer"):
-                if self.messages:
+                if len(self.messages) > 0:
                     raise ResponsesConversionError(
                         "Messages upstream supports only leading system/developer input."
                     )
@@ -409,7 +414,7 @@ class _MessagesInput:
                 raise ResponsesConversionError("Unsupported Responses message role.")
             return
         if kind == "reasoning":
-            if blocks := responses_reasoning_blocks(value):
+            if len(blocks := responses_reasoning_blocks(value)) > 0:
                 self._append("assistant", blocks)
             return
         if kind in ("function_call", "custom_tool_call"):
@@ -491,7 +496,7 @@ class _MessagesInput:
             "tool_use_id": call_id,
         }
         content = _content(value.get("output"), images=True, empty=True)
-        if content:
+        if len(content) > 0:
             block["content"] = content
         if value.get("is_error") is not None:
             if not isinstance(value["is_error"], bool):
@@ -503,15 +508,15 @@ class _MessagesInput:
         self._pending.remove(call_id)
 
     def finish(self) -> None:
-        if self._pending:
+        if len(self._pending) > 0:
             raise ResponsesConversionError(
                 "Responses history has unresolved tool calls."
             )
 
 
-def build_responses_messages_suffix(items: list[JsonValue]) -> list[JsonObject]:
+def build_responses_messages_suffix(items: Sequence[JsonValue]) -> list[JsonObject]:
     """Convert delivered assistant fragments, which may contain only a summary."""
-    builder = _MessagesInput(_ToolScope(None, items), assistant_fragment=True)
+    builder = _MessagesInput(_ToolScope((), items), assistant_fragment=True)
     for item in items:
         builder.add(item)
     builder.finish()
@@ -605,21 +610,21 @@ def build_responses_messages_request(
                 "Messages upstream supports only automatic reasoning summaries."
             )
     items = _items(request.input)
-    scope = _ToolScope(request.tools, items)
+    scope = _ToolScope(request.listed_tools, items)
     builder = _MessagesInput(scope)
     if request.instructions is not None:
         builder.system.append({"type": "text", "text": request.instructions})
     for item in items:
         builder.add(item)
     builder.finish()
-    if not builder.messages:
+    if len(builder.messages) == 0:
         raise ResponsesConversionError(
             "Messages upstream requires conversational input."
         )
     body: JsonObject = {"messages": builder.messages}
-    if builder.system:
+    if len(builder.system) > 0:
         body["system"] = builder.system
-    if scope.tools:
+    if len(scope.tools) > 0:
         body["tools"] = scope.tools
     choice = scope.choice(request.tool_choice, request.parallel_tool_calls)
     if choice is not None:

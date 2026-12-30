@@ -1,23 +1,34 @@
 """Provider-specific Chat adaptation, independent of HTTP resource ownership."""
 
-from collections.abc import AsyncIterator, Iterator, Mapping
-from typing import Any
+from collections.abc import AsyncIterator, Iterable, Mapping
+from dataclasses import replace
 
 from openai.types.chat import ChatCompletionChunk
 
+from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.usage import anthropic_input_usage_fields
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.openai_responses import (
+    OpenAIResponsesRequest,
+    ResponsesChatRequest,
+    ResponsesConversionError,
+    build_responses_chat_request,
+)
+from free_claude_code.core.openai_tool_names import encode_openai_chat_tool_names
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningPolicy,
 )
+from free_claude_code.providers.history_replay import validate_history
 from free_claude_code.providers.request_correction import Proposal
 
 from .media_support import is_media_rejection
 from .profiles import OpenAIChatProfile
 from .request_policy import (
+    apply_openai_chat_body_policy,
     build_openai_chat_request_body,
 )
 from .stream_output import (
@@ -33,14 +44,18 @@ class OpenAIChatBehavior:
     """Default Chat behavior; exceptional providers override only their quirks."""
 
     def __init__(self, profile: OpenAIChatProfile) -> None:
-        self.profile = profile
+        self._profile = profile
+
+    @property
+    def profile(self) -> OpenAIChatProfile:
+        return self._profile
 
     def build_messages_body(
         self,
         request: MessagesRequest,
         *,
         reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Build a provider request from the immutable profile."""
         body = build_openai_chat_request_body(
             request,
@@ -50,6 +65,31 @@ class OpenAIChatBehavior:
             structured_reasoning_details=self.profile.structured_reasoning_details,
         )
         return self.finalize_chat_body(body, reasoning=reasoning)
+
+    def build_responses_body(
+        self,
+        request: OpenAIResponsesRequest,
+        *,
+        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
+    ) -> ResponsesChatRequest:
+        """Build a Chat body directly from Responses ingress."""
+        validate_history(request.model_dump(mode="json"))
+        try:
+            translated = build_responses_chat_request(
+                request,
+                reasoning_replay=self.profile.request_policy.reasoning_replay,
+                structured_reasoning_details=(
+                    self.profile.structured_reasoning_details
+                ),
+            )
+        except ResponsesConversionError as exc:
+            raise InvalidRequestError(str(exc)) from exc
+        body = translated.body
+        apply_openai_chat_body_policy(body, self.profile.request_policy)
+        self.profile.apply_reasoning_to_body(body, reasoning)
+        body = self.finalize_chat_body(body, reasoning=reasoning)
+        encode_openai_chat_tool_names(body, translated.tool_names)
+        return replace(translated, body=body)
 
     @property
     def reasoning_off_fields(self) -> tuple[tuple[str, ...], ...]:
@@ -62,28 +102,30 @@ class OpenAIChatBehavior:
 
     def finalize_chat_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
         reasoning: ReasoningPolicy,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Apply provider behavior that is independent of client protocol."""
         return body
 
     def prepare_history_body(
-        self, body: dict[str, Any], origin: ReplayOrigin
-    ) -> dict[str, Any]:
+        self, body: JsonObject, origin: ReplayOrigin
+    ) -> JsonObject:
         """Apply provider metadata after connection-scoped history projection."""
         return body
 
     def extra_reasoning_events(
-        self, delta: object, output: ChatStreamOutput, *, output_reasoning: bool
-    ) -> Iterator[str]:
+        self,
+        delta: Mapping[str, JsonValue],
+        output: ChatStreamOutput,
+        *,
+        output_reasoning: bool,
+    ) -> Iterable[str]:
         """Hook for provider-specific reasoning."""
-        return iter(())
+        return ()
 
-    def retry_request_body(
-        self, error: Exception, body: dict[str, Any]
-    ) -> Proposal | None:
+    def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         """Return a corrected request for one retry, or None."""
         return None
 
@@ -99,7 +141,7 @@ class OpenAIChatBehavior:
         """Return provider-specific failure semantics, or defer to shared policy."""
         return None
 
-    def prepare_create_body(self, body: dict[str, Any]) -> dict[str, Any]:
+    def prepare_create_body(self, body: JsonObject) -> JsonObject:
         """Return the body passed to the upstream OpenAI-compatible client."""
         return body
 
@@ -116,11 +158,11 @@ class OpenAIChatBehavior:
         return chunk
 
     def record_tool_call_extra_content(
-        self, tool_call_id: str, extra_content: dict[str, Any], *, origin: ReplayOrigin
+        self, tool_call_id: str, extra_content: JsonObject, *, origin: ReplayOrigin
     ) -> None:
         """Hook for providers that must replay OpenAI tool-call metadata later."""
 
-    def tool_argument_aliases(self, body: dict[str, Any]) -> dict[str, dict[str, str]]:
+    def tool_argument_aliases(self, body: JsonObject) -> dict[str, dict[str, str]]:
         """Return provider-specific per-tool argument aliases for this request."""
         return {}
 
@@ -149,7 +191,7 @@ class OpenAIChatBehavior:
         )
 
     def retry_after_standard_corrections(
-        self, error: Exception, body: dict[str, Any]
+        self, error: Exception, body: JsonObject
     ) -> Proposal | None:
         """Offer one provider correction after the standard correction sequence."""
         return None

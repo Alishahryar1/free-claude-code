@@ -26,7 +26,16 @@ def estimate_gemini_input_tokens(request: GeminiRequest) -> int:
                     json.dumps(part.function_response.response)[:1_000_000]
                 )
     for tool in request.tools:
-        total += estimate_text_tokens(
-            json.dumps(tool.model_dump(mode="json"))[:1_000_000]
+        # Only Chat upstreams use this estimate, and they never receive the
+        # schemas describing a function's return value.
+        declared = tool.model_dump(
+            mode="json",
+            exclude_unset=True,
+            exclude={
+                "function_declarations": {
+                    "__all__": {"response", "response_json_schema"}
+                }
+            },
         )
+        total += estimate_text_tokens(json.dumps(declared)[:1_000_000])
     return total

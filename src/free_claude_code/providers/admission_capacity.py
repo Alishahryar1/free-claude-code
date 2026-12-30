@@ -36,7 +36,7 @@ class ProviderCapacityLimiter:
             now = time.monotonic()
             limits = self._limits
             cutoff = now - limits.rate_window
-            while self._admission_times and self._admission_times[0] <= cutoff:
+            while len(self._admission_times) > 0 and self._admission_times[0] <= cutoff:
                 self._last_discarded_at = self._admission_times.popleft()
 
             ready_at = now

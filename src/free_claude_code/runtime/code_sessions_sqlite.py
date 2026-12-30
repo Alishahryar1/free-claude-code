@@ -80,7 +80,7 @@ def _insert(connection: sqlite3.Connection, table: str, record: Record) -> None:
     connection.execute(
         f"INSERT INTO {table} ({','.join(values)}) VALUES ({','.join('?' for _ in values)})",
         tuple(values.values()),
-    )
+    ).close()
 
 
 def _update(
@@ -140,7 +140,7 @@ def _latest_run(connection: sqlite3.Connection, session_id: str) -> CodeRun | No
         "SELECT * FROM code_runs WHERE session_id = ? ORDER BY ordinal DESC LIMIT 1",
         (session_id,),
     ).fetchone()
-    return _record(CodeRun, row) if row else None
+    return _record(CodeRun, row) if row is not None else None
 
 
 def _active_prompts(
@@ -164,7 +164,7 @@ def _item_page(
 ) -> CodeItemPage:
     parameters: list[object] = [session_id]
     query = "SELECT i.*, r.ordinal AS run_ordinal FROM code_items i JOIN code_runs r ON (r.session_id, r.id) = (i.session_id, i.run_id) WHERE i.session_id = ?"
-    if before:
+    if before is not None:
         query += " AND (r.ordinal, i.sequence) < (?, ?)"
         parameters.extend(before)
     query += " ORDER BY r.ordinal DESC, i.sequence DESC"
@@ -176,13 +176,15 @@ def _item_page(
     items = tuple(_record(CodeItem, row) for row in reversed(selected))
     runs = _by_ids(connection, CodeRun, session_id, [item.run_id for item in items])
     last = (
-        selected[-1] if selected and limit is not None and len(rows) > limit else None
+        selected[-1]
+        if len(selected) > 0 and limit is not None and len(rows) > limit
+        else None
     )
     return CodeItemPage(
         items,
         tuple(sorted(runs, key=lambda run: run.ordinal)),
         (required_column(last, "run_ordinal", int), items[0].sequence)
-        if last
+        if last is not None
         else None,
     )
 
@@ -194,11 +196,13 @@ def _idle(connection: sqlite3.Connection, session_id: str) -> None:
             "SELECT 1 FROM code_runs WHERE session_id = ? AND status IN ('preparing','running','stopping')",
             (session_id,),
         ).fetchone()
+        is not None
         or query_rows(
             connection,
             "SELECT 1 FROM code_prompts WHERE session_id = ? AND status IN ('pending','answering')",
             (session_id,),
         ).fetchone()
+        is not None
     ):
         raise CodeConflictError("This session is busy. Your draft has been kept.")
 
@@ -298,7 +302,7 @@ def _write_run(connection: sqlite3.Connection, run: CodeRun) -> None:
         "mode",
         "created_at",
     ):
-        values.pop(key)
+        del values[key]
     _update(
         connection,
         "code_runs",
@@ -332,7 +336,7 @@ def _write_item(connection: sqlite3.Connection, item: CodeItem) -> None:
         raise CodeConflictError("This transcript entry belongs to different work.")
     values = _values(item)
     for key in ("id", "session_id", "run_id", "sequence"):
-        values.pop(key)
+        del values[key]
     _update(
         connection,
         "code_items",
@@ -379,7 +383,7 @@ def _write_prompt(connection: sqlite3.Connection, prompt: CodePrompt) -> None:
         raise CodeConflictError("This native prompt is no longer active.")
     values = _values(prompt)
     for key in ("id", "session_id"):
-        values.pop(key)
+        del values[key]
     _update(
         connection,
         "code_prompts",
@@ -443,23 +447,26 @@ class SQLiteCodeStore:
                 now_ms(),
                 "FCC restarted before this turn finished. Its input was not resent.",
             ),
-        )
+        ).close()
         connection.execute(
             "UPDATE code_prompts SET status = 'expired' WHERE status IN ('pending','answering')"
-        )
+        ).close()
 
     async def create(self, session: CodeSession) -> CodeSession:
         def operation(connection: sqlite3.Connection) -> CodeSession:
-            if query_rows(
-                connection, "SELECT 1 FROM code_deleted WHERE id = ?", (session.id,)
-            ).fetchone():
+            if (
+                query_rows(
+                    connection, "SELECT 1 FROM code_deleted WHERE id = ?", (session.id,)
+                ).fetchone()
+                is not None
+            ):
                 raise CodeConflictError(
                     "This session was deleted. Create a new session."
                 )
             row = query_rows(
                 connection, "SELECT * FROM code_sessions WHERE id = ?", (session.id,)
             ).fetchone()
-            if row:
+            if row is not None:
                 previous = _record(CodeSession, row)
                 if previous.cwd != session.cwd or previous.harness != session.harness:
                     raise CodeConflictError(
@@ -482,15 +489,15 @@ class SQLiteCodeStore:
         def operation(connection: sqlite3.Connection) -> CodePage:
             clauses: list[str] = []
             parameters: list[str | int] = []
-            if query.strip():
+            if query.strip() != "":
                 clauses.append(
                     "(instr(title_search, ?) > 0 OR instr(cwd_search, ?) > 0)"
                 )
                 parameters.extend([query.strip().casefold()] * 2)
-            if cursor:
+            if cursor is not None:
                 clauses.append("(updated_at, id) < (?, ?)")
                 parameters.extend(cursor)
-            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            where = " WHERE " + " AND ".join(clauses) if len(clauses) > 0 else ""
             rows = query_rows(
                 connection,
                 "SELECT * FROM code_sessions"
@@ -499,8 +506,10 @@ class SQLiteCodeStore:
                 (*parameters, limit + 1),
             ).fetchall()
             sessions = tuple(_record(CodeSession, row) for row in rows[:limit])
-            last = sessions[-1] if sessions and len(rows) > limit else None
-            return CodePage(sessions, (last.updated_at, last.id) if last else None)
+            last = sessions[-1] if len(sessions) > 0 and len(rows) > limit else None
+            return CodePage(
+                sessions, (last.updated_at, last.id) if last is not None else None
+            )
 
         return await self._run(operation, write=False)
 
@@ -533,7 +542,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_runs WHERE session_id = ? AND id = ?",
                 (session_id, run_id),
             ).fetchone()
-            return _record(CodeRun, row) if row else None
+            return _record(CodeRun, row) if row is not None else None
 
         return await self._run(operation, write=False)
 
@@ -557,7 +566,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_runs WHERE session_id = ? ORDER BY ordinal DESC LIMIT 1",
                 (session_id,),
             ).fetchone()
-            return _record(CodeRun, row) if row else None
+            return _record(CodeRun, row) if row is not None else None
 
         return await self._run(operation, write=False)
 
@@ -587,7 +596,7 @@ class SQLiteCodeStore:
             boundary = before
             if active and run is not None:
                 start = (run.ordinal, 0)
-                boundary = min(before, start) if before else start
+                boundary = min(before, start) if before is not None else start
             page = _item_page(connection, session_id, boundary, 50)
             active_prompts = _active_prompts(connection, session_id)
             extras = _by_ids(
@@ -672,7 +681,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_items WHERE session_id = ? AND native_turn_id = ? AND native_item_id = ?",
                 (session_id, turn_id, item_id),
             ).fetchone()
-            return _record(CodeItem, row) if row else None
+            return _record(CodeItem, row) if row is not None else None
 
         return await self._run(operation, write=False)
 
@@ -766,7 +775,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_runs WHERE session_id = ? AND id = ?",
                 (session.id, run.id),
             ).fetchone()
-            if row:
+            if row is not None:
                 receipt = _record(CodeRun, row)
                 if receipt.text != run.text:
                     raise CodeConflictError(
@@ -863,7 +872,9 @@ class SQLiteCodeStore:
         def operation(connection: sqlite3.Connection) -> None:
             connection.execute(
                 "INSERT OR IGNORE INTO code_deleted(id) VALUES (?)", (session_id,)
-            )
-            connection.execute("DELETE FROM code_sessions WHERE id = ?", (session_id,))
+            ).close()
+            connection.execute(
+                "DELETE FROM code_sessions WHERE id = ?", (session_id,)
+            ).close()
 
         await self._run(operation, write=True)

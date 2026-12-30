@@ -91,10 +91,10 @@ class CopilotLease:
         if self._released:
             raise CopilotUnavailable("Copilot endpoint lease has already closed.")
         await self._broker.validate_identity()
-        self._broker.validate_model(self.model.info.model_id)
+        _ = self._broker.validate_model(self.model.info.model_id)
         snapshot = await self._owner.endpoint(force_refresh=force_refresh)
         identity = await self._broker.validate_identity()
-        self._broker.validate_model(self.model.info.model_id)
+        _ = self._broker.validate_model(self.model.info.model_id)
         if snapshot.egress is not self.egress:
             raise CopilotUnavailable(
                 "Copilot changed this model's upstream protocol. Retry the request to use its new endpoint."
@@ -164,7 +164,7 @@ class CopilotBroker:
                 raise CopilotUnavailable("Copilot connection is closing.")
             task = self._refresh_task
             if task is None or task.done():
-                if self._models and not refresh:
+                if len(self._models) > 0 and not refresh:
                     return self._models
                 task = asyncio.create_task(self._discover())
                 self._refresh_task = task
@@ -189,7 +189,7 @@ class CopilotBroker:
             if self._closing:
                 raise CopilotUnavailable("Copilot connection closed during discovery.")
             self._models = MappingProxyType(result)
-            if not result:
+            if len(result) == 0:
                 raise CopilotUnavailable(
                     "This GitHub account exposes no enabled Copilot models. Check its subscription and model policies."
                 )
@@ -212,7 +212,7 @@ class CopilotBroker:
             await self.validate_identity()
             endpoint = await owner.endpoint(force_refresh=False)
             await self.validate_identity()
-            self.validate_model(model_id)
+            _ = self.validate_model(model_id)
             lease = CopilotLease(self, owner, model, endpoint.egress)
             yield lease
         finally:
@@ -235,7 +235,7 @@ class CopilotBroker:
         tasks = [
             task for task in (self._start_task, self._refresh_task) if task is not None
         ]
-        if tasks:
+        if len(tasks) > 0:
             await asyncio.gather(*tasks, return_exceptions=True)
         async with self._condition:
             await self._condition.wait_for(lambda: self._leases == 0)

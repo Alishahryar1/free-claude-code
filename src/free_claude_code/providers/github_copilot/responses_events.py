@@ -20,7 +20,7 @@ class CopilotResponsesEvents:
         response = data.get("response")
         if isinstance(response, dict):
             identifier = response.get("id")
-            if isinstance(identifier, str) and identifier:
+            if isinstance(identifier, str) and identifier != "":
                 if self._response_id is None:
                     self._response_id = identifier
                 response["id"] = self._response_id
@@ -61,9 +61,9 @@ class CopilotResponsesEvents:
         kind = item.get("type")
         if (
             not isinstance(identifier, str)
-            or not identifier
+            or identifier == ""
             or not isinstance(kind, str)
-            or not kind
+            or kind == ""
         ):
             raise RetryableProviderProtocolError(
                 "Copilot sent incomplete output identity."
@@ -73,9 +73,9 @@ class CopilotResponsesEvents:
             call_id, name = item.get("call_id"), item.get("name")
             if (
                 not isinstance(call_id, str)
-                or not call_id
+                or call_id == ""
                 or not isinstance(name, str)
-                or not name
+                or name == ""
             ):
                 raise RetryableProviderProtocolError(
                     "Copilot sent incomplete tool identity."

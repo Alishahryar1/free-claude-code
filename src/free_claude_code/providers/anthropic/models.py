@@ -46,7 +46,7 @@ def model_record(item: JsonObject) -> AnthropicModelRecord:
     }
     values = (
         tuple(name for name, supported in advertised.items() if supported is True)
-        if advertised
+        if len(advertised) > 0
         else None
     )
     image = capabilities.get("image_input")

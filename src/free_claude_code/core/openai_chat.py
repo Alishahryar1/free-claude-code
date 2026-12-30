@@ -32,7 +32,7 @@ def close_chat_tool_result_turns(messages: list[JsonObject]) -> list[JsonObject]
     for message in messages:
         if (
             message.get("role") == "user"
-            and result
+            and len(result) > 0
             and result[-1].get("role") == "tool"
         ):
             # Some OpenAI-compatible chat templates reject a user role directly

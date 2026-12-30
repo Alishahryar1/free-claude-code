@@ -1,4 +1,3 @@
-import json
 from typing import cast
 
 import pytest
@@ -14,20 +13,11 @@ from free_claude_code.providers.openai_chat.stream_output import (
     CompletedToolCall,
     ResponsesChatStreamOutput,
 )
-
-
-def _parse_frame(frame: str) -> tuple[str, dict[str, object]]:
-    lines = frame.strip().splitlines()
-    return lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))
+from tests.wire_payload import decode_event, object_array, object_payload
 
 
 def _parse_frames(frames: list[str]) -> list[tuple[str, JsonObject]]:
     return [(event.event, event.data) for event in parse_sse_text("".join(frames))]
-
-
-def _object_dict(value: object) -> dict[str, object]:
-    assert isinstance(value, dict)
-    return value
 
 
 def _responses_output(
@@ -39,7 +29,7 @@ def _responses_output(
     return ResponsesChatStreamOutput(prepared.tool_adapter, input_tokens=input_tokens)
 
 
-def _finished_responses_usage(usage: ChatStreamUsage) -> dict[str, object]:
+def _finished_responses_usage(usage: ChatStreamUsage) -> JsonObject:
     output = _responses_output(
         OpenAIResponsesRequest.model_validate(
             {"model": "public-model", "input": "Hello"}
@@ -47,8 +37,8 @@ def _finished_responses_usage(usage: ChatStreamUsage) -> dict[str, object]:
         input_tokens=1,
     )
     frames = output.finish_success(stop_reason="stop", usage=usage)
-    final = _object_dict(_parse_frame(frames[-1])[1]["response"])
-    return _object_dict(final["usage"])
+    final = object_payload(decode_event(frames[-1])[1]["response"])
+    return object_payload(final["usage"])
 
 
 def test_anthropic_chat_output_preserves_existing_wire_lifecycle() -> None:
@@ -77,7 +67,7 @@ def test_anthropic_chat_output_preserves_existing_wire_lifecycle() -> None:
         )
     )
 
-    events = [_parse_frame(frame) for frame in frames]
+    events = [decode_event(frame) for frame in frames]
     assert [event_type for event_type, _ in events] == [
         "message_start",
         "content_block_start",
@@ -92,12 +82,12 @@ def test_anthropic_chat_output_preserves_existing_wire_lifecycle() -> None:
         "message_delta",
         "message_stop",
     ]
-    assert _object_dict(events[0][1]["message"])["id"] == "msg_test"
+    assert object_payload(events[0][1]["message"])["id"] == "msg_test"
     assert events[-2][1]["usage"] == {"input_tokens": 9, "output_tokens": 4}
     assert output.accumulated_reasoning == "think"
     assert output.accumulated_text == "answer"
     assert any(
-        _object_dict(data.get("delta", {})).get("partial_json") == '{"q":"fcc"}'
+        object_payload(data.get("delta", {})).get("partial_json") == '{"q":"fcc"}'
         for _, data in events
     )
 
@@ -165,7 +155,7 @@ def test_responses_chat_output_emits_one_native_lifecycle_with_exact_usage() -> 
         "response.function_call_arguments.done"
     )
 
-    final = _object_dict(events[-1][1]["response"])
+    final = object_payload(events[-1][1]["response"])
     assert final["model"] == "public-model"
     assert final["status"] == "completed"
     assert final["usage"] == {
@@ -175,14 +165,8 @@ def test_responses_chat_output_emits_one_native_lifecycle_with_exact_usage() -> 
         "output_tokens_details": {"reasoning_tokens": 3},
         "total_tokens": 28,
     }
-    final_output = final["output"]
-    assert isinstance(final_output, list)
-    tool = next(
-        item
-        for value in final_output
-        if isinstance(value, dict)
-        and (item := _object_dict(value))["type"] == "function_call"
-    )
+    final_output = object_array(final["output"])
+    tool = next(item for item in final_output if item["type"] == "function_call")
     assert tool == {
         "id": tool["id"],
         "type": "function_call",
@@ -284,7 +268,7 @@ def test_responses_chat_output_preserves_options_on_incomplete_terminal() -> Non
     events = _parse_frames(frames)
     assert [event_type for event_type, _ in events].count("response.created") == 1
     assert [event_type for event_type, _ in events].count("response.incomplete") == 1
-    final = _object_dict(events[-1][1]["response"])
+    final = object_payload(events[-1][1]["response"])
     assert final["status"] == "incomplete"
     assert final["incomplete_details"] == {"reason": "max_output_tokens"}
     assert final["parallel_tool_calls"] is True
@@ -329,10 +313,9 @@ def test_responses_chat_output_preserves_custom_tool_free_form_input() -> None:
     )
 
     events = _parse_frames(frames)
-    final = _object_dict(events[-1][1]["response"])
-    final_output = final["output"]
-    assert isinstance(final_output, list)
-    item_id = _object_dict(final_output[0])["id"]
+    final = object_payload(events[-1][1]["response"])
+    final_output = object_array(final["output"])
+    item_id = final_output[0]["id"]
     assert isinstance(item_id, str) and item_id.startswith("ctc_")
     assert [kind for kind, _ in events] == [
         "response.created",
@@ -347,7 +330,7 @@ def test_responses_chat_output_preserves_custom_tool_free_form_input() -> None:
         item_id,
     ]
     assert [
-        _object_dict(event["item"])["id"] for _, event in events if "item" in event
+        object_payload(event["item"])["id"] for _, event in events if "item" in event
     ] == [item_id, item_id]
     assert final_output == [
         {
@@ -400,12 +383,11 @@ def test_responses_chat_output_completes_malformed_function_call_once() -> None:
     event_types = [event_type for event_type, _ in events]
     assert event_types.count("response.completed") == 1
     assert "response.failed" not in event_types
-    final = _object_dict(events[-1][1]["response"])
+    final = object_payload(events[-1][1]["response"])
     assert final["status"] == "completed"
     assert final["error"] is None
-    final_output = final["output"]
-    assert isinstance(final_output, list)
+    final_output = object_array(final["output"])
     assert len(final_output) == 1
-    item = _object_dict(final_output[0])
+    item = final_output[0]
     assert item["arguments"] == '{"q":'
     assert item["call_id"] == "call_bad"

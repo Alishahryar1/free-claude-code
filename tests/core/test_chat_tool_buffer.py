@@ -27,7 +27,7 @@ def event(
     finish: str | None = None,
     choice: int = 0,
 ) -> JsonObject:
-    delta: JsonObject = {"tool_calls": list(calls)} if calls else {}
+    delta: JsonObject = {"tool_calls": list(calls)} if len(calls) > 0 else {}
     if content is not None:
         delta["content"] = content
     return {
@@ -41,7 +41,7 @@ def call(
     name: str | None = None,
     arguments: str = "",
     tool_id: int | str | None = None,
-):
+) -> JsonObject:
     return {
         "index": index,
         "id": tool_id,
@@ -82,7 +82,7 @@ def test_unsuccessful_choice_does_not_publish_calls_even_with_valid_json(
 
 def test_reused_indexes_keep_distinct_ids_and_unique_public_indexes() -> None:
     buffer = ChatToolCallBuffer()
-    buffer.feed(event([call(0, "a", "{}", "a"), call(0, "b", "{}", "b")]))
+    assert buffer.feed(event([call(0, "a", "{}", "a"), call(0, "b", "{}", "b")])) == []
     calls = [
         item
         for item in buffer.feed(event(finish="tool_calls"))
@@ -93,8 +93,8 @@ def test_reused_indexes_keep_distinct_ids_and_unique_public_indexes() -> None:
 
 def test_failed_call_does_not_discard_later_text() -> None:
     buffer = ChatToolCallBuffer()
-    buffer.feed(event([call(0, "read", "{", "a")]))
-    buffer.feed(event(content="later"))
+    assert buffer.feed(event([call(0, "read", "{", "a")])) == []
+    assert buffer.feed(event(content="later")) == []
     result = buffer.abandon()
     assert [
         object_payload(object_array(item["choices"])[0]["delta"])["content"]
@@ -154,14 +154,14 @@ def test_choice_completion_identities_remain_bounded_after_output_drains(
     buffer = ChatToolCallBuffer(native=native, budget=RetentionBudget(max_records=4))
     with pytest.raises(ToolBufferLimitError):
         for choice in range(10):
-            buffer.feed(event(finish="stop", choice=choice))
+            _ = buffer.feed(event(finish="stop", choice=choice))
 
 
 def test_native_choice_cannot_change_after_termination() -> None:
     buffer = ChatToolCallBuffer(native=True)
-    buffer.feed(event(finish="stop"))
+    assert buffer.feed(event(finish="stop")) != []
     with pytest.raises(ExecutionFailure):
-        buffer.feed(event(content="late"))
+        _ = buffer.feed(event(content="late"))
 
 
 def test_native_standard_mixed_chunk_streams_text_before_its_pending_call() -> None:
@@ -182,8 +182,8 @@ def test_native_standard_mixed_chunk_streams_text_before_its_pending_call() -> N
     frames = completed[0].frames
     assert all("usage" not in frame for frame in frames)
     assert all(
-        not object_payload(choice).get("logprobs")
-        and not object_payload(object_payload(choice)["delta"]).get("content")
+        not bool(object_payload(choice).get("logprobs"))
+        and not bool(object_payload(object_payload(choice)["delta"]).get("content"))
         for frame in frames
         for choice in array_payload(frame["choices"])
     )

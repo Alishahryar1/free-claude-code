@@ -52,7 +52,7 @@ class MessageTree:
         *,
         graph: MessageTreeGraph | None = None,
     ) -> None:
-        self._graph = graph or MessageTreeGraph(root_node)
+        self._graph = graph if graph is not None else MessageTreeGraph(root_node)
         self._queue = MessageNodeQueue()
         self._lock = asyncio.Lock()
         self._active: _ActiveClaim | None = None
@@ -80,7 +80,7 @@ class MessageTree:
         async with self._lock:
             if self._active is not None and self._active.claim.claim_id == claim_id:
                 self._active = None
-                self._queue.drain()
+                _ = self._queue.drain()
 
     async def runnable_targets(self) -> tuple[NodeUiTarget, ...]:
         async with self._lock:
@@ -190,7 +190,7 @@ class MessageTree:
     ) -> QueueDecision:
         """Atomically add a reply and admit it to this tree."""
         async with self._lock:
-            self._graph.add_node(
+            _ = self._graph.add_node(
                 node_id=node_id,
                 scope=scope,
                 prompt=prompt,
@@ -211,7 +211,7 @@ class MessageTree:
 
             self._active = None
             next_claim: NodeClaim | None = None
-            while node_id := self._queue.pop():
+            while (node_id := self._queue.pop()) not in (None, ""):
                 node = self._graph.get_node(node_id)
                 if node is not None and node.state is MessageState.PENDING:
                     next_claim = self._claim(node)
@@ -308,7 +308,7 @@ class MessageTree:
             return TreeCancellation(
                 nodes=tuple(cancelled_nodes),
                 active_claim=active_claim,
-                queue_update=() if queued_ids else None,
+                queue_update=() if len(queued_ids) > 0 else None,
             )
 
     async def remove_message_subtree(
@@ -319,7 +319,7 @@ class MessageTree:
         async with self._lock:
             resolved = self._graph.resolve_reference(reference_id)
             reference_ids = tuple(self._graph.get_reference_descendants(reference_id))
-            if resolved is None or not reference_ids:
+            if resolved is None or len(reference_ids) == 0:
                 empty = TreeCancellation(
                     nodes=(),
                     active_claim=None,

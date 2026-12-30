@@ -4,6 +4,7 @@ import pytest
 
 from free_claude_code.application.errors import UnknownProviderError
 from free_claude_code.application.routing import ModelRouter
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.reasoning import ReasoningPreference
@@ -28,11 +29,17 @@ from free_claude_code.core.reasoning import ReasoningControl, ReasoningEffort
         ("desktop", True),
     ],
 )
-def test_retired_super_direct_ids_route_to_ultra_not_configured_default(
-    encoding: str, off: bool
+@pytest.mark.parametrize(
+    "old",
+    [
+        "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    ],
+)
+def test_retired_nvidia_direct_ids_route_to_replacement_not_configured_default(
+    encoding: str, off: bool, old: str
 ) -> None:
-    old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     original = (
         desktop_model_id(old, no_thinking=off)
         if encoding == "desktop"
@@ -69,7 +76,7 @@ def test_retired_super_direct_ids_route_to_ultra_not_configured_default(
         router.resolve_responses_request(responses),
         router.resolve_token_count_request(count),
     ):
-        assert routed.request.model == "nvidia/nemotron-3-ultra-550b-a55b"
+        assert routed.request.model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
         assert routed.resolved == route
     assert messages.model == responses.model == count.model == original
 
@@ -139,7 +146,7 @@ def test_retired_direct_ids_route_to_default_before_family_aliases(
 
 
 @pytest.fixture
-def settings():
+def settings() -> Settings:
     settings = Settings(
         model="nvidia_nim/fallback-model",
         model_fable=None,
@@ -502,15 +509,17 @@ def test_fallback_effort_does_not_change_primary_identity(requested: str) -> Non
 def test_same_model_fallbacks_keep_alternate_keys_and_their_efforts(
     requested: str,
 ) -> None:
-    settings = Settings(
-        MODEL="groq/primary",
-        MODEL_OPUS="groq/primary",
-        GROQ_API_KEY=["synthetic-first", "synthetic-second", "synthetic-third"],
-        MODEL_FALLBACKS=[
-            {"model": "groq/primary", "reasoning": "off", "api_key_number": 1},
-            {"model": "groq/primary", "reasoning": "low", "api_key_number": 2},
-            {"model": "groq/primary", "reasoning": "high", "api_key_number": 3},
-        ],
+    settings = settings_from_env(
+        {
+            "MODEL": "groq/primary",
+            "MODEL_OPUS": "groq/primary",
+            "GROQ_API_KEY": ["synthetic-first", "synthetic-second", "synthetic-third"],
+            "MODEL_FALLBACKS": [
+                {"model": "groq/primary", "reasoning": "off", "api_key_number": 1},
+                {"model": "groq/primary", "reasoning": "low", "api_key_number": 2},
+                {"model": "groq/primary", "reasoning": "high", "api_key_number": 3},
+            ],
+        }
     )
     route = ModelRouter(settings).resolve(requested)
     assert route.primary.api_key_number == 1
@@ -554,7 +563,7 @@ def test_direct_gateway_route_preserves_original_and_deduplicates_canonical_targ
 
 def test_model_router_logs_mapping(settings: Settings) -> None:
     with patch("free_claude_code.application.routing.logger.debug") as mock_log:
-        ModelRouter(settings).resolve("claude-2.1")
+        _ = ModelRouter(settings).resolve("claude-2.1")
 
     mock_log.assert_called()
     args = mock_log.call_args.args
@@ -569,7 +578,7 @@ def test_model_router_preserves_typed_error_for_unknown_mapped_provider(
     settings = settings.model_copy(update={"model": "unknown/model"})
 
     with pytest.raises(UnknownProviderError) as exc_info:
-        ModelRouter(settings).resolve("claude-2.1")
+        _ = ModelRouter(settings).resolve("claude-2.1")
 
     supported = "', '".join(PROVIDER_CATALOG)
     assert str(exc_info.value) == (
