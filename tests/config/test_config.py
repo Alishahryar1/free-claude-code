@@ -741,6 +741,7 @@ def test_configured_chat_model_refs_are_unique() -> None:
             "bf16",
             "deepseek/deepseek-v4.1-flash-uncensored-fast",
         ),
+        ("bf16/bf16/auto", "bf16", "bf16/auto"),
         ("ollama_cloud/qwen3-coder:480b", "ollama_cloud", "qwen3-coder:480b"),
     ],
 )

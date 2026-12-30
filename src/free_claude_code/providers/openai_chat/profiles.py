@@ -799,15 +799,26 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         model_listing=OpenAIModelListing(path="/models"),
     ),
+    # BF16 reserves credit upfront for max_tokens and defaults to 32,768 (or
+    # less when balance is low) if omitted, so default_max_tokens is left unset.
+    # DeepSeek V4.1 Flash 1214, Qwen4, and GLM-5.3 distinguish xhigh from max,
+    # while GLM and Kimi K3.1 Pro cannot disable reasoning (silently mapping
+    # none/off to low), so "off" omits reasoning_effort rather than claiming
+    # provider-wide disable support.
     "bf16": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "BF16",
             ReasoningReplayMode.REASONING_CONTENT,
-            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
         ),
         NamedEffortReasoning(
-            _LOW_TO_MAX,
-            disabled_value="none",
+            (
+                (ReasoningEffort.MINIMAL, "low"),
+                (ReasoningEffort.LOW, "low"),
+                (ReasoningEffort.MEDIUM, "medium"),
+                (ReasoningEffort.HIGH, "high"),
+                (ReasoningEffort.XHIGH, "xhigh"),
+                (ReasoningEffort.MAX, "max"),
+            ),
             enabled_value="medium",
         ),
         model_listing=OpenAIModelListing(

@@ -794,7 +794,7 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         website_url="https://bf16.ai/",
         logo_filename="bf16.svg",
         credential_env="BF16_API_KEY",
-        credential_url="https://bf16.ai/dashboard/keys",
+        credential_url="https://bf16.ai/docs/api-keys",
         default_base_url=BF16_DEFAULT_BASE,
         proxy_env="BF16_PROXY",
     ),

@@ -1760,7 +1760,7 @@ async def test_bf16_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "BF16"
     assert descriptor.credential_env == "BF16_API_KEY"
-    assert descriptor.credential_url == "https://bf16.ai/dashboard/keys"
+    assert descriptor.credential_url == "https://bf16.ai/docs/api-keys"
     assert descriptor.default_base_url == BF16_DEFAULT_BASE
     assert descriptor.base_url_env is None
     assert descriptor.proxy_env == "BF16_PROXY"

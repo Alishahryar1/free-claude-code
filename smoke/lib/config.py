@@ -364,12 +364,27 @@ def _provider_smoke_model(provider: str) -> tuple[str, str]:
     return default, "provider_default"
 
 
+# Providers whose upstream model IDs always carry a namespace slash, including
+# IDs that share the provider's own prefix (e.g. ``bf16/auto``). A single-slash
+# override such as ``bf16/auto`` is therefore a bare upstream ID, whereas an
+# already-qualified FCC reference includes a second slash (``bf16/bf16/auto``
+# or ``bf16/deepseek/...``).
+_NAMESPACED_UPSTREAM_PROVIDERS = frozenset({"bf16"})
+
+
 def _normalize_provider_model(provider: str, raw_model: str) -> str:
     model = raw_model.strip()
     if model == "":
         msg = f"FCC_SMOKE_MODEL_{provider.upper()} must not be empty"
         raise ValueError(msg)
-    if "/" in model and parse_provider_type(model) == provider:
+    if (
+        "/" in model
+        and parse_provider_type(model) == provider
+        and (
+            provider not in _NAMESPACED_UPSTREAM_PROVIDERS
+            or "/" in parse_model_name(model)
+        )
+    ):
         return replace_retired_model_ref(model)
     return replace_retired_model_ref(f"{provider}/{model}")
 
