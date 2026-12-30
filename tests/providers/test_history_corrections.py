@@ -179,6 +179,45 @@ def test_rejected_replay_keeps_text_held_only_by_its_wrapper(
     assert source == original
 
 
+@pytest.mark.parametrize("native_text", ["", "Saved context"])
+def test_repaired_context_never_precedes_following_thinking(
+    native_text: str,
+) -> None:
+    origin = replay_origin("anthropic", "messages", "synthetic")
+    native: JsonObject = {
+        "type": "thinking",
+        "thinking": native_text,
+        "signature": "rejected",
+    }
+    wrapper: JsonObject = {
+        "type": "thinking",
+        "thinking": "Saved context",
+        "signature": encode_replay(ReplayRecord(origin, native)),
+    }
+    kept: JsonObject = {"type": "thinking", "thinking": "Next", "signature": "valid"}
+    call: JsonObject = {"type": "tool_use", "id": "t1", "name": "Read", "input": {}}
+    source: JsonObject = {
+        "model": "synthetic",
+        "messages": [{"role": "assistant", "content": [wrapper, kept, call]}],
+    }
+    paths: dict[HistoryPath, HistoryPath] = {}
+    wire = prepare_history(source, origin, source_paths=paths)
+    corrected = history_retry_body(
+        _error("messages.0.content.0: Invalid signature in thinking block"),
+        wire,
+        "messages",
+        source=source,
+        source_paths=paths,
+    )
+    assert corrected is not None
+    message = object_payload(array_payload(corrected["messages"])[0])
+    assert array_payload(message["content"]) == [
+        kept,
+        {"type": "text", "text": "Saved context"},
+        call,
+    ]
+
+
 @pytest.mark.parametrize(
     "message,code",
     [

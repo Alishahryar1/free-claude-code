@@ -256,6 +256,7 @@ def history_retry_body(
                         holder = {"item": native}
                         parent, target_key = holder, "item"
                     break
+        context = ""
         if invalid_id:
             value = original.get("id")
             if (
@@ -328,8 +329,24 @@ def history_retry_body(
                     _replace_history_child(source_parent, source_key, replacement)
             else:
                 stored[carrier_key] = encode_replay(ReplayRecord(replay.origin, holder))
+        if protocol == "messages" and context != "":
+            _move_past_thinking(json_array(source_parent), json_index(source_key))
         return result
     return None
+
+
+def _move_past_thinking(blocks: list[JsonValue], index: int) -> None:
+    """Anthropic rejects text placed ahead of a tool-use turn's thinking blocks."""
+    end = index + 1
+    while end < len(blocks):
+        block = blocks[end]
+        if not isinstance(block, dict) or block.get("type") not in (
+            "thinking",
+            "redacted_thinking",
+        ):
+            break
+        end += 1
+    blocks.insert(end - 1, blocks.pop(index))
 
 
 def _history_child(parent: JsonValue, key: str | int) -> JsonValue:
