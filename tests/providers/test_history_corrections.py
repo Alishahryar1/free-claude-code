@@ -9,6 +9,7 @@ from openai import BadRequestError
 from free_claude_code.core.history_replay import (
     HistoryPath,
     HistoryProtocol,
+    ReplayOrigin,
     ReplayRecord,
     encode_replay,
     prepare_history,
@@ -216,6 +217,68 @@ def test_repaired_context_never_precedes_following_thinking(
         {"type": "text", "text": "Saved context"},
         call,
     ]
+
+
+@pytest.mark.parametrize(
+    "following,expected",
+    [
+        (["foreign"], ["A", "B"]),
+        (["dropped", "native"], ["native", "A"]),
+    ],
+)
+def test_repaired_context_moves_only_past_blocks_not_sent_as_text(
+    following: list[str],
+    expected: list[str],
+) -> None:
+    here = replay_origin("anthropic", "messages", "synthetic")
+    there = replay_origin("other", "messages", "synthetic")
+
+    def wrapper(origin: ReplayOrigin, text: str, signature: str) -> JsonObject:
+        native: JsonObject = {
+            "type": "thinking",
+            "thinking": "",
+            "signature": signature,
+        }
+        return {
+            "type": "thinking",
+            "thinking": text,
+            "signature": encode_replay(ReplayRecord(origin, native)),
+        }
+
+    blocks: dict[str, JsonObject] = {
+        "foreign": wrapper(there, "B", "foreign"),
+        "dropped": wrapper(there, "", "unreadable"),
+        "native": {"type": "thinking", "thinking": "native", "signature": "valid"},
+    }
+    source: JsonObject = {
+        "model": "synthetic",
+        "messages": [
+            {
+                "role": "assistant",
+                "content": [
+                    wrapper(here, "A", "rejected"),
+                    *(blocks[name] for name in following),
+                ],
+            }
+        ],
+    }
+    paths: dict[HistoryPath, HistoryPath] = {}
+    wire = prepare_history(source, here, source_paths=paths)
+    corrected = history_retry_body(
+        _error("messages.0.content.0: Invalid signature in thinking block"),
+        wire,
+        "messages",
+        source=source,
+        source_paths=paths,
+    )
+    assert corrected is not None
+    sent = object_payload(
+        array_payload(prepare_history(corrected, here)["messages"])[0]
+    )
+    assert [
+        block.get("text", block.get("thinking"))
+        for block in map(object_payload, array_payload(sent["content"]))
+    ] == expected
 
 
 @pytest.mark.parametrize(

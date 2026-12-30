@@ -330,20 +330,38 @@ def history_retry_body(
             else:
                 stored[carrier_key] = encode_replay(ReplayRecord(replay.origin, holder))
         if protocol == "messages" and context != "":
-            _move_past_thinking(json_array(source_parent), json_index(source_key))
+            _move_past_thinking(
+                json_array(source_parent),
+                path,
+                [sent_path for sent_path, _ in candidates],
+                source_paths if source is not None else None,
+            )
         return result
     return None
 
 
-def _move_past_thinking(blocks: list[JsonValue], index: int) -> None:
-    """Anthropic rejects text placed ahead of a tool-use turn's thinking blocks."""
+def _move_past_thinking(
+    blocks: list[JsonValue],
+    path: HistoryPath,
+    reasoning: list[HistoryPath],
+    source_paths: Mapping[HistoryPath, HistoryPath] | None,
+) -> None:
+    """Anthropic rejects a tool-use turn that starts with text instead of thinking.
+
+    Pass only the following blocks that are sent as thinking or not sent at all.
+    Another connection's reasoning goes out as text and keeps its place.
+    """
+    thinking = (
+        set(reasoning)
+        if source_paths is None
+        else {source_paths.get(sent_path) for sent_path in reasoning}
+    )
+    sent = None if source_paths is None else set(source_paths.values())
+    index = json_index(path[-1])
     end = index + 1
     while end < len(blocks):
-        block = blocks[end]
-        if not isinstance(block, dict) or block.get("type") not in (
-            "thinking",
-            "redacted_thinking",
-        ):
+        following = (*path[:-1], end)
+        if following not in thinking and (sent is None or following in sent):
             break
         end += 1
     blocks.insert(end - 1, blocks.pop(index))
