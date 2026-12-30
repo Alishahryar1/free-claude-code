@@ -6,6 +6,14 @@ import httpx2
 import pytest
 from openai import BadRequestError
 
+from free_claude_code.core.history_replay import (
+    HistoryPath,
+    HistoryProtocol,
+    ReplayRecord,
+    encode_replay,
+    prepare_history,
+)
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.history_replay import history_retry_body, replay_origin
 from tests.wire_payload import array_payload, object_payload, string_payload
@@ -109,6 +117,66 @@ def test_named_ciphertext_rejection_without_specific_error_code(
     assert items[1] == {"role": "assistant", "content": "Saved context"}
     assert items[2] == original["input"][2]
     assert body == original
+
+
+@pytest.mark.parametrize("protocol", ["responses", "messages"])
+def test_rejected_replay_keeps_text_held_only_by_its_wrapper(
+    protocol: HistoryProtocol,
+) -> None:
+    origin = replay_origin("openai", protocol, "synthetic")
+    native: JsonObject
+    wrapper: JsonObject
+    expected: JsonObject
+    source: JsonObject
+    if protocol == "responses":
+        native = {
+            "type": "reasoning",
+            "id": "rs_rejected",
+            "encrypted_content": "rejected",
+            "summary": [],
+        }
+        wrapper = {
+            "type": "reasoning",
+            "id": "rs_wrapper",
+            "content": [{"type": "reasoning_text", "text": "Saved context"}],
+            "summary": [],
+            "encrypted_content": encode_replay(ReplayRecord(origin, native)),
+        }
+        expected = {"role": "assistant", "content": "Saved context"}
+        source = {"model": "synthetic", "input": [wrapper]}
+    else:
+        native = {"type": "thinking", "thinking": "", "signature": "rejected"}
+        wrapper = {
+            "type": "thinking",
+            "thinking": "Saved context",
+            "signature": encode_replay(ReplayRecord(origin, native)),
+        }
+        expected = {"type": "text", "text": "Saved context"}
+        source = {
+            "model": "synthetic",
+            "messages": [{"role": "assistant", "content": [wrapper]}],
+        }
+    original = deepcopy(source)
+    paths: dict[HistoryPath, HistoryPath] = {}
+    wire = prepare_history(source, origin, source_paths=paths)
+    message = (
+        "The encrypted content for item rs_rejected could not be verified."
+        if protocol == "responses"
+        else "messages.0.content.0: Invalid signature in thinking block"
+    )
+    corrected = history_retry_body(
+        _error(message), wire, protocol, source=source, source_paths=paths
+    )
+    assert corrected is not None
+    items = (
+        array_payload(corrected["input"])
+        if protocol == "responses"
+        else array_payload(
+            object_payload(array_payload(corrected["messages"])[0])["content"]
+        )
+    )
+    assert items == [expected]
+    assert source == original
 
 
 @pytest.mark.parametrize(

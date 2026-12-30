@@ -281,6 +281,12 @@ def history_retry_body(
                     else {"reasoning_details": [original]}
                 )
             )
+            if context == "" and protocol != "chat" and replay is not None:
+                # The client wrapper can hold the only readable copy, and it is
+                # replaced together with the rejected native record.
+                context = "\n\n".join(
+                    text for text, _ in readable_reasoning(json_object(stored))
+                )
             if protocol == "responses" and context != "":
                 _replace_history_child(
                     parent, target_key, {"role": "assistant", "content": context}
