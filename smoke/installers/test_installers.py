@@ -2599,12 +2599,16 @@ if not "%FAIL_STEP%"=="fcc-missing" copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%
 if not exist "%UV_TOOLS_DIR%\free-claude-code\Scripts" mkdir "%UV_TOOLS_DIR%\free-claude-code\Scripts"
 if not exist "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info" mkdir "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info"
 echo complete>"%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info\INSTALLER"
-if "%FAIL_STEP%"=="fcc-launcher-success-missing" echo partial>"%FAKE_FIXTURES%\uv-partial-install.marker"
 if "%FAIL_STEP%"=="fcc-launcher-missing-always" echo partial>"%FAKE_FIXTURES%\uv-partial-install.marker"
-if not "%FAIL_STEP%"=="fcc-launcher-missing-always" if not "%FAIL_STEP%"=="fcc-launcher-success-missing" (
-    copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\fcc-aider.exe" >nul
+if "%FAIL_STEP%"=="fcc-launcher-success-missing" (
+    if not exist "%FAKE_FIXTURES%\uv-missing-launcher-once.marker" (
+        echo missing>"%FAKE_FIXTURES%\uv-missing-launcher-once.marker"
+        echo partial>"%FAKE_FIXTURES%\uv-partial-install.marker"
+    ) else (
+        copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\fcc-aider.exe" >nul
+    )
 )
-if "%FAIL_STEP%"=="fcc-launcher-success-missing" if not exist "%FAKE_FIXTURES%\uv-partial-install.marker" (
+if not "%FAIL_STEP%"=="fcc-launcher-missing-always" if not "%FAIL_STEP%"=="fcc-launcher-success-missing" (
     copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\fcc-aider.exe" >nul
 )
 exit /b 0
