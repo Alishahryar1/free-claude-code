@@ -6484,10 +6484,10 @@ exit /b 0
     )
     scenario = powershell_harness.root / "streaming-scenario.ps1"
     _ = scenario.write_text(
-        f'$PythonRequest = "cpython-{PYTHON_VERSION}-windows-x86_64-none"\\n'
-        f'$MinUvVersion = "{UV_MINIMUM}"\\n'
-        "Write-Output 'FCC_STREAMING_TEST_READY'\\n"
-        "Invoke-NativeCommand -FilePath $env:TEST_UV_PATH -Arguments @('tool', 'install', 'free-claude-code')\\n",
+        f'$PythonRequest = "cpython-{PYTHON_VERSION}-windows-x86_64-none"\n'
+        f'$MinUvVersion = "{UV_MINIMUM}"\n'
+        "Write-Output 'FCC_STREAMING_TEST_READY'\n"
+        "Invoke-NativeCommand -FilePath $env:TEST_UV_PATH -Arguments @('tool', 'install', 'free-claude-code')\n",
         encoding="utf-8",
     )
     command_exit_marker = powershell_harness.root / "uv-command-exited"
