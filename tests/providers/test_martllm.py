@@ -195,6 +195,7 @@ async def test_model_catalog_reads_limits_modalities_and_reasoning(
                     "context_length": 1048576,
                     "max_output_tokens": 384000,
                     "supports_reasoning": True,
+                    "available": True,
                 },
                 {
                     "id": "venice/uncensored",
@@ -204,8 +205,9 @@ async def test_model_catalog_reads_limits_modalities_and_reasoning(
                     "input_modalities": ["text"],
                     "context_length": 32768,
                     "supports_reasoning": False,
+                    "available": True,
                 },
-                {"id": "z-ai/glm-5.3-flash", "object": "model"},
+                {"id": "z-ai/glm-5.3-flash", "object": "model", "available": True},
             ],
         }
     )
@@ -234,7 +236,7 @@ async def test_model_catalog_reads_limits_modalities_and_reasoning(
 
 
 @pytest.mark.asyncio
-async def test_lists_only_chat_completions_capable_models(
+async def test_lists_only_available_chat_completions_models(
     monkeypatch: pytest.MonkeyPatch,
     martllm_provider: OpenAIChatProvider,
 ) -> None:
@@ -244,12 +246,22 @@ async def test_lists_only_chat_completions_capable_models(
         AsyncMock(
             return_value={
                 "data": [
-                    {"id": _MODEL, "endpoints": ["/v1/chat/completions"]},
+                    {
+                        "id": _MODEL,
+                        "endpoints": ["/v1/chat/completions"],
+                        "available": True,
+                    },
                     {
                         "id": "openai/whisper-1",
                         "endpoints": ["/v1/audio/transcriptions"],
+                        "available": True,
                     },
-                    {"id": "kimi/kimi-k2.6"},
+                    {"id": "kimi/kimi-k2.6", "available": True},
+                    {
+                        "id": "quiverai/arrow-2",
+                        "endpoints": ["/v1/chat/completions"],
+                        "available": False,
+                    },
                 ]
             }
         ),
@@ -291,7 +303,7 @@ async def test_model_catalog_uses_documented_url_and_bearer_auth(
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx2.Response(200, json={"data": [{"id": _MODEL}]})
+        return httpx2.Response(200, json={"data": [{"id": _MODEL, "available": True}]})
 
     await martllm_provider._client.close()
     martllm_provider._client = AsyncOpenAI(

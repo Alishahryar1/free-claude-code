@@ -791,6 +791,9 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         NamedEffortReasoning(_LOW_MEDIUM_HIGH, enabled_value="medium"),
         model_listing=OpenAIModelListing(
             path="/models",
+            # ``available`` is false while no provider serves the model; such
+            # requests answer ``no_available_provider``.
+            required_path_values=((("available",), (True,)),),
             optional_sequence_items=(("endpoints", "/v1/chat/completions"),),
             thinking_boolean_path=("supports_reasoning",),
             input_modalities_path=("input_modalities",),
