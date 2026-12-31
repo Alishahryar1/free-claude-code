@@ -7054,7 +7054,7 @@ def test_install_ps1_repairs_missing_launcher_after_successful_uv_exit(
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert (
-        "uv reported a successful install, but the FCC entry point is missing"
+        "uv reported a successful install, but FCC entry point(s) are missing"
         in result.stdout
     )
     install_calls = [
