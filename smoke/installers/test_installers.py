@@ -6409,12 +6409,16 @@ def test_install_ps1_identifies_native_policy_launch_errors(
 def test_install_ps1_identifies_uv_launcher_persistence_failures(
     powershell_harness: PowerShellHarness, code: int
 ) -> None:
+    uv_script = powershell_harness.bin_dir / "uv.cmd"
+    write_executable(
+        uv_script,
+        rf"""@echo off
+echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: Windows file operation failed (os error {code}) 1>&2
+exit /b 1
+""",
+    )
     result = powershell_harness.run_functions(
-        f"""function uv {{
-    throw [InvalidOperationException]::new('Failed to persist temporary file to C:\\Users\\tester\\AppData\\Roaming\\uv\\tools\\free-claude-code\\Scripts\\fcc-aider.exe: Windows file operation failed (os error {code})')
-}}
-Invoke-NativeCommand -FilePath 'uv' -Arguments @('tool', 'install', 'free-claude-code')
-"""
+        f"""Invoke-NativeCommand -FilePath '{uv_script}' -Arguments @('tool', 'install', 'free-claude-code')"""
     )
     assert result.returncode != 0
     output = result.stdout + result.stderr
@@ -6427,12 +6431,16 @@ Invoke-NativeCommand -FilePath 'uv' -Arguments @('tool', 'install', 'free-claude
 def test_install_ps1_does_not_misidentify_other_uv_persistence_failures(
     powershell_harness: PowerShellHarness,
 ) -> None:
+    uv_script = powershell_harness.bin_dir / "uv.cmd"
+    write_executable(
+        uv_script,
+        r"""@echo off
+echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\httpx.exe: Windows file operation failed (os error 2) 1>&2
+exit /b 1
+""",
+    )
     result = powershell_harness.run_functions(
-        """function uv {
-    throw [InvalidOperationException]::new('Failed to persist temporary file to C:\\Users\\tester\\AppData\\Roaming\\uv\\tools\\free-claude-code\\Scripts\\httpx.exe: Windows file operation failed (os error 2)')
-}
-Invoke-NativeCommand -FilePath 'uv' -Arguments @('tool', 'install', 'free-claude-code')
-"""
+        f"""Invoke-NativeCommand -FilePath '{uv_script}' -Arguments @('tool', 'install', 'free-claude-code')"""
     )
     assert result.returncode != 0
     output = result.stdout + result.stderr
