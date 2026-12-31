@@ -6477,6 +6477,8 @@ exit /b 1
     )
     assert result.returncode != 0
     output = result.stdout + result.stderr
+    assert "httpx.exe" in output
+    assert "Command failed with exit code" in output
     assert (
         "uv could not persist a generated Free Claude Code Windows launcher"
         not in output
