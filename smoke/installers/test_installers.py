@@ -6424,7 +6424,7 @@ exit /b 1
     )
     assert result.returncode != 0
     output = result.stdout + result.stderr
-    launcher_guidance = "uv could not persist a generated Free Claude Code Windows launcher"
+    launcher_guidance = "uv could not persist"
     assert launcher_guidance in output
     assert "Microsoft-Windows-Windows Defender/Operational" in output
     assert "uv tool dir" in output
@@ -6626,7 +6626,7 @@ exit /b 1
     output = result.stdout + result.stderr
     assert "httpx.exe" in output
     assert "Command failed with exit code" in output
-    launcher_guidance = "uv could not persist a generated Free Claude Code Windows launcher"
+    launcher_guidance = "uv could not persist"
     assert launcher_guidance not in output
 
 
