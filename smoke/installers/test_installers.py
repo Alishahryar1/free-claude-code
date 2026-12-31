@@ -6422,7 +6422,10 @@ exit /b 1
     )
     assert result.returncode != 0
     output = result.stdout + result.stderr
-    assert "uv could not persist a generated Free Claude Code Windows launcher" in output
+    assert (
+        "uv could not persist a generated Free Claude Code Windows launcher"
+        in output
+    )
     assert "Microsoft-Windows-Windows Defender/Operational" in output
     assert "uv tool dir" in output
     assert "Do not disable Defender" in output
@@ -6444,7 +6447,10 @@ exit /b 1
     )
     assert result.returncode != 0
     output = result.stdout + result.stderr
-    assert "uv could not persist a generated Free Claude Code Windows launcher" not in output
+    assert (
+        "uv could not persist a generated Free Claude Code Windows launcher"
+        not in output
+    )
 
 
 def test_install_ps1_checks_selected_prerequisites_before_installing_uv(
