@@ -419,12 +419,15 @@ function Invoke-NativeCommand {
     Write-InstallLog "+ $commandText"
     try {
         $global:LASTEXITCODE = 0
-        & $FilePath @Arguments
+        $nativeOutput = @(& $FilePath @Arguments 2>&1)
         $exitCode = $LASTEXITCODE
-        Write-InstallLog "Exit code ${exitCode}: $commandText"
+        $nativeText = ($nativeOutput | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+        Write-InstallLog "Exit code ${exitCode}: $commandText`n$nativeText"
         if ($exitCode -ne 0) {
-            throw "Command failed with exit code ${exitCode}: $commandText"
+            Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeText
+            throw "Command failed with exit code ${exitCode}: $commandText`n$nativeText"
         }
+        $nativeOutput | Write-Output
     }
     catch {
         Write-InstallLog $_.Exception.Message
