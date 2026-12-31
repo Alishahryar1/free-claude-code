@@ -27,6 +27,7 @@ from free_claude_code.providers.request_correction import Proposal
 
 from .media_support import is_media_rejection
 from .profiles import OpenAIChatProfile
+from .reasoning import ModelPrefixReasoning
 from .request_policy import (
     apply_openai_chat_body_policy,
     build_openai_chat_request_body,
@@ -95,6 +96,16 @@ class OpenAIChatBehavior:
     def reasoning_off_fields(self) -> tuple[tuple[str, ...], ...]:
         field = self.profile.reasoning.off_field
         return (field,) if field is not None else ()
+
+    def reasoning_off_fields_for(
+        self, model: str | None
+    ) -> tuple[tuple[str, ...], ...]:
+        """Return disable fields for ``model`` while preserving subclass overrides."""
+        reasoning = self.profile.reasoning
+        if isinstance(reasoning, ModelPrefixReasoning):
+            field = reasoning.off_field_for_model(model)
+            return (field,) if field is not None else ()
+        return self.reasoning_off_fields
 
     @property
     def normal_max_tokens(self) -> int | None:

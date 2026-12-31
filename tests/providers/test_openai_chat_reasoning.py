@@ -3,6 +3,7 @@ from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.openai_chat.reasoning import (
     ChatTemplateReasoning,
     LlamaCppReasoning,
+    ModelPrefixReasoning,
     NamedEffortReasoning,
     ReasoningObject,
     SplitReasoningOutput,
@@ -110,3 +111,45 @@ def test_split_reasoning_output_does_not_invent_compute_control() -> None:
     SplitReasoningOutput().encode(body, ReasoningPolicy.off())
 
     assert body == {"extra_body": {"reasoning_split": True}}
+
+
+def test_model_prefix_reasoning_routes_encoding_and_off_field_by_prefix() -> None:
+    encoder = ModelPrefixReasoning(
+        routes=(
+            (
+                ("deepseek/", "qwen/"),
+                NamedEffortReasoning(
+                    _EFFORTS,
+                    disabled_value="none",
+                    enabled_value="high",
+                ),
+            ),
+        ),
+        default=NamedEffortReasoning(_EFFORTS, enabled_value="high"),
+    )
+
+    assert encoder.off_field is None
+    assert encoder.off_field_for_model("DeepSeek/v4") == ("reasoning_effort",)
+    assert encoder.off_field_for_model("qwen/qwen4") == ("reasoning_effort",)
+    assert encoder.off_field_for_model("zai-org/glm-5.3") is None
+    assert encoder.off_field_for_model(None) is None
+
+    deepseek_off_body: JsonObject = {"model": "DeepSeek/v4"}
+    glm_off_body: JsonObject = {"model": "zai-org/glm-5.3"}
+    glm_client_none_body: JsonObject = {
+        "model": "zai-org/glm-5.3",
+        "reasoning_effort": "none",
+    }
+    glm_high_body: JsonObject = {"model": "zai-org/glm-5.3"}
+    encoder.encode(deepseek_off_body, ReasoningPolicy.off())
+    encoder.encode(glm_off_body, ReasoningPolicy.off())
+    encoder.encode(glm_client_none_body, ReasoningPolicy.off())
+    encoder.encode(glm_high_body, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
+
+    assert deepseek_off_body == {"model": "DeepSeek/v4", "reasoning_effort": "none"}
+    assert glm_off_body == {"model": "zai-org/glm-5.3"}
+    assert glm_client_none_body == {
+        "model": "zai-org/glm-5.3",
+        "reasoning_effort": "none",
+    }
+    assert glm_high_body == {"model": "zai-org/glm-5.3", "reasoning_effort": "high"}

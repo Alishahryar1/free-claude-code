@@ -1366,3 +1366,72 @@ def test_xkiro_is_not_enabled_without_explicit_credential(
 
     assert not config.has_provider_configuration("xkiro")
     assert config.provider_smoke_models() == []
+
+
+def test_bf16_provider_configuration_uses_documented_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_BF16", raising=False)
+    config = _smoke_config(
+        settings=_settings(
+            BF16_API_KEY="bf16-key",
+        )
+    )
+
+    assert config.has_provider_configuration("bf16")
+    models = config.provider_smoke_models()
+    assert [model.provider for model in models] == ["bf16"]
+    assert models[0].full_model == "bf16/deepseek/deepseek-v4.1-flash-uncensored-fast"
+    assert models[0].model_name == "deepseek/deepseek-v4.1-flash-uncensored-fast"
+    assert models[0].source == "provider_default"
+
+
+@pytest.mark.parametrize(
+    ("override", "expected_full", "expected_upstream"),
+    [
+        ("bf16/auto", "bf16/bf16/auto", "bf16/auto"),
+        ("bf16/auto:fast", "bf16/bf16/auto:fast", "bf16/auto:fast"),
+        ("bf16/auto:coding", "bf16/bf16/auto:coding", "bf16/auto:coding"),
+        ("bf16/auto:reasoning", "bf16/bf16/auto:reasoning", "bf16/auto:reasoning"),
+        ("bf16/bf16/auto", "bf16/bf16/auto", "bf16/auto"),
+        ("bf16/bf16/auto:fast", "bf16/bf16/auto:fast", "bf16/auto:fast"),
+        (
+            "deepseek/deepseek-v4.1-flash-uncensored",
+            "bf16/deepseek/deepseek-v4.1-flash-uncensored",
+            "deepseek/deepseek-v4.1-flash-uncensored",
+        ),
+        (
+            "bf16/deepseek/deepseek-v4.1-flash-uncensored",
+            "bf16/deepseek/deepseek-v4.1-flash-uncensored",
+            "deepseek/deepseek-v4.1-flash-uncensored",
+        ),
+    ],
+)
+def test_bf16_smoke_override_preserves_router_and_vendor_model_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    override: str,
+    expected_full: str,
+    expected_upstream: str,
+) -> None:
+    monkeypatch.setenv("FCC_SMOKE_MODEL_BF16", override)
+    models = _smoke_config(
+        settings=_settings(BF16_API_KEY="bf16-key")
+    ).provider_smoke_models()
+
+    assert [model.provider for model in models] == ["bf16"]
+    assert models[0].full_model == expected_full
+    assert models[0].model_name == expected_upstream
+    assert models[0].source == "FCC_SMOKE_MODEL_BF16"
+
+
+def test_bf16_is_not_enabled_without_explicit_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_BF16", raising=False)
+    config = _smoke_config(
+        provider_matrix=frozenset({"bf16"}),
+        settings=_settings(BF16_API_KEY=""),
+    )
+
+    assert not config.has_provider_configuration("bf16")
+    assert config.provider_smoke_models() == []

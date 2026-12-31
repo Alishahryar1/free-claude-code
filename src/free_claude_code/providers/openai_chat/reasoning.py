@@ -159,6 +159,35 @@ class SplitReasoningOutput:
         _extra_body(body)["reasoning_split"] = True
 
 
+@dataclass(frozen=True, slots=True)
+class ModelPrefixReasoning:
+    """Select one reasoning encoder by case-insensitive model-ID prefix."""
+
+    routes: tuple[tuple[tuple[str, ...], ReasoningEncoder], ...]
+    default: ReasoningEncoder
+
+    def for_model(self, model: object) -> ReasoningEncoder:
+        if isinstance(model, str):
+            normalized = model.strip().lower()
+            for prefixes, encoder in self.routes:
+                if any(normalized.startswith(prefix.lower()) for prefix in prefixes):
+                    return encoder
+        return self.default
+
+    @property
+    def off_field(self) -> tuple[str, ...] | None:
+        return self.default.off_field
+
+    def off_field_for_model(self, model: str | None) -> tuple[str, ...] | None:
+        selected = self.for_model(model)
+        if isinstance(selected, ModelPrefixReasoning):
+            return selected.off_field_for_model(model)
+        return selected.off_field
+
+    def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
+        self.for_model(body.get("model")).encode(body, policy)
+
+
 def _extra_body(body: JsonObject) -> JsonObject:
     value: JsonValue = body.setdefault("extra_body", {})
     if not isinstance(value, dict):
