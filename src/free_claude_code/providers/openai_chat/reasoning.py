@@ -44,6 +44,7 @@ class NamedEffortReasoning:
     field: str = "reasoning_effort"
     budget_field: str | None = None
     use_extra_body: bool = False
+    preserve_client_disabled: bool = False
 
     @property
     def off_field(self) -> tuple[str, ...] | None:
@@ -61,7 +62,10 @@ class NamedEffortReasoning:
                 if (
                     isinstance(target, dict)
                     and self.field in target
-                    and not _is_disabled_value(target[self.field])
+                    and not (
+                        self.preserve_client_disabled
+                        and _is_disabled_value(target[self.field])
+                    )
                 ):
                     _ = target.pop(self.field, None)
                     if self.use_extra_body and len(target) == 0:

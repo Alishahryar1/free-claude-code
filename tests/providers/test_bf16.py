@@ -10,7 +10,9 @@ import pytest_asyncio
 from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.reasoning import resolve_chat_reasoning_policy
 from free_claude_code.config.provider_catalog import BF16_DEFAULT_BASE
+from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
@@ -358,6 +360,7 @@ async def test_preserves_explicit_max_tokens_and_handles_prefer_off_limits_by_mo
     ("model", "expected_effort"),
     [
         ("deepseek/deepseek-v4.1-flash-uncensored", "none"),
+        ("qwen/qwen4-35b-a3b-uncensored", "none"),
         ("zai-org/glm-5.3-uncensored", None),
         ("moonshotai/kimi-k3.1-pro-uncensored", None),
     ],
@@ -372,7 +375,7 @@ async def test_off_reasoning_is_model_aware_across_chat_gemini_and_responses(
         captured.append(decode_object(request.content))
         return chat_response([{"content": "ok"}])
 
-    chat_req = ChatRequest.model_validate(
+    chat_high_req = ChatRequest.model_validate(
         {
             "model": model,
             "messages": [{"role": "user", "content": "hi"}],
@@ -380,21 +383,37 @@ async def test_off_reasoning_is_model_aware_across_chat_gemini_and_responses(
             "stream": True,
         }
     )
+    chat_none_req = ChatRequest.model_validate(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning_effort": "none",
+            "stream": True,
+        }
+    )
     gem_req = gemini_request(model=model)
     resp_req = OpenAIResponsesRequest.model_validate(
         {"model": model, "input": "hi", "stream": True}
     )
-    call = provider_call(model, reasoning=REASONING_OFF)
+    off_call = provider_call(model, reasoning=REASONING_OFF)
+    client_none_call = provider_call(
+        model,
+        reasoning=resolve_chat_reasoning_policy(
+            chat_none_req, ReasoningPreference.CLIENT
+        ),
+    )
 
     async with _wire_provider(handler) as provider:
         for stream in (
-            provider.stream_chat(chat_req, call),
-            provider.stream_gemini(gem_req, call),
-            provider.stream_responses(resp_req, call),
+            provider.stream_chat(chat_high_req, off_call),
+            provider.stream_chat(chat_none_req, client_none_call),
+            provider.stream_gemini(gem_req, off_call),
+            provider.stream_responses(resp_req, off_call),
         ):
             _ = [frame async for event in stream for frame in event.frames]
 
     assert [body.get("reasoning_effort") for body in captured] == [
+        expected_effort,
         expected_effort,
         expected_effort,
         expected_effort,

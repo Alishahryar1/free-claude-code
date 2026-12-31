@@ -85,7 +85,9 @@ def _reasoning_encoder(name: str) -> ReasoningEncoder:
         "openai_effort": NamedEffortReasoning(
             efforts, disabled_value="none", enabled_value="medium"
         ),
-        "limited_effort": NamedEffortReasoning(limited, enabled_value="medium"),
+        "limited_effort": NamedEffortReasoning(
+            limited, enabled_value="medium", preserve_client_disabled=True
+        ),
         "reasoning_object": ReasoningObject(limited),
         "thinking": ThinkingObjectReasoning({"type": "enabled"}, {"type": "disabled"}),
         "chat_template": ChatTemplateReasoning("enable_thinking"),
