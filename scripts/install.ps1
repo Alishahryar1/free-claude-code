@@ -13,19 +13,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-# Keep uv tool environments out of Windows' roaming profile by default.
-# Roaming-profile synchronization and enterprise policies can interfere with
-# uv's atomic writes while it creates Windows console-script launchers.
-# Respect an explicit UV_TOOL_DIR supplied by the user or their environment.
-if (
-    ($env:OS -eq "Windows_NT") -and
-    [string]::IsNullOrWhiteSpace($env:UV_TOOL_DIR) -and
-    (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA))
-) {
-    $env:UV_TOOL_DIR = Join-Path $env:LOCALAPPDATA "uv\tools"
-    Write-Host "Using the local Windows uv tool directory: $env:UV_TOOL_DIR"
-}
-
 # Windows PowerShell started from a PowerShell 7 terminal (as fcc-update.cmd is) inherits
 # pwsh's module paths, then fails to autoload its own built-in modules here and in every
 # vendor installer we start. Drop the pwsh paths, as pwsh does when it starts powershell.exe.
@@ -1983,13 +1970,7 @@ function Install-FreeClaudeCode {
     $packageSpec = Get-PackageSpec
     $arguments = @(
         "tool",
-        "install"
-    )
-    if ($env:OS -eq "Windows_NT") {
-        # Replace stale or partially-written launchers when retrying a Windows install.
-        $arguments += "--force"
-    }
-    $arguments += @(
+        "install",
         "--refresh-package",
         "free-claude-code",
         "--python",
@@ -2000,6 +1981,9 @@ function Install-FreeClaudeCode {
     }
     $arguments += $packageSpec
 
+    # uv already retries transient Windows file locks. If a scanner removes the
+    # temporary launcher itself, retrying uv's whole install gives it a new file
+    # to persist instead of retrying the same missing temporary path.
     $maxAttempts = if ($env:OS -eq "Windows_NT") { 3 } else { 1 }
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         try {
@@ -2015,17 +1999,13 @@ function Install-FreeClaudeCode {
             }
 
             $launcherPersistenceFailure = $failureText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\.exe.*?\(os error (2|5)\)'
-            if (-not $launcherPersistenceFailure) {
-                throw
-            }
-
-            if ($attempt -ge $maxAttempts) {
+            if (-not $launcherPersistenceFailure -or $attempt -ge $maxAttempts) {
                 throw
             }
 
             $nextAttempt = $attempt + 1
-            $delaySeconds = [math]::Pow(2, $attempt)
-            $message = "uv could not persist an FCC Windows launcher (os error 2 or 5). Retrying the complete tool installation with --force (attempt $nextAttempt of $maxAttempts) so uv creates a fresh temporary launcher."
+            $delaySeconds = [math]::Pow(2, $attempt - 1)
+            $message = "uv could not persist an FCC Windows launcher (os error 2 or 5). Retrying the installation (attempt $nextAttempt of $maxAttempts) so uv can create a fresh temporary launcher."
             Write-Host $message
             Write-InstallLog $message
             Start-Sleep -Seconds $delaySeconds
