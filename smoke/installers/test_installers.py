@@ -848,7 +848,6 @@ def posix_harness(tmp_path: Path) -> PosixHarness:
     bin_dir = tmp_path / "bin"
     fixtures = tmp_path / "fixtures"
     tool_bin = tmp_path / "tool-bin"
-    uv_tool_dir = tmp_path / "uv-tools"
     home = tmp_path / "home"
     log = tmp_path / "calls.log"
     for path in (bin_dir, fixtures, tool_bin, home):
@@ -2617,6 +2616,7 @@ if not exist "%UV_TOOLS_DIR%\free-claude-code\Scripts" mkdir "%UV_TOOLS_DIR%\fre
 if not exist "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info" mkdir "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info"
 echo partial>"%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info\INSTALLER"
 echo failed>"%FAKE_FIXTURES%\uv-partial-install.marker"
+echo failed>"%FAKE_FIXTURES%\uv-failed-once.marker"
 echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: The system cannot find the file specified. ^(os error 2^) 1>&2
 exit /b 1
 :fcc_launcher_persist_once_5
@@ -2624,6 +2624,7 @@ if not exist "%UV_TOOLS_DIR%\free-claude-code\Scripts" mkdir "%UV_TOOLS_DIR%\fre
 if not exist "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info" mkdir "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info"
 echo partial>"%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info\INSTALLER"
 echo failed>"%FAKE_FIXTURES%\uv-partial-install.marker"
+echo failed>"%FAKE_FIXTURES%\uv-failed-once.marker"
 echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: Access is denied. ^(os error 5^) 1>&2
 exit /b 1
 :fcc_launcher_persist_always
