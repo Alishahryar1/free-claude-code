@@ -6934,7 +6934,22 @@ def test_install_ps1_uses_local_appdata_for_uv_tool_dir_by_default(
     assert f"FCC_UV_TOOL_DIR={expected}".lower() in result.stdout.lower()
 
 
-def test_install_ps1_respects_explicit_uv_tool_dir_override(
+
+
+def test_install_ps1_forces_windows_tool_install_to_replace_stale_launchers(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.env.pop("UV_TOOL_DIR", None)
+    powershell_harness.add_uv(UV_MINIMUM)
+    result = powershell_harness.run_functions("Install-FreeClaudeCode")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    install_call = next(
+        call for call in powershell_harness.calls()
+        if call.startswith("uv:tool install ")
+    )
+    assert " --force " in f" {install_call} "
+\n\ndef test_install_ps1_respects_explicit_uv_tool_dir_override(
     powershell_harness: PowerShellHarness,
 ) -> None:
     custom_dir = Path(powershell_harness.env["LOCALAPPDATA"]) / "custom-uv-tools"
@@ -6959,6 +6974,9 @@ def test_uv_tool_install_uses_configured_tool_directory_and_creates_fcc_launcher
     assert uv is not None
     tool_dir = tmp_path / "uv-tools"
     bin_dir = tmp_path / "uv-tool-bin"
+    bin_dir.mkdir(parents=True)
+    stale_launcher = bin_dir / "fcc-aider.exe"
+    _ = stale_launcher.write_bytes(b"stale launcher left by an interrupted install")
     env = os.environ | {
         "UV_TOOL_DIR": str(tool_dir),
         "UV_TOOL_BIN_DIR": str(bin_dir),
