@@ -6461,6 +6461,7 @@ exit /b 0
     output = result.stdout + result.stderr
     assert "Downloading package metadata..." in output
     assert "Downloading package metadata..." in result.stderr
+    assert result.stderr.count("Downloading package metadata...") == 1
     assert "install completed" in output
     assert "Command failed with exit code" not in output
 
