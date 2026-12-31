@@ -6944,14 +6944,27 @@ def test_install_ps1_falls_back_to_uv_tool_run_when_windows_launcher_persistence
     powershell_harness: PowerShellHarness,
     fail_step: str,
 ) -> None:
-    result = powershell_harness.run_functions("Install-FreeClaudeCode", fail_step=fail_step)
+    result = powershell_harness.run_functions(
+        """
+Install-FreeClaudeCode
+foreach ($commandName in @(
+    "fcc-server", "fcc-doctor", "fcc-claude", "fcc-codex", "fcc-pi",
+    "fcc-opencode", "fcc-cline", "fcc-hermes", "fcc-dsh", "fcc-grok",
+    "fcc-muse", "fcc-agy", "fcc-aider", "fcc-desktop"
+)) {
+    Invoke-NativeCommand -FilePath (Join-Path $env:FAKE_TOOL_BIN "$commandName.cmd") -Arguments @("--probe")
+}
+""",
+        fail_step=fail_step,
+    )
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Retrying with uv tool run wrappers" in result.stdout
     assert "Free Claude Code v" in result.stdout
     calls = powershell_harness.calls()
     assert any(call.startswith("uv:tool install ") for call in calls)
-    assert any(call.startswith("uv:tool run --from free-claude-code==") for call in calls)
+    tool_run_calls = [call for call in calls if call.startswith("uv:tool run --from free-claude-code==")]
+    assert len(tool_run_calls) == 15  # initial verification + every generated launcher
 
     tool_bin = Path(powershell_harness.env["FAKE_TOOL_BIN"])
     command_names = (
@@ -6982,7 +6995,22 @@ def test_install_ps1_falls_back_to_uv_tool_run_when_windows_launcher_persistence
     assert (tool_bin / "fcc-update.cmd").is_file()
 
 
-def test_install_ps1_does_not_use_uv_tool_run_fallback_for_unrelated_uv_errors(
+
+
+def test_install_ps1_preserves_torch_backend_in_uv_tool_run_fallback(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    result = powershell_harness.run_functions(
+        "$TorchBackend = 'cu130'\nInstall-FreeClaudeCode",
+        fail_step="fcc-launcher-persist",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = powershell_harness.calls()
+    tool_run_calls = [call for call in calls if call.startswith("uv:tool run ")]
+    assert tool_run_calls
+    assert all('--torch-backend "cu130"' in call for call in tool_run_calls)
+\n\ndef test_install_ps1_does_not_use_uv_tool_run_fallback_for_unrelated_uv_errors(
     powershell_harness: PowerShellHarness,
 ) -> None:
     result = powershell_harness.run_functions(
