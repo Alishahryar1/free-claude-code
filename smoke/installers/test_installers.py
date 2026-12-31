@@ -7037,3 +7037,44 @@ def test_install_ps1_reports_uv_tool_run_fallback_failure_instead_of_claiming_su
     assert result.returncode != 0
     assert any(call.startswith("uv:tool run ") for call in powershell_harness.calls())
     assert "Free Claude Code v" not in result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32" or shutil.which("uv") is None, reason="Windows uv integration check")
+def test_uv_tool_run_fallback_does_not_require_fcc_console_script_executables(
+    tmp_path: Path,
+) -> None:
+    project_root = Path(__file__).resolve().parents[2]
+    uv = shutil.which("uv")
+    assert uv is not None
+
+    result = subprocess.run(
+        [
+            uv,
+            "tool",
+            "run",
+            "--isolated",
+            "--from",
+            str(project_root),
+            "--python",
+            PYTHON_VERSION,
+            "python",
+            "-c",
+            "import sys; import free_claude_code.cli.launchers.aider; print('FCC_TOOL_PREFIX=' + sys.prefix)",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=900,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    prefix_lines = [
+        line.removeprefix("FCC_TOOL_PREFIX=")
+        for line in result.stdout.splitlines()
+        if line.startswith("FCC_TOOL_PREFIX=")
+    ]
+    assert len(prefix_lines) == 1, result.stdout + result.stderr
+    scripts = Path(prefix_lines[0]) / "Scripts"
+    assert scripts.is_dir()
+    assert not (scripts / "fcc-aider.exe").exists()
