@@ -417,22 +417,40 @@ function Invoke-NativeCommand {
     }
 
     Write-InstallLog "+ $commandText"
+    $originalErrorPreference = $ErrorActionPreference
     try {
+        # Windows PowerShell 5.1 can turn redirected native stderr into a terminating
+        # NativeCommandError when ErrorActionPreference is Stop. Keep it non-terminating
+        # until LASTEXITCODE is captured so successful installs with warnings still succeed.
+        $ErrorActionPreference = "Continue"
         $global:LASTEXITCODE = 0
         $nativeOutput = @(& $FilePath @Arguments 2>&1)
         $exitCode = $LASTEXITCODE
-        $nativeText = ($nativeOutput | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
-        Write-InstallLog "Exit code ${exitCode}: $commandText`n$nativeText"
-        if ($exitCode -ne 0) {
-            Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeText
-            throw "Command failed with exit code ${exitCode}: $commandText`n$nativeText"
-        }
-        $nativeOutput | Write-Output
     }
     catch {
         Write-InstallLog $_.Exception.Message
         Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $_.Exception -Stderr $_.ToString()
         throw
+    }
+    finally {
+        $ErrorActionPreference = $originalErrorPreference
+    }
+
+    $nativeText = ($nativeOutput | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+    Write-InstallLog "Exit code ${exitCode}: $commandText`n$nativeText"
+    if ($null -eq $exitCode -or $exitCode -ne 0) {
+        throw "Command failed with exit code ${exitCode}: $commandText`n$nativeText"
+    }
+
+    # Preserve stdout as pipeline output and show stderr without converting a successful
+    # native command into a terminating PowerShell error.
+    foreach ($item in $nativeOutput) {
+        if ($item -is [Management.Automation.ErrorRecord]) {
+            Write-Host $item.ToString()
+        }
+        else {
+            Write-Output $item
+        }
     }
 }
 
