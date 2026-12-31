@@ -6424,10 +6424,8 @@ exit /b 1
     )
     assert result.returncode != 0
     output = result.stdout + result.stderr
-    assert (
-        "uv could not persist a generated Free Claude Code Windows launcher"
-        in output
-    )
+    launcher_guidance = "uv could not persist a generated Free Claude Code Windows launcher"
+    assert launcher_guidance in output
     assert "Microsoft-Windows-Windows Defender/Operational" in output
     assert "uv tool dir" in output
     assert "Do not disable Defender" in output
@@ -6479,20 +6477,24 @@ def test_install_ps1_streams_native_stderr_before_command_exits(
         r"""@echo off
 echo Downloading package metadata... 1>&2
 ping -n 7 127.0.0.1 >nul
+echo command-exited > "%TEST_UV_EXIT_MARKER%"
 echo install completed
 exit /b 0
 """,
     )
     scenario = powershell_harness.root / "streaming-scenario.ps1"
     _ = scenario.write_text(
-        f'$PythonRequest = "cpython-{PYTHON_VERSION}-windows-x86_64-none"\n'
-        f'$MinUvVersion = "{UV_MINIMUM}"\n'
-        "Invoke-NativeCommand -FilePath $env:TEST_UV_PATH -Arguments @('tool', 'install', 'free-claude-code')\n",
+        f'$PythonRequest = "cpython-{PYTHON_VERSION}-windows-x86_64-none"\\n'
+        f'$MinUvVersion = "{UV_MINIMUM}"\\n'
+        "Write-Output 'FCC_STREAMING_TEST_READY'\\n"
+        "Invoke-NativeCommand -FilePath $env:TEST_UV_PATH -Arguments @('tool', 'install', 'free-claude-code')\\n",
         encoding="utf-8",
     )
+    command_exit_marker = powershell_harness.root / "uv-command-exited"
     env = powershell_harness.env | {
         "FCC_INSTALLER_SCENARIO": str(scenario),
         "TEST_UV_PATH": str(command),
+        "TEST_UV_EXIT_MARKER": str(command_exit_marker),
         "FAIL_STEP": "",
     }
     process = subprocess.Popen(
@@ -6511,10 +6513,15 @@ exit /b 0
     )
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
+    scenario_ready = threading.Event()
     progress_seen = threading.Event()
 
     def collect(
-        pipe: io.TextIOBase | None, lines: list[str], *, progress: bool = False
+        pipe: io.TextIOBase | None,
+        lines: list[str],
+        *,
+        progress: bool = False,
+        ready: bool = False,
     ) -> None:
         if pipe is None:
             return
@@ -6522,9 +6529,14 @@ exit /b 0
             lines.append(line)
             if progress and "Downloading package metadata..." in line:
                 progress_seen.set()
+            if ready and "FCC_STREAMING_TEST_READY" in line:
+                scenario_ready.set()
 
     stdout_reader = threading.Thread(
-        target=collect, args=(process.stdout, stdout_lines), daemon=True
+        target=collect,
+        args=(process.stdout, stdout_lines),
+        kwargs={"ready": True},
+        daemon=True,
     )
     stderr_reader = threading.Thread(
         target=collect,
@@ -6535,15 +6547,23 @@ exit /b 0
     stdout_reader.start()
     stderr_reader.start()
     try:
-        assert progress_seen.wait(timeout=5), "native stderr progress was not streamed"
-        assert process.poll() is None, "native stderr was only emitted after exit"
-        assert process.wait(timeout=20) == 0
+        # Exclude PowerShell process startup and wrapper initialization from the
+        # native-command streaming deadline.
+        assert scenario_ready.wait(timeout=60), "PowerShell scenario did not start"
+        assert progress_seen.wait(timeout=30), "native stderr progress was not streamed"
+        # The batch command writes this marker only after its deliberate delay.
+        # Unlike process.poll(), this proves whether uv.cmd itself has exited.
+        assert not command_exit_marker.exists(), (
+            "native stderr was only emitted after the command exited"
+        )
+        exit_code = process.wait(timeout=30)
+        assert exit_code == 0
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait()
-        stdout_reader.join(timeout=2)
-        stderr_reader.join(timeout=2)
+            _ = process.wait()
+        stdout_reader.join(timeout=5)
+        stderr_reader.join(timeout=5)
 
     assert sum("Downloading package metadata..." in line for line in stderr_lines) == 1
     assert any("install completed" in line for line in stdout_lines)
@@ -6606,10 +6626,8 @@ exit /b 1
     output = result.stdout + result.stderr
     assert "httpx.exe" in output
     assert "Command failed with exit code" in output
-    assert (
-        "uv could not persist a generated Free Claude Code Windows launcher"
-        not in output
-    )
+    launcher_guidance = "uv could not persist a generated Free Claude Code Windows launcher"
+    assert launcher_guidance not in output
 
 
 def test_install_ps1_checks_selected_prerequisites_before_installing_uv(
