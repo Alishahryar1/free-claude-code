@@ -2000,8 +2000,14 @@ function Install-FreeClaudeCodeWithToolRun {
         $module = $moduleAndFunction[0]
         $functionName = $moduleAndFunction[1]
         $pythonExecutable = if ($commandName -eq "fcc-desktop") { "pythonw" } else { "python" }
+        $torchArguments = if ([string]::IsNullOrWhiteSpace($TorchBackend)) {
+            ""
+        }
+        else {
+            '--torch-backend "{0}"' -f $TorchBackend
+        }
         $pythonCode = "import sys; sys.argv[0]='$commandName'; from $module import $functionName; raise SystemExit($functionName())"
-        $commandLine = '"{0}" tool run --from "{1}" --python "{2}" {3} -c "{4}" %*' -f $UvPath, $PackageSpec, $PythonRequest, $pythonExecutable, $pythonCode
+        $commandLine = '"{0}" tool run --from "{1}" --python "{2}" {3} {4} -c "{5}" %*' -f $UvPath, $PackageSpec, $PythonRequest, $torchArguments, $pythonExecutable, $pythonCode
         $wrapperPath = Join-Path $toolBin "$commandName.cmd"
         $wrapperText = "@echo off" + [Environment]::NewLine +
             "setlocal" + [Environment]::NewLine +
@@ -2029,7 +2035,7 @@ rem Keep cmd from reparsing the installer block before it has been read.
     foreach ($commandName in $entryPoints.Keys) {
         $oldExecutable = Join-Path $toolBin "$commandName.exe"
         if (Test-Path -LiteralPath $oldExecutable -PathType Leaf) {
-            Move-Item -LiteralPath $oldExecutable -Destination "$oldExecutable.fcc-backup" -Force
+            Move-Item -LiteralPath $oldExecutable -Destination "${oldExecutable}.fcc-backup" -Force
         }
     }
 
