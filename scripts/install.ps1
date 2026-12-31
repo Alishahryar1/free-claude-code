@@ -428,8 +428,10 @@ function Invoke-NativeCommand {
         & $FilePath @Arguments 2>&1 | ForEach-Object {
             [void] $nativeOutput.Add($_)
             if ($_ -is [Management.Automation.ErrorRecord]) {
-                # Forward native stderr as it arrives so long-running installs remain observable.
-                Write-Error -ErrorRecord $_ -ErrorAction Continue
+                # Re-emit only the message: Windows PowerShell 5.1's native ErrorRecord
+                # repeats the stderr line in TargetObject when rendered with NormalView.
+                # Keeping this inside the pipeline forwards progress as each line arrives.
+                Write-Error -Message $_.Exception.Message -ErrorAction Continue
             }
             else {
                 Write-Output $_
@@ -446,13 +448,28 @@ function Invoke-NativeCommand {
         $ErrorActionPreference = $originalErrorPreference
     }
 
-    $nativeText = ($nativeOutput | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+    $nativeText = ($nativeOutput | ForEach-Object {
+        if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message }
+        else { $_.ToString() }
+    }) -join [Environment]::NewLine
+    $nativeErrorText = ($nativeOutput |
+        Where-Object { $_ -is [Management.Automation.ErrorRecord] } |
+        ForEach-Object { $_.Exception.Message }) -join [Environment]::NewLine
     Write-InstallLog "Exit code ${exitCode}: $commandText`n$nativeText"
     if ($null -eq $exitCode -or $exitCode -ne 0) {
-        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeText
-        # Native stdout/stderr has already been forwarded. Keep the exception concise
-        # so PowerShell 5.1 does not print the same native diagnostic a second time.
-        throw "Command failed with exit code ${exitCode}: $commandText"
+        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeErrorText
+        # Keep stdout out of the exception because it has already been streamed. Preserve
+        # stderr as an inner cause for callers without repeating it in PowerShell NormalView.
+        $nativeCause = if ($nativeErrorText) {
+            [InvalidOperationException]::new($nativeErrorText)
+        }
+        else {
+            [InvalidOperationException]::new("Native command exited without stderr.")
+        }
+        throw [InvalidOperationException]::new(
+            "Command failed with exit code ${exitCode}: $commandText",
+            $nativeCause
+        )
     }
 }
 
@@ -1249,7 +1266,8 @@ function Invoke-OpenCodeUpgrade {
         return [pscustomobject] @{ Command = $command; Version = $version }
     }
     catch {
-        throw "OpenCode upgrade $Target failed: $($_.Exception.Message) Finish the official upgrade manually, then rerun the installer."
+        $message = "OpenCode upgrade $Target failed: $($_.Exception.Message) Finish the official upgrade manually, then rerun the installer."
+        throw [InvalidOperationException]::new($message, $_.Exception)
     }
     finally {
         $env:Path = $savedPath

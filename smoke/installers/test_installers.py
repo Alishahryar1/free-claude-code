@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import tomllib
 import zipfile
 from dataclasses import dataclass
@@ -6413,6 +6414,7 @@ def test_install_ps1_identifies_uv_launcher_persistence_failures(
     write_executable(
         uv_script,
         rf"""@echo off
+echo uv stdout marker
 echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: Windows file operation failed (os error {code}) 1>&2
 exit /b 1
 """,
@@ -6431,6 +6433,8 @@ exit /b 1
     assert "Do not disable Defender" in output
     assert "fcc-aider.exe" in result.stderr
     assert f"(os error {code})" in result.stderr
+    assert result.stderr.count("Failed to persist temporary file") == 1
+    assert result.stdout.count("uv stdout marker") == 1
     assert output.count("Failed to persist temporary file") == 1
     assert (
         output.count(
@@ -6464,6 +6468,124 @@ exit /b 0
     assert result.stderr.count("Downloading package metadata...") == 1
     assert "install completed" in output
     assert "Command failed with exit code" not in output
+
+
+def test_install_ps1_streams_native_stderr_before_command_exits(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    command = powershell_harness.bin_dir / "uv.cmd"
+    write_executable(
+        command,
+        r"""@echo off
+echo Downloading package metadata... 1>&2
+ping -n 7 127.0.0.1 >nul
+echo install completed
+exit /b 0
+""",
+    )
+    scenario = powershell_harness.root / "streaming-scenario.ps1"
+    _ = scenario.write_text(
+        f'$PythonRequest = "cpython-{PYTHON_VERSION}-windows-x86_64-none"\n'
+        f'$MinUvVersion = "{UV_MINIMUM}"\n'
+        "Invoke-NativeCommand -FilePath $env:TEST_UV_PATH -Arguments @('tool', 'install', 'free-claude-code')\n",
+        encoding="utf-8",
+    )
+    env = powershell_harness.env | {
+        "FCC_INSTALLER_SCENARIO": str(scenario),
+        "TEST_UV_PATH": str(command),
+        "FAIL_STEP": "",
+    }
+    process = subprocess.Popen(
+        [
+            powershell_harness.powershell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(powershell_harness.wrapper),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+    progress_seen = threading.Event()
+
+    def collect(
+        pipe: io.TextIOBase | None, lines: list[str], *, progress: bool = False
+    ) -> None:
+        if pipe is None:
+            return
+        for line in pipe:
+            lines.append(line)
+            if progress and "Downloading package metadata..." in line:
+                progress_seen.set()
+
+    stdout_reader = threading.Thread(
+        target=collect, args=(process.stdout, stdout_lines), daemon=True
+    )
+    stderr_reader = threading.Thread(
+        target=collect,
+        args=(process.stderr, stderr_lines),
+        kwargs={"progress": True},
+        daemon=True,
+    )
+    stdout_reader.start()
+    stderr_reader.start()
+    try:
+        assert progress_seen.wait(timeout=5), "native stderr progress was not streamed"
+        assert process.poll() is None, "native stderr was only emitted after exit"
+        assert process.wait(timeout=20) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        stdout_reader.join(timeout=2)
+        stderr_reader.join(timeout=2)
+
+    assert sum("Downloading package metadata..." in line for line in stderr_lines) == 1
+    assert any("install completed" in line for line in stdout_lines)
+
+
+def test_install_ps1_preserves_opencode_upgrade_native_cause(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    command = powershell_harness.bin_dir / "opencode.cmd"
+    write_executable(
+        command,
+        r"""@echo off
+echo OpenCode upgrade stdout marker
+echo OpenCode native failure marker 1>&2
+exit /b 1
+""",
+    )
+    powershell_harness.env["TEST_OPENCODE_PATH"] = str(command)
+    try:
+        result = powershell_harness.run_functions(
+            "$script:OriginalOpenCode = $null\n"
+            "$script:OriginalOpenCodeSearchPath = $env:Path\n"
+            "try {\n"
+            "    Invoke-OpenCodeUpgrade -OpenCodePath $env:TEST_OPENCODE_PATH -Target '1.0.0'\n"
+            "    throw 'Expected OpenCode upgrade to fail.'\n"
+            "} catch {\n"
+            "    $cause = $_.Exception\n"
+            "    $found = $false\n"
+            "    while ($null -ne $cause) {\n"
+            "        if ($cause.Message.Contains('OpenCode native failure marker')) { $found = $true; break }\n"
+            "        $cause = $cause.InnerException\n"
+            "    }\n"
+            "    if (-not $found) { throw 'OpenCode native stderr cause was lost.' }\n"
+            "    Write-Output 'OpenCode native cause preserved.'\n"
+            "}\n",
+        )
+    finally:
+        del powershell_harness.env["TEST_OPENCODE_PATH"]
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OpenCode native cause preserved." in result.stdout
+    assert result.stdout.count("OpenCode upgrade stdout marker") == 1
+    assert result.stderr.count("OpenCode native failure marker") == 1
 
 
 def test_install_ps1_does_not_misidentify_other_uv_persistence_failures(
