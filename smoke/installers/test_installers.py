@@ -7011,7 +7011,9 @@ def test_install_ps1_preserves_torch_backend_in_uv_tool_run_fallback(
     assert tool_run_calls
     assert all("--isolated" in call for call in tool_run_calls)
     assert all('--torch-backend "cu130"' in call for call in tool_run_calls)
-\n\ndef test_install_ps1_does_not_use_uv_tool_run_fallback_for_unrelated_uv_errors(
+
+
+def test_install_ps1_does_not_use_uv_tool_run_fallback_for_unrelated_uv_errors(
     powershell_harness: PowerShellHarness,
 ) -> None:
     result = powershell_harness.run_functions(
