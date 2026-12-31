@@ -2599,6 +2599,7 @@ if not "%FAIL_STEP%"=="fcc-missing" copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%
 if not exist "%UV_TOOLS_DIR%\free-claude-code\Scripts" mkdir "%UV_TOOLS_DIR%\free-claude-code\Scripts"
 if not exist "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info" mkdir "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info"
 echo complete>"%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info\INSTALLER"
+for %%N in (fcc-server fcc-doctor fcc-desktop fcc-claude fcc-codex fcc-pi fcc-opencode fcc-cline fcc-hermes fcc-dsh fcc-grok fcc-muse fcc-agy) do copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\%%N.exe" >nul
 if "%FAIL_STEP%"=="fcc-launcher-missing-always" echo partial>"%FAKE_FIXTURES%\uv-partial-install.marker"
 if "%FAIL_STEP%"=="fcc-launcher-success-missing" (
     if not exist "%FAKE_FIXTURES%\uv-missing-launcher-once.marker" (
@@ -2607,8 +2608,7 @@ if "%FAIL_STEP%"=="fcc-launcher-success-missing" (
     ) else (
         copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\fcc-aider.exe" >nul
     )
-)
-if not "%FAIL_STEP%"=="fcc-launcher-missing-always" if not "%FAIL_STEP%"=="fcc-launcher-success-missing" (
+) else if not "%FAIL_STEP%"=="fcc-launcher-missing-always" (
     copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\fcc-aider.exe" >nul
 )
 exit /b 0
@@ -7013,13 +7013,30 @@ def test_install_ps1_retries_windows_install_after_launcher_persistence_failure(
     assert "--reinstall-package free-claude-code" in install_calls[1]
     server_launcher = Path(powershell_harness.env["FAKE_TOOL_BIN"]) / "fcc-server.cmd"
     assert server_launcher.is_file()
-    aider_launcher = (
+    scripts_dir = (
         Path(powershell_harness.env["FAKE_UV_TOOL_DIR"])
         / "free-claude-code"
         / "Scripts"
-        / "fcc-aider.exe"
     )
-    assert aider_launcher.is_file()
+    assert all(
+        (scripts_dir / f"{name}.exe").is_file()
+        for name in (
+            "fcc-server",
+            "fcc-doctor",
+            "fcc-desktop",
+            "fcc-claude",
+            "fcc-codex",
+            "fcc-pi",
+            "fcc-opencode",
+            "fcc-cline",
+            "fcc-hermes",
+            "fcc-dsh",
+            "fcc-grok",
+            "fcc-muse",
+            "fcc-agy",
+            "fcc-aider",
+        )
+    )
 
 
 def test_install_ps1_repairs_missing_launcher_after_successful_uv_exit(
