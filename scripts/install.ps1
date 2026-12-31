@@ -1968,6 +1968,14 @@ function Get-PackageSpec {
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
     $packageSpec = Get-PackageSpec
+    $uvPath = "uv"
+    if (-not $DryRun) {
+        $uvCommand = Get-ApplicationCommand "uv"
+        if (-not $uvCommand) {
+            throw "uv is not available for the Free Claude Code installation."
+        }
+        $uvPath = $uvCommand.Source
+    }
     $reinstallFccPackage = $false
     $maxAttempts = if ($env:OS -eq "Windows_NT") { 3 } else { 1 }
 
@@ -1989,7 +1997,7 @@ function Install-FreeClaudeCode {
 
         $retryReason = ""
         try {
-            Invoke-NativeCommand -FilePath "uv" -Arguments $arguments
+            Invoke-NativeCommand -FilePath $uvPath -Arguments $arguments
             if ($DryRun) { return }
         }
         catch {
@@ -2010,7 +2018,7 @@ function Install-FreeClaudeCode {
 
         if (-not $retryReason -and $env:OS -eq "Windows_NT") {
             # Confirm the entry point inside the tool environment, not just its bin shim.
-            $toolDirectory = Invoke-Utf8NativeCapture -FilePath "uv" -Arguments @("tool", "dir")
+            $toolDirectory = Invoke-Utf8NativeCapture -FilePath $uvPath -Arguments @("tool", "dir")
             if ([string]::IsNullOrWhiteSpace($toolDirectory)) {
                 throw "uv returned an empty tool directory after installing Free Claude Code."
             }
