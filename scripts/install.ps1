@@ -2007,7 +2007,7 @@ function Install-FreeClaudeCodeWithToolRun {
             '--torch-backend "{0}"' -f $TorchBackend
         }
         $pythonCode = "import sys; sys.argv[0]='$commandName'; from $module import $functionName; raise SystemExit($functionName())"
-        $commandLine = 'call "{0}" tool run --from "{1}" --python "{2}" {3} {4} -c "{5}" %*' -f $UvPath, $PackageSpec, $PythonRequest, $torchArguments, $pythonExecutable, $pythonCode
+        $commandLine = 'call "{0}" tool run --isolated --from "{1}" --python "{2}" {3} {4} -c "{5}" %*' -f $UvPath, $PackageSpec, $PythonRequest, $torchArguments, $pythonExecutable, $pythonCode
         $wrapperPath = Join-Path $toolBin "$commandName.cmd"
         $wrapperText = "@echo off" + [Environment]::NewLine +
             "setlocal" + [Environment]::NewLine +
