@@ -6957,7 +6957,8 @@ def test_install_ps1_retries_windows_install_after_launcher_persistence_failure(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Retrying the installation (attempt 2 of 3)" in result.stdout
     install_calls = [
-        call for call in powershell_harness.calls()
+        call
+        for call in powershell_harness.calls()
         if call.startswith("uv:tool install ")
     ]
     assert len(install_calls) == 2
@@ -6977,7 +6978,8 @@ def test_install_ps1_stops_after_repeated_launcher_persistence_failures(
 
     assert result.returncode != 0
     install_calls = [
-        call for call in powershell_harness.calls()
+        call
+        for call in powershell_harness.calls()
         if call.startswith("uv:tool install ")
     ]
     assert len(install_calls) == 3
@@ -7000,7 +7002,8 @@ def test_install_ps1_does_not_retry_unrelated_uv_tool_install_errors(
 
     assert result.returncode != 0
     install_calls = [
-        call for call in powershell_harness.calls()
+        call
+        for call in powershell_harness.calls()
         if call.startswith("uv:tool install ")
     ]
     assert len(install_calls) == 1
