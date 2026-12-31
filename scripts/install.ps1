@@ -13,6 +13,19 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
+# Keep uv tool environments out of Windows' roaming profile by default.
+# Roaming-profile synchronization and enterprise policies can interfere with
+# uv's atomic writes while it creates Windows console-script launchers.
+# Respect an explicit UV_TOOL_DIR supplied by the user or their environment.
+if (
+    ($env:OS -eq "Windows_NT") -and
+    [string]::IsNullOrWhiteSpace($env:UV_TOOL_DIR) -and
+    (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA))
+) {
+    $env:UV_TOOL_DIR = Join-Path $env:LOCALAPPDATA "uv\tools"
+    Write-Host "Using the local Windows uv tool directory: $env:UV_TOOL_DIR"
+}
+
 # Windows PowerShell started from a PowerShell 7 terminal (as fcc-update.cmd is) inherits
 # pwsh's module paths, then fails to autoload its own built-in modules here and in every
 # vendor installer we start. Drop the pwsh paths, as pwsh does when it starts powershell.exe.
@@ -1965,92 +1978,6 @@ function Get-PackageSpec {
     return $spec
 }
 
-function Install-FreeClaudeCodeWithToolRun {
-    param(
-        [string] $UvPath,
-        [string] $PackageSpec
-    )
-
-    # uv tool install creates a Windows executable shim for every project
-    # entry point. Some AV/EDR products remove or lock one of those temporary
-    # executables while uv is persisting it, aborting the whole installation.
-    # uv tool run only needs the requested command, so run each FCC entry point
-    # through the isolated, version-pinned environment and keep small .cmd
-    # launchers in uv's normal executable directory.
-    $toolBin = Add-UvToolBinDirectory -UvPath $UvPath
-    $entryPoints = [ordered]@{
-        "fcc-server" = "free_claude_code.cli.entrypoints:serve"
-        "fcc-doctor" = "free_claude_code.cli.entrypoints:doctor"
-        "fcc-claude" = "free_claude_code.cli.launchers.claude:launch"
-        "fcc-codex" = "free_claude_code.cli.launchers.codex:launch"
-        "fcc-pi" = "free_claude_code.cli.launchers.pi:launch"
-        "fcc-opencode" = "free_claude_code.cli.launchers.opencode:launch"
-        "fcc-cline" = "free_claude_code.cli.launchers.cline:launch"
-        "fcc-hermes" = "free_claude_code.cli.launchers.hermes:launch"
-        "fcc-dsh" = "free_claude_code.cli.launchers.dsh:launch"
-        "fcc-grok" = "free_claude_code.cli.launchers.grok:launch"
-        "fcc-muse" = "free_claude_code.cli.launchers.muse:launch"
-        "fcc-agy" = "free_claude_code.cli.launchers.agy:launch"
-        "fcc-aider" = "free_claude_code.cli.launchers.aider:launch"
-        "fcc-desktop" = "free_claude_code.cli.desktop_entrypoint:launch"
-    }
-
-    foreach ($commandName in $entryPoints.Keys) {
-        $moduleAndFunction = $entryPoints[$commandName].Split(":", 2)
-        $module = $moduleAndFunction[0]
-        $functionName = $moduleAndFunction[1]
-        $pythonExecutable = if ($commandName -eq "fcc-desktop") { "pythonw" } else { "python" }
-        $torchArguments = if ([string]::IsNullOrWhiteSpace($TorchBackend)) {
-            ""
-        }
-        else {
-            '--torch-backend "{0}"' -f $TorchBackend
-        }
-        $pythonCode = "import sys; sys.argv[0]='$commandName'; from $module import $functionName; raise SystemExit($functionName())"
-        $commandLine = 'call "{0}" tool run --isolated --from "{1}" --python "{2}" {3} {4} -c "{5}" %*' -f $UvPath, $PackageSpec, $PythonRequest, $torchArguments, $pythonExecutable, $pythonCode
-        $wrapperPath = Join-Path $toolBin "$commandName.cmd"
-        $wrapperText = "@echo off" + [Environment]::NewLine +
-            "setlocal" + [Environment]::NewLine +
-            $commandLine + [Environment]::NewLine +
-            "exit /b %ERRORLEVEL%" + [Environment]::NewLine
-        [IO.File]::WriteAllText($wrapperPath, $wrapperText, [Text.Encoding]::ASCII)
-        Write-InstallLog "Created uv tool run launcher: $wrapperPath"
-    }
-
-    # The updater is a shared script rather than a Python entry point.
-    $updateWrapper = @'
-@echo off
-setlocal
-rem Keep cmd from reparsing the installer block before it has been read.
-(
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/Alishahryar1/free-claude-code/main/scripts/install.ps1'))) -Update" %*
-  call exit /b %%errorlevel%%
-)
-'@
-    $updatePath = Join-Path $toolBin "fcc-update.cmd"
-    [IO.File]::WriteAllText($updatePath, $updateWrapper, [Text.Encoding]::ASCII)
-
-    # Prefer our wrappers over any launchers left by a partially successful
-    # previous uv tool installation. Preserve the old files for recovery.
-    foreach ($commandName in $entryPoints.Keys) {
-        $oldExecutable = Join-Path $toolBin "$commandName.exe"
-        if (Test-Path -LiteralPath $oldExecutable -PathType Leaf) {
-            Move-Item -LiteralPath $oldExecutable -Destination "${oldExecutable}.fcc-backup" -Force
-        }
-    }
-
-    $script:FccToolRunFallback = $true
-    $script:FccToolBinDirectory = $toolBin
-
-    # Exercise the same wrapper users will run before reporting success.
-    $serverCommand = Join-Path $toolBin "fcc-server.cmd"
-    $versionOutput = Invoke-Utf8NativeCapture -FilePath $serverCommand -Arguments @("--version")
-    if ([string]::IsNullOrWhiteSpace($versionOutput)) {
-        throw "The uv tool run fallback did not return the FCC server version."
-    }
-    Write-Host $versionOutput
-}
-
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
     $packageSpec = Get-PackageSpec
@@ -2066,34 +1993,7 @@ function Install-FreeClaudeCode {
         $arguments += @("--torch-backend", $TorchBackend)
     }
     $arguments += $packageSpec
-
-    $uvPath = "uv"
-    if (-not $DryRun) {
-        $uvCommand = Get-ApplicationCommand "uv"
-        if (-not $uvCommand) {
-            throw "uv is not available for the Free Claude Code installation."
-        }
-        $uvPath = $uvCommand.Source
-    }
-
-    try {
-        Invoke-NativeCommand -FilePath $uvPath -Arguments $arguments
-    }
-    catch {
-        $failureText = $_.ToString()
-        for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
-            if ($cause.Message) { $failureText += [Environment]::NewLine + $cause.Message }
-        }
-        $launcherPersistenceFailure = $failureText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\.exe.*?\(os error (2|5)\)'
-        if (($env:OS -eq "Windows_NT") -and (-not $DryRun) -and $launcherPersistenceFailure) {
-            $message = "uv could not persist one of FCC's generated Windows .exe launchers. Retrying with uv tool run wrappers, which avoid generating every FCC entry-point executable in the persistent tool environment."
-            Write-Host $message
-            Write-InstallLog $message
-            Install-FreeClaudeCodeWithToolRun -UvPath $uvPath -PackageSpec $packageSpec
-            return
-        }
-        throw
-    }
+    Invoke-NativeCommand -FilePath "uv" -Arguments $arguments
 }
 
 function Export-FccDesktopIcon {
