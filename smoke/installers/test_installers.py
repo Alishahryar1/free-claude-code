@@ -6963,7 +6963,7 @@ foreach ($commandName in @(
     assert "Free Claude Code v" in result.stdout
     calls = powershell_harness.calls()
     assert any(call.startswith("uv:tool install ") for call in calls)
-    tool_run_calls = [call for call in calls if call.startswith("uv:tool run --from free-claude-code==")]
+    tool_run_calls = [call for call in calls if call.startswith("uv:tool run --isolated --from free-claude-code==")]
     assert len(tool_run_calls) == 15  # initial verification + every generated launcher
 
     tool_bin = Path(powershell_harness.env["FAKE_TOOL_BIN"])
@@ -7009,6 +7009,7 @@ def test_install_ps1_preserves_torch_backend_in_uv_tool_run_fallback(
     calls = powershell_harness.calls()
     tool_run_calls = [call for call in calls if call.startswith("uv:tool run ")]
     assert tool_run_calls
+    assert all("--isolated" in call for call in tool_run_calls)
     assert all('--torch-backend "cu130"' in call for call in tool_run_calls)
 \n\ndef test_install_ps1_does_not_use_uv_tool_run_fallback_for_unrelated_uv_errors(
     powershell_harness: PowerShellHarness,
