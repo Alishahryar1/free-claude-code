@@ -1983,7 +1983,14 @@ function Install-FreeClaudeCode {
     $packageSpec = Get-PackageSpec
     $arguments = @(
         "tool",
-        "install",
+        "install"
+    )
+    if ($env:OS -eq "Windows_NT") {
+        # A previous failed install may have left some launchers in the shared bin dir.
+        # Replace those launchers when moving the tool environment out of AppData\Roaming.
+        $arguments += "--force"
+    }
+    $arguments += @(
         "--refresh-package",
         "free-claude-code",
         "--python",
