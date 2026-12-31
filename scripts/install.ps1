@@ -449,7 +449,7 @@ function Invoke-NativeCommand {
     Write-InstallLog "Exit code ${exitCode}: $commandText`n$nativeText"
     if ($null -eq $exitCode -or $exitCode -ne 0) {
         Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeText
-        throw "Command failed with exit code ${exitCode}: $commandText`n$nativeText"
+        throw "Command failed with exit code ${exitCode}: $commandText"
     }
 }
 
