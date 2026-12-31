@@ -2785,6 +2785,7 @@ def powershell_harness(
     bin_dir = tmp_path / "bin"
     fixtures = tmp_path / "fixtures"
     tool_bin = tmp_path / "tool-bin"
+    uv_tool_dir = tmp_path / "uv-tools"
     home = tmp_path / "home"
     local_app_data = tmp_path / "local-app-data"
     app_data = tmp_path / "app-data"
@@ -3235,6 +3236,7 @@ $installer = [scriptblock]::Create($installerSource)
     _ = env.pop("UV_INSTALL_DIR", None)
     _ = env.pop("UV_UNMANAGED_INSTALL", None)
     _ = env.pop("UV_TOOL_BIN_DIR", None)
+    _ = env.pop("UV_TOOL_DIR", None)
     _ = env.pop("CARGO_HOME", None)
     _ = env.pop("GROK_BIN_DIR", None)
     _ = env.pop("HERMES_HOME", None)
