@@ -9,7 +9,7 @@ from free_claude_code.core.anthropic import (
     ContentType,
     ThinkTagParser,
 )
-from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.anthropic.thinking import ContentChunk
 from tests.stream_contracts import (
@@ -135,8 +135,12 @@ def _events_from_text_chunks(
     *,
     enable_thinking: bool = True,
 ) -> list[str]:
-    sse = builder or ScriptedLedger("msg_contract", "contract-model")
-    out: list[str] = [] if builder else [sse.message_start()]
+    sse = (
+        builder
+        if builder is not None
+        else ScriptedLedger("msg_contract", "contract-model")
+    )
+    out: list[str] = [] if builder is not None else [sse.message_start()]
     parser = ThinkTagParser()
 
     for chunk in chunks:
@@ -168,5 +172,5 @@ def _emit_parser_parts(
     return out
 
 
-def _parse_builder_events(chunks: Iterable[str]):
+def _parse_builder_events(chunks: Iterable[str]) -> list[SSEEvent]:
     return parse_sse_text("".join(chunks))

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import is_wire_mapping
 
 type ProviderFailureOverride = Callable[[Exception], ExecutionFailure | None]
 """A provider hook that maps its own raw failures before generic classification."""
@@ -13,9 +14,11 @@ _CONTEXT_WINDOW_ERROR_CODE = "context_length_exceeded"
 _CONTEXT_WINDOW_FINISH_REASON = "model_context_window_exceeded"
 
 
-def overloaded_provider_failure() -> ExecutionFailure:
-    """Return the canonical provider-overload meaning and stable wording."""
-    return ExecutionFailure(FailureKind.OVERLOADED, 529, OVERLOADED_MESSAGE, True)
+def overloaded_provider_failure(
+    message: str = OVERLOADED_MESSAGE,
+) -> ExecutionFailure:
+    """Return the canonical retryable provider-overload failure."""
+    return ExecutionFailure(FailureKind.OVERLOADED, 529, message, True)
 
 
 def context_window_exceeded_provider_failure(
@@ -49,9 +52,9 @@ def reports_context_window_incomplete(
     if event_type != "response.incomplete":
         return False
     response = payload.get("response")
-    if not isinstance(response, Mapping):
+    if not is_wire_mapping(response):
         return False
     details = response.get("incomplete_details")
-    return isinstance(details, Mapping) and is_context_window_finish_reason(
+    return is_wire_mapping(details) and is_context_window_finish_reason(
         details.get("reason")
     )

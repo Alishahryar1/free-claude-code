@@ -31,17 +31,17 @@ def test_feature_inventory_is_unique_and_decision_complete() -> None:
     assert "claude_pick" not in ids
 
     for feature in FEATURE_INVENTORY:
-        assert feature.title.strip(), feature
-        assert feature.skip_policy.strip(), feature
-        assert feature.pytest_contract_tests, feature
+        assert feature.title.strip() != "", feature
+        assert feature.skip_policy.strip() != "", feature
+        assert len(feature.pytest_contract_tests) > 0, feature
         assert feature.has_pytest_coverage, feature
-        if feature.product_e2e_tests:
-            assert feature.smoke_targets, feature
-            assert not feature.product_e2e_reason, feature
+        if len(feature.product_e2e_tests) > 0:
+            assert len(feature.smoke_targets) > 0, feature
+            assert feature.product_e2e_reason == "", feature
         else:
-            assert feature.product_e2e_reason.strip(), feature
-        if feature.live_prereq_tests:
-            assert feature.smoke_targets, feature
+            assert feature.product_e2e_reason.strip() != "", feature
+        if len(feature.live_prereq_tests) > 0:
+            assert len(feature.smoke_targets) > 0, feature
 
 
 def test_feature_inventory_test_owners_exist() -> None:
@@ -59,8 +59,8 @@ def test_feature_inventory_test_owners_exist() -> None:
 def test_product_coverage_is_not_satisfied_by_prereq_probes() -> None:
     for feature in FEATURE_INVENTORY:
         overlap = set(feature.live_prereq_tests) & set(feature.product_e2e_tests)
-        assert not overlap, (feature.feature_id, sorted(overlap))
-        if feature.product_e2e_tests:
+        assert len(overlap) == 0, (feature.feature_id, sorted(overlap))
+        if len(feature.product_e2e_tests) > 0:
             assert all("_e2e" in name for name in feature.product_e2e_tests), feature
 
 
@@ -114,5 +114,5 @@ def _assert_owner_exists(owner: str, repo_root: Path, test_names: set[str]) -> N
     path_part, _, node_name = owner.partition("::")
     path = repo_root / path_part
     assert path.exists(), owner
-    if node_name:
+    if node_name != "":
         assert node_name in test_names, owner

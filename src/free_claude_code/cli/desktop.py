@@ -58,7 +58,7 @@ class DesktopController:
     ) -> None:
         self._supervisor = supervisor
         self._open_admin = open_admin
-        self._server_run = run_server or supervisor.run
+        self._server_run = run_server if run_server is not None else supervisor.run
         self._thread_lock = threading.Lock()
         self._server_thread: threading.Thread | None = None
         self._tray = tray_factory(self)
@@ -89,7 +89,7 @@ class DesktopController:
         with self._thread_lock:
             thread = self._server_thread
         if thread is not None and thread.is_alive():
-            self._supervisor.request_restart()
+            _ = self._supervisor.request_restart()
             return
         self._start_server()
 
@@ -141,7 +141,7 @@ def launch_desktop(
         if not acquired:
             try:
                 if not auto_started:
-                    open_admin_when_ready(
+                    _ = open_admin_when_ready(
                         load_server_settings(), stop_event=supervisor.stop_event
                     )
             finally:

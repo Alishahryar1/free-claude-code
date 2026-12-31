@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -19,9 +18,10 @@ from tests.providers.support import (
     REASONING_ON,
     capture_openai_chat_wire_body,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload
 
@@ -58,9 +58,8 @@ def test_encodes_documented_chat_template_thinking_control(
     reasoning: ReasoningPolicy,
     enabled: bool,
 ) -> None:
-    body = poolside_provider._chat._build_request_body(
-        _request(extra_body={"top_k": 20}),
-        reasoning=reasoning,
+    body = messages_chat_body(
+        poolside_provider, _request(extra_body={"top_k": 20}), reasoning=reasoning
     )
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -73,9 +72,8 @@ def test_encodes_documented_chat_template_thinking_control(
 def test_omits_thinking_control_for_poolside_default(
     poolside_provider: OpenAIChatProvider,
 ) -> None:
-    body = poolside_provider._chat._build_request_body(
-        _request(),
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        poolside_provider, _request(), reasoning=ReasoningPolicy.provider_default()
     )
 
     assert "extra_body" not in body
@@ -92,7 +90,7 @@ def test_rejects_caller_reasoning_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override reasoning"):
-        poolside_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+        _ = messages_chat_body(poolside_provider, request, reasoning=REASONING_ON)
 
 
 def test_replays_reasoning_content_with_tool_history(
@@ -127,10 +125,7 @@ def test_replays_reasoning_content_with_tool_history(
         ]
     )
 
-    body = poolside_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(poolside_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",
@@ -153,7 +148,7 @@ def test_replays_reasoning_content_with_tool_history(
         "content": "print('hello')",
     }
     assert (
-        poolside_provider._profile.native_reasoning_delta(
+        poolside_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"
@@ -164,10 +159,7 @@ def test_replays_reasoning_content_with_tool_history(
 async def test_thinking_control_reaches_wire_as_top_level_extension(
     poolside_provider: OpenAIChatProvider,
 ) -> None:
-    body = poolside_provider._chat._build_request_body(
-        _request(),
-        reasoning=REASONING_OFF,
-    )
+    body = messages_chat_body(poolside_provider, _request(), reasoning=REASONING_OFF)
 
     wire = await capture_openai_chat_wire_body(body)
 
@@ -176,41 +168,30 @@ async def test_thinking_control_reaches_wire_as_top_level_extension(
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_documented_url_and_bearer_auth(
-    poolside_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": _MODEL,
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "poolside",
-                    }
-                ],
-            },
-        )
-
-    await poolside_provider._client.close()
-    poolside_provider._client = AsyncOpenAI(
-        api_key="wire-poolside-key",
-        base_url=POOLSIDE_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
+    provider = profiled_provider(
+        "poolside",
+        make_provider_config(
+            api_key="wire-poolside-key", base_url=POOLSIDE_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await poolside_provider.list_model_infos()
-    finally:
-        await poolside_provider.cleanup()
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": _MODEL,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "poolside",
+                }
+            ],
+        },
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://inference.poolside.ai/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-poolside-key"
+    assert str(response.request.url) == "https://inference.poolside.ai/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-poolside-key"

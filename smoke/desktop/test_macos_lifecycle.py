@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from free_claude_code.cli.commands import ServerStatus
+from free_claude_code.core.json_types import JsonObject
 from smoke.desktop.conftest import InstalledDesktop
 from smoke.desktop.support import bundle_pids, capture, launched, wait_report
 from tests.wire_payload import (
@@ -24,13 +25,13 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS")
 
 
-def wait_status(port: int, *, previous: str | None = None):
+def wait_status(port: int, *, previous: str | None = None) -> JsonObject:
     deadline = time.monotonic() + 30
     with httpx.Client(trust_env=False, timeout=1) as client:
         while time.monotonic() < deadline:
             try:
                 response = client.get(f"http://127.0.0.1:{port}/admin/api/status")
-                response.raise_for_status()
+                _ = response.raise_for_status()
                 status = response_object(response)
                 if status["status"] == "running" and status["instance_id"] != previous:
                     return status
@@ -40,13 +41,13 @@ def wait_status(port: int, *, previous: str | None = None):
     raise AssertionError("FCC did not serve a new running instance")
 
 
-def command(output: Path, action: str):
+def command(output: Path, action: str) -> None:
     pending = output.with_suffix(".next-command")
-    pending.write_text(action)
-    pending.replace(output.with_suffix(".command"))
+    _ = pending.write_text(action)
+    _ = pending.replace(output.with_suffix(".command"))
 
 
-def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
+def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> None:
     installed = installed_desktop
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
@@ -58,7 +59,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
         report = wait_report(
             output,
             lambda r: (
-                r.get("intersects_screen")
+                r.get("intersects_screen") is True
                 and r.get("server_status") == ServerStatus.RUNNING
             ),
             process,
@@ -76,7 +77,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
                 .split('\nparse_args "$@"\n', 1)[0]
             )
             scenario = installed["root"] / f"guard-{script}"
-            scenario.write_text(source + "\n" + body + "\n")
+            _ = scenario.write_text(source + "\n" + body + "\n")
             guard = subprocess.run(
                 ["/bin/sh", str(scenario)],
                 env=installed["env"],
@@ -114,10 +115,10 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
             finally:
                 if second.poll() is None:
                     second.kill()
-                    second.wait()
+                    _ = second.wait()
         duplicate_report = decode_object(duplicate.read_text())
         assert duplicate_report["pid"] != report["pid"]
-        assert duplicate_report["loop_finished"]
+        assert duplicate_report["loop_finished"] is True
         assert bundle_pids(installed["app"]) == {report["pid"]}
         assert wait_status(port)["instance_id"] == initial["instance_id"]
 
@@ -138,7 +139,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
         assert process.wait(timeout=30) == 0
         report = decode_object(output.read_text())
         assert report["actions"] == ["Restart Server", "Quit"]
-        assert report["loop_finished"]
+        assert report["loop_finished"] is True
     with socket.socket() as freed:
         assert freed.connect_ex(("127.0.0.1", port)) != 0
     assert bundle_pids(installed["app"]) == set()
@@ -146,7 +147,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
         freed.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         freed.bind(("127.0.0.1", port))
     # Locks must be available to a fresh interpreter after Quit.
-    subprocess.run(
+    _ = subprocess.run(
         [
             str(installed["python"]),
             "-c",
@@ -161,7 +162,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
 
     updated = installed["root"] / "updated venv"
     installed["create_venv"](updated)
-    subprocess.run(
+    _ = subprocess.run(
         [str(updated / "bin/fcc-desktop"), "--install-macos-app"],
         env=installed["env"],
         check=True,
@@ -174,12 +175,12 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
         report = wait_report(
             output,
             lambda r: (
-                r.get("intersects_screen")
+                r.get("intersects_screen") is True
                 and r.get("server_status") == ServerStatus.RUNNING
             ),
             process,
         )
         assert report["executable"] == str(updated / "bin/python")
-        wait_status(port)
+        _ = wait_status(port)
         command(output, "Quit")
         assert process.wait(timeout=30) == 0

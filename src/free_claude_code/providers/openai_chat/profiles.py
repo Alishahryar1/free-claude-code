@@ -3,13 +3,13 @@
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.json_types import wire_field
+from free_claude_code.core.json_types import JsonObject, JsonValue, wire_field
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import (
@@ -19,7 +19,6 @@ from free_claude_code.providers.model_listing import (
     live_provider_context_window_consensus,
 )
 
-from .base_url import openai_v1_base_url
 from .extra_body import (
     validate_extra_body_does_not_override_canonical_fields,
     validate_extra_body_does_not_override_reasoning_fields,
@@ -121,7 +120,6 @@ class OpenAIChatProfile:
     postprocessors: tuple[OpenAIChatPostprocessor, ...] = ()
     model_ids_are_routable: bool = True
     model_listing: OpenAIModelListing = OpenAIModelListing()
-    normalize_base_url: bool = False
     reasoning_delta_field: Literal["reasoning_content", "reasoning"] = (
         "reasoning_content"
     )
@@ -135,13 +133,10 @@ class OpenAIChatProfile:
     def provider_name(self) -> str:
         return self.request_policy.provider_name
 
-    def base_url(self, configured: str) -> str:
-        return openai_v1_base_url(configured) if self.normalize_base_url else configured
-
     def native_reasoning_delta(self, delta: object) -> tuple[str, str | None]:
         """Return the selected value together with its actual upstream field."""
         value = wire_field(delta, self.reasoning_delta_field)
-        if isinstance(value, str) and value:
+        if isinstance(value, str) and value != "":
             return self.reasoning_delta_field, value
         fallback = self.reasoning_delta_fallback_field
         if fallback is None:
@@ -153,7 +148,7 @@ class OpenAIChatProfile:
 
     def apply_reasoning(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         _request: MessagesRequest,
         policy: ReasoningPolicy,
     ) -> None:
@@ -161,7 +156,7 @@ class OpenAIChatProfile:
 
     def apply_reasoning_to_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         policy: ReasoningPolicy,
     ) -> None:
         """Encode resolved reasoning policy after either client translation."""
@@ -173,7 +168,7 @@ class OpenAIChatProfile:
 
 
 def _apply_cohere_request_quirks(
-    body: dict[str, Any], request: MessagesRequest, _policy: ReasoningPolicy
+    body: JsonObject, request: MessagesRequest, _policy: ReasoningPolicy
 ) -> None:
     _merge_allowed_cohere_extra_body(body, request.extra_body)
 
@@ -188,38 +183,26 @@ _COHERE_EXTRA_BODY_KEYS = frozenset(
 )
 
 
-def _merge_allowed_cohere_extra_body(body: dict[str, Any], extra_body: object) -> None:
+def _merge_allowed_cohere_extra_body(body: JsonObject, extra_body: JsonValue) -> None:
     if extra_body in (None, {}):
         return
     if not isinstance(extra_body, Mapping):
         raise InvalidRequestError("Cohere extra_body must be an object when provided.")
 
     unsupported = sorted(
-        str(key) for key in extra_body if key not in _COHERE_EXTRA_BODY_KEYS
+        key for key in extra_body if key not in _COHERE_EXTRA_BODY_KEYS
     )
-    if unsupported:
+    if len(unsupported) > 0:
         raise InvalidRequestError(
             "Cohere extra_body supports only these keys: "
             f"{sorted(_COHERE_EXTRA_BODY_KEYS)}. Unsupported: {unsupported}"
         )
-    body.update({str(key): deepcopy(value) for key, value in extra_body.items()})
-
-
-def _policy(
-    provider_name: str,
-    replay: ReasoningReplayMode,
-    **kwargs: Any,
-) -> OpenAIChatRequestPolicy:
-    return OpenAIChatRequestPolicy(
-        provider_name=provider_name,
-        reasoning_replay=replay,
-        **kwargs,
-    )
+    body.update({key: deepcopy(value) for key, value in extra_body.items()})
 
 
 def _zai_profile(provider_name: str) -> OpenAIChatProfile:
     return OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             provider_name,
             ReasoningReplayMode.REASONING_CONTENT,
             reject_extra_body_message=(
@@ -237,7 +220,7 @@ def _zai_profile(provider_name: str) -> OpenAIChatProfile:
 
 OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
     "cline_pass": OpenAIChatProfile(
-        _policy("CLINE_PASS", ReasoningReplayMode.REASONING),
+        OpenAIChatRequestPolicy("CLINE_PASS", ReasoningReplayMode.REASONING),
         NO_REASONING,
         model_listing=OpenAIModelListing(
             path="/ai/cline/recommended-models",
@@ -247,7 +230,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         structured_reasoning_details=True,
     ),
     "xai": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "XAI",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -261,7 +244,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "qwencloud": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "QWENCLOUD",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -269,14 +252,14 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         NO_REASONING,
     ),
     "qwencloud_coding": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "QWENCLOUD_CODING",
             ReasoningReplayMode.REASONING_CONTENT,
         ),
         NO_REASONING,
     ),
     "together": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "TOGETHER",
             ReasoningReplayMode.REASONING,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -291,7 +274,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         reasoning_delta_field="reasoning",
     ),
     "deepinfra": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "DEEPINFRA",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -316,7 +299,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "siliconflow": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "SILICONFLOW",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -330,7 +313,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "nebius": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "NEBIUS",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -349,7 +332,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "chutes": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "CHUTES",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -370,7 +353,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "featherless": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "FEATHERLESS",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -401,7 +384,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "agnes": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "AGNES",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -411,7 +394,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ChatTemplateReasoning(field="enable_thinking"),
     ),
     "zenmux": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "ZENMUX",
             ReasoningReplayMode.REASONING,
             include_extra_body=True,
@@ -434,7 +417,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         structured_reasoning_details=True,
     ),
     "wandb": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "WANDB",
             ReasoningReplayMode.REASONING,
             include_extra_body=True,
@@ -446,7 +429,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         reasoning_delta_field="reasoning",
     ),
     "azure_openai": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "AZURE_OPENAI",
             ReasoningReplayMode.REASONING_CONTENT,
             max_tokens_field="max_completion_tokens",
@@ -459,7 +442,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         model_ids_are_routable=False,
     ),
     "mistral_codestral": OpenAIChatProfile(
-        _policy("CODESTRAL", ReasoningReplayMode.REASONING_CONTENT),
+        OpenAIChatRequestPolicy("CODESTRAL", ReasoningReplayMode.REASONING_CONTENT),
         NO_REASONING,
         model_listing=OpenAIModelListing(
             input_modality_boolean_paths=(
@@ -473,7 +456,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "vercel": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "VERCEL",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -488,12 +471,11 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "bedrock": OpenAIChatProfile(
-        _policy("BEDROCK", ReasoningReplayMode.REASONING_CONTENT),
+        OpenAIChatRequestPolicy("BEDROCK", ReasoningReplayMode.REASONING_CONTENT),
         NO_REASONING,
-        normalize_base_url=True,
     ),
     "huggingface": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "HUGGINGFACE",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -506,7 +488,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "cohere": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "COHERE",
             ReasoningReplayMode.REASONING_CONTENT,
             strip_message_names=True,
@@ -533,7 +515,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         postprocessors=(_apply_cohere_request_quirks,),
     ),
     "wafer": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "WAFER",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -545,7 +527,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "kimi": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "KIMI",
             ReasoningReplayMode.REASONING_CONTENT,
             reject_extra_body_message=(
@@ -559,7 +541,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "kimi_code": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "KIMI_CODE",
             ReasoningReplayMode.REASONING_CONTENT,
             reject_extra_body_message=(
@@ -576,7 +558,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         user_agent="free-claude-code",
     ),
     "minimax": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "MINIMAX",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -585,7 +567,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         SPLIT_REASONING_OUTPUT,
     ),
     "cerebras": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "CEREBRAS",
             ReasoningReplayMode.REASONING,
             include_extra_body=True,
@@ -600,7 +582,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         reasoning_delta_field="reasoning",
     ),
     "sambanova": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "SAMBANOVA",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -612,7 +594,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "fireworks": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "FIREWORKS",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -634,7 +616,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "novita": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "NOVITA",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -652,7 +634,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
     "zai": _zai_profile("ZAI"),
     "zai_api": _zai_profile("ZAI_API"),
     "nararoute": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "NARAROUTE",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -666,7 +648,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "poolside": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "POOLSIDE",
             ReasoningReplayMode.REASONING_CONTENT,
             include_extra_body=True,
@@ -676,7 +658,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ChatTemplateReasoning(field="enable_thinking"),
     ),
     "llm7": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "LLM7",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -696,7 +678,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "lightning": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "LIGHTNING",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -713,7 +695,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "experiential": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "EXPERIENTIAL",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -725,7 +707,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         model_listing=OpenAIModelListing(path="/models"),
     ),
     "cheaperinference": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "CHEAPERINFERENCE",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -743,7 +725,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "orcarouter": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "ORCAROUTER",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -760,7 +742,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
     # gpt-5.5, ``low``/``medium`` for qwen3.5-plus, ``max`` for several), so the
     # efforts map onto those two and "off" sends no field.
     "atlascloud": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "ATLASCLOUD",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -786,7 +768,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "xkiro": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "XKIRO",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -806,7 +788,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
     ),
     "opper": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "OPPER",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -818,7 +800,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         model_listing=OpenAIModelListing(path="/models"),
     ),
     "ollama_cloud": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "OLLAMA_CLOUD",
             ReasoningReplayMode.REASONING,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -831,23 +813,22 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         reasoning_delta_field="reasoning",
     ),
     "tokenrouter": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "TOKENROUTER",
             ReasoningReplayMode.REASONING_CONTENT,
         ),
         NO_REASONING,
     ),
     "llamacpp": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "LLAMACPP",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
         ),
         LLAMACPP_REASONING,
-        normalize_base_url=True,
     ),
     "ollama": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "OLLAMA",
             ReasoningReplayMode.REASONING,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -857,11 +838,10 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             disabled_value="none",
             enabled_value="high",
         ),
-        normalize_base_url=True,
         reasoning_delta_field="reasoning",
     ),
     "scaleway": OpenAIChatProfile(
-        _policy(
+        OpenAIChatRequestPolicy(
             "SCALEWAY",
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,

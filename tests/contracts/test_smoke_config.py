@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonValue
 from smoke.conftest import (
@@ -25,13 +26,13 @@ from smoke.lib.config import (
 
 
 def _settings(**overrides: JsonValue) -> Settings:
-    return Settings.model_validate(
+    return settings_from_env(
         {
-            "model": "nvidia_nim/test",
-            "model_fable": None,
-            "model_opus": None,
-            "model_sonnet": None,
-            "model_haiku": None,
+            "MODEL": "nvidia_nim/test",
+            "MODEL_FABLE": None,
+            "MODEL_OPUS": None,
+            "MODEL_SONNET": None,
+            "MODEL_HAIKU": None,
             **overrides,
         }
     )
@@ -79,7 +80,7 @@ def test_nvidia_nim_cli_is_opt_in_smoke_target() -> None:
 
 
 def test_ollama_provider_configuration_uses_base_url() -> None:
-    config = _smoke_config(settings=_settings(model="ollama/llama3.1"))
+    config = _smoke_config(settings=_settings(MODEL="ollama/llama3.1"))
 
     assert config.has_provider_configuration("ollama")
     assert config.provider_models()[0].full_model == "ollama/llama3.1"
@@ -88,7 +89,7 @@ def test_ollama_provider_configuration_uses_base_url() -> None:
 def test_ollama_provider_matrix_filters_models() -> None:
     config = _smoke_config(
         provider_matrix=frozenset({"ollama"}),
-        settings=_settings(model="ollama/llama3.1"),
+        settings=_settings(MODEL="ollama/llama3.1"),
     )
 
     assert [model.provider for model in config.provider_models()] == ["ollama"]
@@ -1005,11 +1006,11 @@ def test_provider_smoke_model_override_accepts_owner_model_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(
-        "FCC_SMOKE_MODEL_NVIDIA_NIM", "nvidia/nemotron-3-super-120b-a12b"
+        "FCC_SMOKE_MODEL_NVIDIA_NIM", "nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     config = _smoke_config(
         settings=_settings(
-            model="deepseek/deepseek-chat",
+            MODEL="deepseek/deepseek-chat",
             DEEPSEEK_API_KEY="",
             NVIDIA_NIM_API_KEY="nim-key",
         ),
@@ -1018,7 +1019,7 @@ def test_provider_smoke_model_override_accepts_owner_model_name(
 
     models = config.provider_smoke_models()
 
-    assert models[0].full_model == "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    assert models[0].full_model == "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     assert models[0].source == "FCC_SMOKE_MODEL_NVIDIA_NIM"
 
 
@@ -1132,7 +1133,7 @@ def test_provider_smoke_includes_local_provider_when_model_mapping_uses_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("FCC_SMOKE_MODEL_OLLAMA", raising=False)
-    config = _smoke_config(settings=_settings(model="ollama/llama3.1"))
+    config = _smoke_config(settings=_settings(MODEL="ollama/llama3.1"))
 
     assert [model.provider for model in config.provider_smoke_models()] == ["ollama"]
 
@@ -1141,7 +1142,7 @@ def test_provider_smoke_does_not_include_default_local_urls_when_unmapped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("FCC_SMOKE_MODEL_OLLAMA", raising=False)
-    config = _smoke_config(settings=_settings(model="nvidia_nim/test"))
+    config = _smoke_config(settings=_settings(MODEL="nvidia_nim/test"))
 
     assert config.provider_smoke_models() == []
 
@@ -1153,7 +1154,7 @@ def test_nvidia_nim_cli_default_models_are_normalized() -> None:
         "nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
         "nvidia_nim/moonshotai/kimi-k3",
         "nvidia_nim/minimaxai/minimax-m3.1-flash",
-        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     )
     assert set(refs.values()) == {"nvidia_nim_cli_default"}
 
@@ -1175,9 +1176,22 @@ def test_nvidia_nim_cli_models_override_and_append() -> None:
     assert refs["nvidia_nim/moonshotai/kimi-k3"] == "FCC_SMOKE_NIM_EXTRA_MODELS"
 
 
+def test_nvidia_nim_cli_models_label_retired_ids_with_the_model_that_runs() -> None:
+    refs = nvidia_nim_cli_model_refs(
+        {
+            "FCC_SMOKE_NIM_MODELS": "nvidia/nemotron-3-ultra-550b-a55b",
+            "FCC_SMOKE_NIM_EXTRA_MODELS": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        }
+    )
+
+    assert refs == {
+        "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b": "FCC_SMOKE_NIM_MODELS",
+    }
+
+
 def test_nvidia_nim_cli_models_reject_empty_override() -> None:
     try:
-        nvidia_nim_cli_model_refs({"FCC_SMOKE_NIM_MODELS": " , "})
+        _ = nvidia_nim_cli_model_refs({"FCC_SMOKE_NIM_MODELS": " , "})
     except ValueError as exc:
         assert "FCC_SMOKE_NIM_MODELS" in str(exc)
     else:
@@ -1199,7 +1213,7 @@ def test_smoke_config_returns_nvidia_nim_cli_provider_models(
     monkeypatch.delenv("FCC_SMOKE_NIM_EXTRA_MODELS", raising=False)
     config = _smoke_config(
         settings=_settings(
-            model="nvidia_nim/z-ai/glm-5.2",
+            MODEL="nvidia_nim/z-ai/glm-5.2",
             NVIDIA_NIM_API_KEY="nim-key",
         )
     )
@@ -1270,7 +1284,7 @@ def test_openrouter_free_cli_models_override_and_append() -> None:
 
 def test_openrouter_free_cli_models_reject_empty_override() -> None:
     try:
-        openrouter_free_cli_model_refs({"FCC_SMOKE_OPENROUTER_FREE_MODELS": " , "})
+        _ = openrouter_free_cli_model_refs({"FCC_SMOKE_OPENROUTER_FREE_MODELS": " , "})
     except ValueError as exc:
         assert "FCC_SMOKE_OPENROUTER_FREE_MODELS" in str(exc)
     else:
@@ -1294,7 +1308,7 @@ def test_smoke_config_returns_openrouter_free_cli_provider_models(
     monkeypatch.delenv("FCC_SMOKE_OPENROUTER_FREE_EXTRA_MODELS", raising=False)
     config = _smoke_config(
         settings=_settings(
-            model="open_router/poolside/laguna-s-2.1:free",
+            MODEL="open_router/poolside/laguna-s-2.1:free",
             OPENROUTER_API_KEY="openrouter-key",
         )
     )

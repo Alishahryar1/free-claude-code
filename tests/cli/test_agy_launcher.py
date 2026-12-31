@@ -3,12 +3,13 @@
 import json
 import os
 from pathlib import Path
+from typing import Never
 
 import pytest
 
 from free_claude_code.harnesses import antigravity
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 from tests.harnesses.antigravity_support import write_previous_connection
 
 
@@ -74,7 +75,7 @@ def test_old_connection_is_retired_before_native_start(
     path, state = antigravity.config_path(), antigravity.state_path()
     original = write_previous_connection(path, state)
 
-    def inspect(command: object, env: object):
+    def inspect(command: object, env: object) -> None:
         assert json.loads(path.read_text()) == original
         assert not state.exists()
 
@@ -89,23 +90,23 @@ def test_catalog_failure_does_not_retire_connection(
     launch_capture: LaunchCapture,
 ) -> None:
     path, state = antigravity.config_path(), antigravity.state_path()
-    write_previous_connection(path, state)
+    _ = write_previous_connection(path, state)
     before = path.read_bytes(), state.read_bytes()
     launch_capture.catalog_error = ValueError("catalog unavailable")
     launch("agy", [], exit_code=1)
     assert (path.read_bytes(), state.read_bytes()) == before
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_cleanup_failure_stops_launch_and_keeps_record(
     launch_capture: LaunchCapture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path, state = antigravity.config_path(), antigravity.state_path()
-    write_previous_connection(path, state)
-    path.write_text("{broken")
+    _ = write_previous_connection(path, state)
+    _ = path.write_text("{broken")
     before = path.read_bytes(), state.read_bytes()
     launch("agy", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     assert (path.read_bytes(), state.read_bytes()) == before
     assert "/admin/integrations" not in capsys.readouterr().err
 
@@ -115,7 +116,7 @@ def test_native_start_failure_removes_temporary_settings(
 ) -> None:
     files = []
 
-    def fail(command: list[str], env: object):
+    def fail(command: list[str], env: object) -> Never:
         path = Path(command[command.index("--settings") + 1])
         assert path.exists()
         files.append(path)
@@ -123,7 +124,7 @@ def test_native_start_failure_removes_temporary_settings(
 
     launch_capture.on_start = fail
     launch("agy", [], exit_code=1)
-    assert files and all(not path.exists() for path in files)
+    assert len(files) > 0 and all(not path.exists() for path in files)
 
 
 @pytest.mark.parametrize("output", ["1.4.7", "1.5.8", "1.5.9-beta.1", "unknown"])
@@ -132,4 +133,4 @@ def test_unsupported_native_version_stops_before_fcc(
 ) -> None:
     launch_capture.versions["agy"] = output
     launch("agy", [], exit_code=126)
-    assert not launch_capture.requests and not launch_capture.commands
+    assert launch_capture.requests == [] and launch_capture.commands == []

@@ -81,7 +81,7 @@ class _Connection:
 
 def _connection(state: Path, path: Path) -> _Connection | None:
     try:
-        state.stat()
+        _ = state.stat()
     except FileNotFoundError:
         return None
     record = _read(state)
@@ -91,7 +91,7 @@ def _connection(state: Path, path: Path) -> _Connection | None:
         or not isinstance(keys, list)
         or not all(isinstance(key, str) and key for key in keys)
         or not isinstance(previous, dict)
-        or set(previous) - {"modelProvider"}
+        or not {"modelProvider"}.issuperset(previous)
     ):
         raise ValueError(
             "Invalid Antigravity connection record; leave it intact for recovery"
@@ -138,7 +138,7 @@ def session_settings(catalog: ModelCatalog) -> JsonObject:
 
 
 def _catalog_models(catalog: ModelCatalog) -> JsonObject:
-    if not catalog.models:
+    if len(catalog.models) == 0:
         raise ValueError("Antigravity requires at least one routable FCC model")
     # AGY 1.4.7 has no custom output limit, and small maxTokens values prevent
     # startup. Keep native capacity defaults rather than inventing model limits.
@@ -165,7 +165,7 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
     """Remove recognized FCC models and restore only the still-selected FCC mode."""
     path, state = path.resolve(), state.resolve()
     try:
-        state.stat()
+        _ = state.stat()
     except FileNotFoundError:
         return False
     with _locked(state):
@@ -174,7 +174,7 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
             return False
         document = _read(path)
         models = _models(document)
-        _provider(document)
+        _ = _provider(document)
         retained = {
             key: value
             for key, value in models.items()
@@ -185,16 +185,16 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
             config = document.get("customModelsConfig", {})
             assert isinstance(config, dict)
             config = dict(config)
-            if retained:
+            if len(retained) > 0:
                 config["customModels"] = retained
             else:
-                config.pop("customModels", None)
-            if config:
+                _ = config.pop("customModels", None)
+            if len(config) > 0:
                 updated["customModelsConfig"] = config
             else:
-                updated.pop("customModelsConfig", None)
+                _ = updated.pop("customModelsConfig", None)
         if updated.get("modelProvider") == "gemini":
-            updated.pop("modelProvider")
+            del updated["modelProvider"]
             updated.update(connection.previous_provider)
         _write_native(path, document, updated)
         state.unlink()

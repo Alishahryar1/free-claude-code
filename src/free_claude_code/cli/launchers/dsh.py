@@ -34,7 +34,7 @@ def _supported_version(output: str) -> bool:
         return False
     if release != (0, 2, 0):
         return release > (0, 2, 0)
-    if not preview:
+    if len(preview) == 0:
         return True
     if preview[0] != "rc":
         return not preview[0].isdigit() and preview[0] > "rc"
@@ -43,7 +43,9 @@ def _supported_version(output: str) -> bool:
 
 def _launcher_options(args: list[str]) -> list[str]:
     """Scan option names only, stopping at DSH's first inner-app argument."""
-    expanded = ["--profile", *args] if args and not args[0].startswith("-") else args
+    expanded = (
+        ["--profile", *args] if len(args) > 0 and not args[0].startswith("-") else args
+    )
     index = 0
     options = []
     while index < len(expanded):
@@ -85,7 +87,7 @@ def _configure(
     patch_path = files.write_json("fcc.patch.yml", config)
     patch_args = ["--patch", str(patch_path)]
     native_args = _launcher_options(args)
-    if not args:
+    if len(args) == 0:
         command = [ctx.binary_path, "web", *patch_args]
     elif not args[0].startswith("-"):
         command = [ctx.binary_path, args[0], *patch_args, *args[1:]]

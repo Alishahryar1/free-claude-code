@@ -10,7 +10,7 @@ from tests.api.support import create_test_app
 
 
 @pytest.fixture
-def app():
+def app() -> FastAPI:
     return create_test_app(Settings())
 
 

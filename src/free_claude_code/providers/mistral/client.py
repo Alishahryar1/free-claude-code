@@ -1,7 +1,7 @@
 """Mistral La Plateforme provider implementation (OpenAI-compatible chat completions)."""
 
 from collections.abc import AsyncIterator, Mapping
-from typing import Any, override
+from typing import override
 
 from openai.types.chat import ChatCompletionChunk
 
@@ -12,11 +12,12 @@ from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.diagnostics import extract_upstream_error_detail
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.openai_chat import (
@@ -61,6 +62,9 @@ _PROFILE = OpenAIChatProfile(
 class MistralChatBehavior(OpenAIChatBehavior):
     """Mistral Chat adaptation without HTTP ownership."""
 
+    def __init__(self) -> None:
+        super().__init__(_PROFILE)
+
     @property
     @override
     def reasoning_off_fields(self) -> tuple[tuple[str, ...], ...]:
@@ -69,28 +73,26 @@ class MistralChatBehavior(OpenAIChatBehavior):
     @override
     def finalize_chat_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
         reasoning: ReasoningPolicy,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         apply_mistral_reasoning_request_shape(body, reasoning=reasoning)
         return body
 
     @override
     def prepare_history_body(
-        self, body: dict[str, Any], origin: ReplayOrigin
-    ) -> dict[str, Any]:
+        self, body: JsonObject, origin: ReplayOrigin
+    ) -> JsonObject:
         apply_mistral_history_shape(body)
         return body
 
     @override
-    def retry_request_body(
-        self, error: Exception, body: dict[str, Any]
-    ) -> Proposal | None:
+    def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         """Retry once without Mistral reasoning fields when a model rejects them."""
         detail = extract_upstream_error_detail(error)
         if not is_mistral_reasoning_rejection(error) or "reasoning_effort" not in (
-            detail.body_text or detail.exception_text or ""
+            detail.rejection_text
         ):
             return None
         retry_body = clone_body_without_mistral_reasoning(body)
@@ -114,12 +116,12 @@ class MistralProvider(OpenAIChatProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ):
         super().__init__(
             config,
-            behavior=MistralChatBehavior(_PROFILE),
+            behavior=MistralChatBehavior(),
             admission=admission,
             history_cache=history_cache,
         )

@@ -1,28 +1,27 @@
 """All client protocols exercise native Gemini over HTTP, including replay."""
 
 import json
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from copy import deepcopy
-from typing import Any
 
 import httpx
 import pytest
 
-from free_claude_code.application.response_collection import collected_frames
 from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
-from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
-from free_claude_code.core.chat_completions.request import ChatRequest
-from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
-from free_claude_code.core.gemini import GeminiRequest
-from free_claude_code.core.gemini.response import GeminiResponseAccumulator
-from free_claude_code.core.json_types import JsonObject, JsonValue
-from free_claude_code.core.openai_responses import OpenAIResponsesRequest
+from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
-from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.gemini import GeminiProvider
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    chat_ingress,
+    collect_ingress,
+    gemini_ingress,
+    gemini_sse,
+    ingress_request,
+    messages_ingress,
+)
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
@@ -34,85 +33,6 @@ from tests.wire_payload import (
     object_array,
     object_payload,
 )
-
-
-def _sse(
-    parts: Sequence[Mapping[str, JsonValue]], *, usage: JsonObject | None = None
-) -> httpx.Response:
-    events: list[dict[str, Any]] = [
-        {"candidates": [{"index": 0, "content": {"role": "model", "parts": [part]}}]}
-        for part in parts
-    ]
-    events.append(
-        {
-            "modelVersion": "actual",
-            "candidates": [{"index": 0, "finishReason": "STOP"}],
-            "usageMetadata": usage
-            if usage is not None
-            else {
-                "promptTokenCount": 12,
-                "candidatesTokenCount": 3,
-                "thoughtsTokenCount": 4,
-                "totalTokenCount": 19,
-            },
-        }
-    )
-    return httpx.Response(
-        200,
-        headers={"content-type": "text/event-stream"},
-        text="".join(f"data: {json.dumps(event)}\n\n" for event in events),
-    )
-
-
-def _request(wire: str, history: list[JsonObject] | None = None):
-    model = "models/test-model"
-    if wire == "messages":
-        return MessagesRequest(
-            model=model,
-            messages=history or [{"role": "user", "content": "hello"}],
-            max_tokens=100,
-        )
-    if wire == "responses":
-        return OpenAIResponsesRequest(
-            model=model, input=history or [{"role": "user", "content": "hello"}]
-        )
-    if wire == "chat":
-        return ChatRequest(
-            model=model,
-            messages=history or [{"role": "user", "content": "hello"}],
-            stream_options={"include_usage": True},
-        )
-    return GeminiRequest.model_validate(
-        {
-            "model": model,
-            "contents": history or [{"role": "user", "parts": [{"text": "hello"}]}],
-            "generationConfig": {"thinkingConfig": {"includeThoughts": True}},
-        }
-    )
-
-
-async def _collect(wire: str, stream: AsyncIterator[StreamOutput]):
-    if wire == "messages":
-        message, error, stopped = await aggregate_anthropic_sse_to_message(
-            collected_frames(stream, protocol="messages")
-        )
-        assert error is None and stopped
-        return message
-    chunks = [frame async for chunk in stream for frame in chunk.frames]
-    events = parse_sse_text("".join(chunks))
-    if wire == "responses":
-        return events[-1].data["response"]
-    if wire == "gemini":
-        accumulator = GeminiResponseAccumulator()
-        for event in events:
-            accumulator.feed(event.data)
-        return accumulator.result()
-    accumulator = ChatResponseAccumulator()
-    for event in events:
-        accumulator.feed(event.data)
-    assert chunks[-1] == "data: [DONE]\n\n"
-    accumulator.finish()
-    return accumulator.result()
 
 
 @pytest.mark.asyncio
@@ -135,11 +55,11 @@ async def test_translated_gemini_stream_accepts_compatible_token_counts(
         make_provider_config(api_key="test-key", base_url=GEMINI_DEFAULT_BASE),
         admission=immediate_admission(max_attempts=1),
         transport=httpx.MockTransport(
-            lambda request: _sse([{"text": "answer"}], usage=usage)
+            lambda request: gemini_sse([{"text": "answer"}], usage=usage)
         ),
     )
     try:
-        stream = stream_provider_request(provider, wire, _request(wire))
+        stream = stream_provider_request(provider, wire, ingress_request(wire))
         frames = [frame async for chunk in stream for frame in chunk.frames]
     finally:
         await provider.cleanup()
@@ -182,12 +102,12 @@ async def test_all_ingresses_use_native_gemini_and_replay_signed_parts(
             [{"text": "a later thought", "thought": True}, {"text": "a later answer"}]
         )
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/v1beta/models/test-model:streamGenerateContent"
         assert request.url.params["alt"] == "sse"
         assert request.headers["x-goog-api-key"] == "test-key"
         bodies.append(decode_object(request.content))
-        return _sse(parts)
+        return gemini_sse(parts)
 
     provider = GeminiProvider(
         make_provider_config(api_key="test-key", base_url=GEMINI_DEFAULT_BASE),
@@ -195,13 +115,13 @@ async def test_all_ingresses_use_native_gemini_and_replay_signed_parts(
         transport=httpx.MockTransport(reply),
     )
     try:
-        first = await _collect(
+        first = await collect_ingress(
             wire,
             stream_provider_request(
-                provider, wire, _request(wire), response_model="public"
+                provider, wire, ingress_request(wire), response_model="public"
             ),
         )
-        history: list[JsonObject]
+        history: list[Mapping[str, DecimalJsonValue]]
         if wire == "messages":
             history = [
                 {"role": "user", "content": "hello"},
@@ -211,24 +131,25 @@ async def test_all_ingresses_use_native_gemini_and_replay_signed_parts(
         elif wire == "responses":
             history = [
                 {"role": "user", "content": "hello"},
-                *first["output"],
+                *object_array(first["output"]),
                 {"role": "user", "content": "next"},
             ]
         elif wire == "chat":
             history = [
                 {"role": "user", "content": "hello"},
-                first["choices"][0]["message"],
+                object_payload(object_array(first["choices"])[0]["message"]),
                 {"role": "user", "content": "next"},
             ]
         else:
             history = [
                 {"role": "user", "parts": [{"text": "hello"}]},
-                first["candidates"][0]["content"],
+                object_payload(object_array(first["candidates"])[0]["content"]),
                 {"role": "user", "parts": [{"text": "next"}]},
             ]
         original = deepcopy(history)
-        await _collect(
-            wire, stream_provider_request(provider, wire, _request(wire, history))
+        await collect_ingress(
+            wire,
+            stream_provider_request(provider, wire, ingress_request(wire, history)),
         )
         assert history == original
         assert array_payload(bodies[1]["contents"])[1] == {
@@ -253,7 +174,7 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
             "functionCall": {
                 "name": "lookup",
                 "args": {"x": 7},
-                **({"id": native_id} if native_id else {}),
+                **({"id": native_id} if native_id not in (None, "") else {}),
             },
             "thoughtSignature": "signed-call",
         },
@@ -261,9 +182,9 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
     ]
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
-        return _sse(parts if len(bodies) == 1 else [{"text": "complete"}])
+        return gemini_sse(parts if len(bodies) == 1 else [{"text": "complete"}])
 
     schema = {
         "type": "object",
@@ -280,7 +201,7 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
             else {"type": "function", **function}
         ]
     )
-    initial = _request(wire)
+    initial = ingress_request(wire)
     request = type(initial).model_validate(
         {**initial.model_dump(mode="json", exclude_unset=True), "tools": tools}
     )
@@ -290,10 +211,14 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
         transport=httpx.MockTransport(reply),
     )
     try:
-        first = await _collect(wire, stream_provider_request(provider, wire, request))
+        first = await collect_ingress(
+            wire, stream_provider_request(provider, wire, request)
+        )
         if wire == "messages":
             call = next(
-                block for block in first["content"] if block["type"] == "tool_use"
+                block
+                for block in object_array(first["content"])
+                if block["type"] == "tool_use"
             )
             history = [
                 {"role": "user", "content": "hello"},
@@ -311,11 +236,13 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
             ]
         elif wire == "responses":
             call = next(
-                item for item in first["output"] if item["type"] == "function_call"
+                item
+                for item in object_array(first["output"])
+                if item["type"] == "function_call"
             )
             history = [
                 {"role": "user", "content": "hello"},
-                *first["output"],
+                *object_array(first["output"]),
                 {
                     "type": "function_call_output",
                     "call_id": call["call_id"],
@@ -323,8 +250,8 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
                 },
             ]
         else:
-            message = first["choices"][0]["message"]
-            call = message["tool_calls"][0]
+            message = object_payload(object_array(first["choices"])[0]["message"])
+            call = object_array(message["tool_calls"])[0]
             history = [
                 {"role": "user", "content": "hello"},
                 message,
@@ -336,7 +263,9 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
                 "input" if wire == "responses" else "messages": history,
             }
         )
-        await _collect(wire, stream_provider_request(provider, wire, next_request))
+        await collect_ingress(
+            wire, stream_provider_request(provider, wire, next_request)
+        )
         assert array_payload(bodies[-1]["contents"])[1] == {
             "role": "model",
             "parts": parts,
@@ -359,9 +288,9 @@ async def test_prefer_off_uses_normal_allowance_without_unavailable_disable_cont
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
-        return _sse([{"text": "verdict"}])
+        return gemini_sse([{"text": "verdict"}])
 
     provider = GeminiProvider(
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
@@ -369,7 +298,7 @@ async def test_prefer_off_uses_normal_allowance_without_unavailable_disable_cont
         transport=httpx.MockTransport(reply),
     )
     try:
-        await _collect(
+        await collect_ingress(
             "messages",
             provider.stream_messages(
                 MessagesRequest(
@@ -399,7 +328,7 @@ async def test_explicit_off_hides_native_thoughts_but_keeps_signed_replay(
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
         admission=immediate_admission(),
         transport=httpx.MockTransport(
-            lambda request: _sse(
+            lambda request: gemini_sse(
                 [
                     {"text": "hidden thought", "thought": True},
                     {"text": "answer", "thoughtSignature": "sig"},
@@ -408,10 +337,10 @@ async def test_explicit_off_hides_native_thoughts_but_keeps_signed_replay(
         ),
     )
     try:
-        result = await _collect(
+        result = await collect_ingress(
             wire,
             stream_provider_request(
-                provider, wire, _request(wire), reasoning=ReasoningPolicy.off()
+                provider, wire, ingress_request(wire), reasoning=ReasoningPolicy.off()
             ),
         )
         assert "hidden thought" not in json.dumps(result)
@@ -426,7 +355,7 @@ async def test_explicit_off_rejection_does_not_relax_caller_control() -> None:
 
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             400, json={"error": {"message": "Thinking cannot be disabled"}}
@@ -439,10 +368,10 @@ async def test_explicit_off_rejection_does_not_relax_caller_control() -> None:
     )
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect(
+            await collect_ingress(
                 "messages",
                 provider.stream_messages(
-                    _request("messages"),
+                    messages_ingress(),
                     provider_call("models/test-model", reasoning=ReasoningPolicy.off()),
                 ),
             )
@@ -476,7 +405,7 @@ async def test_native_model_discovery_follows_pages_and_keeps_native_names(
 ) -> None:
     urls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         urls.append(str(request.url))
         assert request.headers["x-goog-api-key"] == "key"
         if request.url.params.get("pageToken") == "second":
@@ -546,11 +475,11 @@ async def test_native_model_discovery_follows_pages_and_keeps_native_names(
 async def test_native_reasoning_uses_one_computation_control(
     reasoning: ReasoningPolicy, expected: JsonObject
 ) -> None:
-    bodies: list[dict[str, Any]] = []
+    bodies: list[JsonObject] = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
-        return _sse([{"text": "answer"}])
+        return gemini_sse([{"text": "answer"}])
 
     provider = GeminiProvider(
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
@@ -558,14 +487,16 @@ async def test_native_reasoning_uses_one_computation_control(
         transport=httpx.MockTransport(reply),
     )
     try:
-        await _collect(
+        await collect_ingress(
             "messages",
             provider.stream_messages(
-                _request("messages"),
+                messages_ingress(),
                 provider_call("models/test-model", reasoning=reasoning),
             ),
         )
-        assert bodies[0]["generationConfig"]["thinkingConfig"] == expected
+        assert (
+            object_payload(bodies[0]["generationConfig"])["thinkingConfig"] == expected
+        )
     finally:
         await provider.cleanup()
 
@@ -576,7 +507,7 @@ async def test_native_empty_signed_part_does_not_emit_empty_text_block() -> None
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
         admission=immediate_admission(),
         transport=httpx.MockTransport(
-            lambda _: _sse(
+            lambda _: gemini_sse(
                 [{"text": "answer"}, {"text": "", "thoughtSignature": "sig"}]
             )
         ),
@@ -587,7 +518,7 @@ async def test_native_empty_signed_part_does_not_emit_empty_text_block() -> None
                 [
                     frame
                     async for chunk in provider.stream_messages(
-                        _request("messages"), provider_call("models/test-model")
+                        messages_ingress(), provider_call("models/test-model")
                     )
                     for frame in chunk.frames
                 ]
@@ -619,7 +550,7 @@ async def test_native_inband_error_preserves_retry_semantics_without_history_pro
 
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -634,11 +565,10 @@ async def test_native_inband_error_preserves_retry_semantics_without_history_pro
     )
     try:
         with pytest.raises(ExecutionFailure) as caught:
-            await _collect(
+            await collect_ingress(
                 "chat",
                 provider.stream_chat(
-                    _request(
-                        "chat",
+                    chat_ingress(
                         [
                             {
                                 "role": "assistant",
@@ -663,13 +593,13 @@ async def test_native_inband_error_preserves_retry_semantics_without_history_pro
 async def test_native_history_modes_share_attempt_budget_and_restore_source() -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) < 3:
             return httpx.Response(
                 400, json={"error": {"code": 400, "message": "Unsupported history"}}
             )
-        return _sse([{"text": "answer"}])
+        return gemini_sse([{"text": "answer"}])
 
     provider = GeminiProvider(
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
@@ -692,10 +622,10 @@ async def test_native_history_modes_share_attempt_budget_and_restore_source() ->
     ]
     original = deepcopy(history)
     try:
-        await _collect(
+        await collect_ingress(
             "gemini",
             provider.stream_gemini(
-                _request("gemini", history), provider_call("models/test-model")
+                gemini_ingress(history), provider_call("models/test-model")
             ),
         )
     finally:
@@ -706,7 +636,7 @@ async def test_native_history_modes_share_attempt_budget_and_restore_source() ->
             object_payload(part)["text"]
             for content in array_payload(body["contents"])
             for part in array_payload(object_payload(content)["parts"])
-            if object_payload(part).get("thought")
+            if object_payload(part).get("thought") is True
         ]
         for body in bodies
     ]

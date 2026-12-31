@@ -1,7 +1,6 @@
 """Typed metadata owned by the Admin configuration boundary."""
 
 from dataclasses import dataclass
-from enum import Enum
 from typing import Literal
 
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
@@ -14,7 +13,7 @@ _CATALOG_DEFAULT_ENV_KEYS = frozenset(
         descriptor.base_url_env,
         *(option.env for option in descriptor.options if option.default is not None),
     )
-    if key
+    if key not in (None, "")
 )
 
 type FieldType = Literal[
@@ -75,8 +74,6 @@ class ConfigFieldSpec:
             return None
         if isinstance(value, bool):
             return "true" if value else "false"
-        if isinstance(value, Enum):
-            return str(value.value)
         return str(value)
 
     @property

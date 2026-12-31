@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 @pytest.mark.parametrize(
@@ -23,8 +23,9 @@ from tests.cli.test_launcher_workflow import launch
     ],
 )
 def test_claude_owns_permission_selection(
-    args: list[str], launch_capture: LaunchCapture
+    args: list[str], launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_AUTO_MODE_SERVER", raising=False)
     launch("claude", args)
     assert launch_capture.commands == [["claude", *args]]
     env = launch_capture.environments[0]
@@ -32,7 +33,7 @@ def test_claude_owns_permission_selection(
     assert env["ANTHROPIC_AUTH_TOKEN"] == "launcher-test-token"
     assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"
     assert env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] == "1"
-    assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == "0"
+    assert "CLAUDE_CODE_AUTO_MODE_SERVER" not in env
     # Claude drops host-managed credentials from background agents.
     assert "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" not in env
 
@@ -57,7 +58,7 @@ def test_claude_refuses_settings_env_that_bypasses_fcc(
     monkeypatch.chdir(tmp_path / "project")
     path = tmp_path / settings
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 "env": {
@@ -92,7 +93,7 @@ def test_claude_starts_when_settings_do_not_route_requests(
 ) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
-    (tmp_path / "config/settings.json").write_text(source, encoding="utf-8")
+    _ = (tmp_path / "config/settings.json").write_text(source, encoding="utf-8")
     launch("claude", [])
     assert launch_capture.commands == [["claude"]]
 

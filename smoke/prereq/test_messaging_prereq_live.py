@@ -12,7 +12,7 @@ from tests.wire_payload import object_payload, response_object
 @pytest.mark.smoke_target("telegram")
 def test_telegram_bot_api_permissions(smoke_config: SmokeConfig) -> None:
     token = smoke_config.settings.telegram_bot_token
-    if not token:
+    if token in (None, ""):
         pytest.skip("TELEGRAM_BOT_TOKEN is not configured")
 
     base_url = f"https://api.telegram.org/bot{token}"
@@ -20,10 +20,10 @@ def test_telegram_bot_api_permissions(smoke_config: SmokeConfig) -> None:
     assert get_me.status_code == 200, get_me.text
     assert response_object(get_me)["ok"] is True
 
-    chat_id = os.getenv("FCC_SMOKE_TELEGRAM_CHAT_ID") or (
-        smoke_config.settings.allowed_telegram_user_id or ""
-    )
-    if not chat_id:
+    chat_id = os.getenv("FCC_SMOKE_TELEGRAM_CHAT_ID")
+    if chat_id in (None, ""):
+        chat_id = smoke_config.settings.allowed_telegram_user_id
+    if chat_id in (None, ""):
         pytest.skip("FCC_SMOKE_TELEGRAM_CHAT_ID or ALLOWED_TELEGRAM_USER_ID required")
 
     marker = f"FCC smoke {int(time.time())}"
@@ -55,11 +55,14 @@ def test_telegram_bot_api_permissions(smoke_config: SmokeConfig) -> None:
 def test_discord_bot_api_permissions(smoke_config: SmokeConfig) -> None:
     token = smoke_config.settings.discord_bot_token
     channel_id = os.getenv("FCC_SMOKE_DISCORD_CHANNEL_ID")
-    if not channel_id and smoke_config.settings.allowed_discord_channels:
+    if channel_id in (
+        None,
+        "",
+    ) and smoke_config.settings.allowed_discord_channels not in (None, ""):
         channel_id = smoke_config.settings.allowed_discord_channels.split(",", 1)[0]
-    if not token:
+    if token in (None, ""):
         pytest.skip("DISCORD_BOT_TOKEN is not configured")
-    if not channel_id:
+    if channel_id in (None, ""):
         pytest.skip("FCC_SMOKE_DISCORD_CHANNEL_ID or ALLOWED_DISCORD_CHANNELS required")
 
     headers = {"authorization": f"Bot {token}"}

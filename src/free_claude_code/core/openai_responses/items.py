@@ -1,9 +1,9 @@
 """Responses object and output item builders."""
 
-from typing import Any
+from free_claude_code.core.json_types import JsonObject
 
 
-def message_item(item_id: str, text: str, status: str) -> dict[str, Any]:
+def message_item(item_id: str, text: str, status: str) -> JsonObject:
     return {
         "id": item_id,
         "type": "message",
@@ -13,7 +13,7 @@ def message_item(item_id: str, text: str, status: str) -> dict[str, Any]:
     }
 
 
-def reasoning_item(item_id: str, text: str, status: str) -> dict[str, Any]:
+def reasoning_item(item_id: str, text: str, status: str) -> JsonObject:
     return {
         "id": item_id,
         "type": "reasoning",
@@ -25,7 +25,7 @@ def reasoning_item(item_id: str, text: str, status: str) -> dict[str, Any]:
 
 def encrypted_reasoning_item(
     item_id: str, encrypted_content: str, status: str
-) -> dict[str, Any]:
+) -> JsonObject:
     return {
         "id": item_id,
         "type": "reasoning",

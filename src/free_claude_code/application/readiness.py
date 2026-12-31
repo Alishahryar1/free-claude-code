@@ -22,7 +22,7 @@ class InitializationWait:
             return task.result()
         started = asyncio.get_running_loop().time()
         caller = asyncio.current_task()
-        cancellations = caller.cancelling() if caller else 0
+        cancellations = caller.cancelling() if caller is not None else 0
         try:
             async with asyncio.timeout(self.remaining):
                 return await asyncio.shield(task)
@@ -31,7 +31,11 @@ class InitializationWait:
                 "FCC is still starting. Try again shortly."
             ) from None
         except asyncio.CancelledError:
-            if task.cancelled() and caller and caller.cancelling() == cancellations:
+            if (
+                task.cancelled()
+                and caller is not None
+                and caller.cancelling() == cancellations
+            ):
                 raise ApplicationUnavailableError(
                     "FCC startup was interrupted. Retry shortly."
                 ) from None

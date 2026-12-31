@@ -1,13 +1,20 @@
 """Pinned SDK account, endpoint metadata, inertness and lifecycle contracts."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from copilot import CopilotClient, CopilotSession
+import pytest_asyncio
+from copilot import (
+    CopilotClient,
+    CopilotSession,
+    GetAuthStatusResponse,
+    GetStatusResponse,
+)
 from copilot.rpc import Model, PermissionDecisionReject, ProviderEndpoint
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
@@ -16,31 +23,67 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotEgress,
     CopilotUnavailable,
 )
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 
 
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    client = MagicMock(spec=CopilotClient)
-    for name in ("start", "stop", "force_stop", "delete_session"):
-        setattr(client, name, AsyncMock())
-    client.get_status = AsyncMock(
-        return_value=SimpleNamespace(version=sdk.COPILOT_CLI_VERSION)
-    )
-    client.get_auth_status = AsyncMock(
-        return_value=SimpleNamespace(
+class MockCopilotClient:
+    def __init__(self) -> None:
+        self.start = AsyncMock(return_value=None)
+        self.stop = AsyncMock(return_value=None)
+        self.force_stop = AsyncMock(return_value=None)
+        self.delete_session = AsyncMock(return_value=None)
+        self.get_session_metadata = AsyncMock()
+        self.status = GetStatusResponse(
+            version=sdk.COPILOT_CLI_VERSION, protocol_version=1
+        )
+        self.auth = GetAuthStatusResponse(
             isAuthenticated=True,
             authType="user",
             host="https://github.com",
             login="octocat",
         )
-    )
-    session = MagicMock(spec=CopilotSession)
-    session.disconnect = AsyncMock()
-    session.rpc = MagicMock()
-    client.create_session = AsyncMock(return_value=session)
-    client.rpc = MagicMock()
+        self.list_models = AsyncMock()
+        self.rpc = SimpleNamespace(models=SimpleNamespace(list=self.list_models))
+
+        self.disconnect = AsyncMock(return_value=None)
+        self.send = AsyncMock()
+        self.get_endpoint = AsyncMock()
+        session = MagicMock(
+            spec=CopilotSession,
+            disconnect=self.disconnect,
+            send=self.send,
+            rpc=SimpleNamespace(
+                provider=SimpleNamespace(get_endpoint=self.get_endpoint)
+            ),
+        )
+        self.create_session = AsyncMock(return_value=session)
+
+    @property
+    def session_id(self) -> str:
+        value: object = self.create_session.call_args.kwargs["session_id"]
+        assert isinstance(value, str)
+        return value
+
+    @property
+    def working_directory(self) -> Path:
+        value: object = self.create_session.call_args.kwargs["working_directory"]
+        assert isinstance(value, str)
+        return Path(value)
+
+    async def get_status(self) -> GetStatusResponse:
+        return self.status
+
+    async def get_auth_status(self) -> GetAuthStatusResponse:
+        return self.auth
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> MockCopilotClient:
+    client = MockCopilotClient()
     monkeypatch.setattr(sdk, "verified_cli_path", AsyncMock(return_value="copilot"))
-    monkeypatch.setattr(sdk, "CopilotClient", MagicMock(return_value=client))
+    monkeypatch.setattr(
+        sdk, "CopilotClient", MagicMock(spec=CopilotClient, return_value=client)
+    )
     return client
 
 
@@ -67,7 +110,9 @@ def test_profile_environment_uses_native_account_without_token_or_byok_overrides
 
 
 @pytest.mark.asyncio
-async def test_native_profile_and_inert_session_contract(client: MagicMock) -> None:
+async def test_native_profile_and_inert_session_contract(
+    client: MockCopilotClient,
+) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
     identity = await runtime.identity()
@@ -87,24 +132,23 @@ async def test_native_profile_and_inert_session_contract(client: MagicMock) -> N
         assert args[flag] is False
     assert args["infinite_sessions"] == {"enabled": False}
     assert args["memory"] == {"enabled": False}
-    directory = Path(args["working_directory"])
+    directory = client.working_directory
+    session_id = client.session_id
     assert directory.is_dir()
     await runtime.close()
-    client.delete_session.assert_awaited_once_with(args["session_id"])
+    client.delete_session.assert_awaited_once_with(session_id)
     assert not directory.exists()
     client.stop.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_disconnect_failure_still_deletes_owned_session(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
     await runtime.session("model")
-    client.create_session.return_value.disconnect.side_effect = RuntimeError(
-        "detach failed"
-    )
+    client.disconnect.side_effect = RuntimeError("detach failed")
     await runtime.close()
     client.delete_session.assert_awaited_once()
     client.stop.assert_awaited_once()
@@ -112,7 +156,7 @@ async def test_disconnect_failure_still_deletes_owned_session(
 
 @pytest.mark.asyncio
 async def test_failed_deletion_retains_record_for_retry_after_stopping(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
@@ -135,7 +179,7 @@ async def test_failed_deletion_retains_record_for_retry_after_stopping(
     "delete_error", [RuntimeError("no saved record"), TimeoutError()]
 )
 async def test_cleanup_finishes_when_owned_session_record_is_confirmed_absent(
-    client: MagicMock, creation_failed: bool, delete_error: Exception
+    client: MockCopilotClient, creation_failed: bool, delete_error: Exception
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
@@ -145,14 +189,14 @@ async def test_cleanup_finishes_when_owned_session_record_is_confirmed_absent(
             await runtime.session("model")
     else:
         await runtime.session("model")
-    args = client.create_session.call_args.kwargs
-    directory = Path(args["working_directory"])
+    directory = client.working_directory
+    session_id = client.session_id
     client.delete_session.side_effect = delete_error
-    client.get_session_metadata = AsyncMock(return_value=None)
+    client.get_session_metadata.return_value = None
 
     await runtime.close()
 
-    client.get_session_metadata.assert_awaited_once_with(args["session_id"])
+    client.get_session_metadata.assert_awaited_once_with(session_id)
     assert not directory.exists()
     stopped = client.stop.await_count
     await runtime.close()
@@ -162,18 +206,17 @@ async def test_cleanup_finishes_when_owned_session_record_is_confirmed_absent(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lookup_failed", [False, True])
 async def test_cleanup_retains_record_when_absence_cannot_be_verified(
-    client: MagicMock, lookup_failed: bool
+    client: MockCopilotClient, lookup_failed: bool
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
     await runtime.session("model")
-    args = client.create_session.call_args.kwargs
-    directory = Path(args["working_directory"])
+    directory = client.working_directory
+    session_id = client.session_id
     client.delete_session.side_effect = [RuntimeError("delete failed"), None]
-    client.get_session_metadata = AsyncMock(
-        return_value=SimpleNamespace(session_id=args["session_id"]),
-        side_effect=TimeoutError() if lookup_failed else None,
-    )
+    client.get_session_metadata.return_value = SimpleNamespace(session_id=session_id)
+    if lookup_failed:
+        client.get_session_metadata.side_effect = TimeoutError()
     with pytest.raises(CopilotUnavailable, match="session record"):
         await runtime.close()
     assert directory.exists()
@@ -184,35 +227,33 @@ async def test_cleanup_retains_record_when_absence_cannot_be_verified(
 
 @pytest.mark.asyncio
 async def test_runtime_stop_allows_record_cleanup_without_retrying_stale_detach(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
     session = await runtime.session("model")
-    directory = Path(client.create_session.call_args.kwargs["working_directory"])
-    client.create_session.return_value.disconnect.side_effect = RuntimeError(
-        "detach failed"
-    )
+    directory = client.working_directory
+    client.disconnect.side_effect = RuntimeError("detach failed")
     client.delete_session.side_effect = RuntimeError("record absent")
-    client.get_session_metadata = AsyncMock(return_value=None)
+    client.get_session_metadata.return_value = None
     with pytest.raises(RuntimeError, match="record absent"):
         await session.close()
     with pytest.raises(CopilotUnavailable, match="session record"):
         await runtime.close()
     assert directory.exists()
-    detach_attempts = client.create_session.return_value.disconnect.await_count
+    detach_attempts = client.disconnect.await_count
 
     await runtime.close()
 
     assert not directory.exists()
-    assert client.create_session.return_value.disconnect.await_count == detach_attempts
+    assert client.disconnect.await_count == detach_attempts
     with pytest.raises(CopilotUnavailable, match="closed"):
         await session.endpoint()
 
 
 @pytest.mark.asyncio
 async def test_unknown_creation_record_is_cleaned_after_its_runtime_stops(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
@@ -238,7 +279,7 @@ async def test_unknown_creation_record_is_cleaned_after_its_runtime_stops(
 
     client.stop.side_effect = stop
     client.delete_session.side_effect = delete
-    client.get_session_metadata = AsyncMock(side_effect=metadata)
+    client.get_session_metadata.side_effect = metadata
 
     await runtime.close()
 
@@ -248,7 +289,7 @@ async def test_unknown_creation_record_is_cleaned_after_its_runtime_stops(
 
 @pytest.mark.asyncio
 async def test_cancelled_shutdown_drains_stop_before_cancellation(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
@@ -261,7 +302,7 @@ async def test_cancelled_shutdown_drains_stop_before_cancellation(
     client.stop.side_effect = stop
     task = asyncio.create_task(runtime.close())
     await stopping.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
     release.set()
@@ -272,7 +313,9 @@ async def test_cancelled_shutdown_drains_stop_before_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_shutdown_force_stops_when_graceful_stop_fails(client: MagicMock) -> None:
+async def test_shutdown_force_stops_when_graceful_stop_fails(
+    client: MockCopilotClient,
+) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
     client.stop.side_effect = RuntimeError("stop failed")
@@ -282,14 +325,14 @@ async def test_shutdown_force_stops_when_graceful_stop_fails(client: MagicMock) 
 
 @pytest.mark.asyncio
 async def test_failed_session_creation_retains_unknown_record_for_deletion(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
     client.create_session.side_effect = TimeoutError()
     with pytest.raises(CopilotUnavailable):
         await runtime.session("model")
-    session_id = client.create_session.call_args.kwargs["session_id"]
+    session_id = client.session_id
     await runtime.close()
     client.delete_session.assert_awaited_once_with(session_id)
 
@@ -297,16 +340,27 @@ async def test_failed_session_creation_retains_unknown_record_for_deletion(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("auth_type", ["env", "token", "api-key"])
 async def test_token_override_cannot_become_connected_account(
-    client: MagicMock, auth_type: str
+    client: MockCopilotClient, auth_type: str
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
-    client.get_auth_status.return_value.authType = auth_type
+    client.auth.authType = auth_type
     with pytest.raises(CopilotUnavailable, match="existing GitHub profile"):
         await runtime.identity()
     await runtime.close()
 
 
+@pytest_asyncio.fixture
+async def endpoint_session(client: MockCopilotClient) -> AsyncIterator[sdk.SdkSession]:
+    runtime = sdk.SdkRuntime()
+    await runtime.start()
+    try:
+        yield await runtime.session("model")
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "family,wire,egress",
     [
@@ -316,8 +370,12 @@ async def test_token_override_cannot_become_connected_account(
         ("openai", None, CopilotEgress.CHAT),
     ],
 )
-def test_endpoint_uses_sdk_family_and_wire_metadata(
-    family: str, wire: str | None, egress: CopilotEgress
+async def test_endpoint_uses_sdk_family_and_wire_metadata(
+    client: MockCopilotClient,
+    endpoint_session: sdk.SdkSession,
+    family: str,
+    wire: str | None,
+    egress: CopilotEgress,
 ) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {
@@ -327,11 +385,13 @@ def test_endpoint_uses_sdk_family_and_wire_metadata(
             "headers": {"X-Session": "secret"},
         }
     )
-    result = sdk._endpoint(endpoint, "model")
+    client.get_endpoint.return_value = endpoint
+    result = await endpoint_session.endpoint()
     assert result.egress is egress
     assert "secret" not in repr(result)
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -344,8 +404,11 @@ def test_endpoint_uses_sdk_family_and_wire_metadata(
         ("apiKey", "secret\nheader"),
     ],
 )
-def test_endpoint_rejects_unsupported_or_unsafe_metadata(
-    field: str, value: JsonValue
+async def test_endpoint_rejects_unsupported_or_unsafe_metadata(
+    client: MockCopilotClient,
+    endpoint_session: sdk.SdkSession,
+    field: str,
+    value: JsonValue,
 ) -> None:
     data: JsonObject = {
         "type": "openai",
@@ -353,13 +416,14 @@ def test_endpoint_rejects_unsupported_or_unsafe_metadata(
         "headers": {},
         field: value,
     }
+    client.get_endpoint.return_value = ProviderEndpoint.from_dict(data)
     with pytest.raises(CopilotUnavailable, match=r"unsupported|invalid"):
-        sdk._endpoint(ProviderEndpoint.from_dict(data), "model")
+        _ = await endpoint_session.endpoint()
 
 
 @pytest.mark.asyncio
 async def test_discovery_is_uncached_and_filters_auto_and_disabled_models(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     def model(name: str, policy: str) -> Model:
         return Model.from_dict(
@@ -382,14 +446,12 @@ async def test_discovery_is_uncached_and_filters_auto_and_disabled_models(
             }
         )
 
-    client.rpc.models.list = AsyncMock(
-        return_value=SimpleNamespace(
-            models=[
-                model("Auto", "enabled"),
-                model("claude", "enabled"),
-                model("disabled", "disabled"),
-            ]
-        )
+    client.list_models.return_value = SimpleNamespace(
+        models=[
+            model("Auto", "enabled"),
+            model("claude", "enabled"),
+            model("disabled", "disabled"),
+        ]
     )
     runtime = sdk.SdkRuntime()
     await runtime.start()
@@ -398,13 +460,13 @@ async def test_discovery_is_uncached_and_filters_auto_and_disabled_models(
     assert result[0].messages.adaptive_thinking == "required"
     assert result[0].info.max_output_tokens == 42
     await runtime.models()
-    assert client.rpc.models.list.await_count == 2
+    assert client.list_models.await_count == 2
     await runtime.close()
 
 
 @pytest.mark.asyncio
 async def test_inert_constructor_preserves_native_profile_and_disables_overrides(
-    client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    client: MockCopilotClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COPILOT_HOME", "native-profile")
     monkeypatch.setenv("GITHUB_TOKEN", "never-send-this")
@@ -445,15 +507,15 @@ async def test_inert_constructor_preserves_native_profile_and_disables_overrides
     assert args["mcp_oauth_token_storage"] == "in-memory"
     assert args["capi"] == {"enable_web_socket_responses": False}
     assert args["included_builtin_skills"] == []
-    decision = args["on_permission_request"](MagicMock(), MagicMock())
+    decision: object = args["on_permission_request"](MagicMock(), MagicMock())
     assert isinstance(decision, PermissionDecisionReject)
-    client.create_session.return_value.send.assert_not_called()
+    client.send.assert_not_called()
     await runtime.close()
 
 
 @pytest.mark.asyncio
 async def test_cleanup_reconnect_failure_stops_partial_runtime_and_retains_deletion(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
@@ -473,7 +535,7 @@ async def test_cleanup_reconnect_failure_stops_partial_runtime_and_retains_delet
 
 @pytest.mark.asyncio
 async def test_failed_stop_and_force_stop_preserve_runtime_for_retry(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
@@ -489,7 +551,7 @@ async def test_failed_stop_and_force_stop_preserve_runtime_for_retry(
 
 @pytest.mark.asyncio
 async def test_cancelled_start_drains_partial_runtime_before_returning(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     starting, stopping, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
@@ -506,9 +568,9 @@ async def test_cancelled_start_drains_partial_runtime_before_returning(
     runtime = sdk.SdkRuntime()
     task = asyncio.create_task(runtime.start())
     await starting.wait()
-    task.cancel()
+    cancel_pending(task)
     await stopping.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
     release.set()
@@ -520,7 +582,7 @@ async def test_cancelled_start_drains_partial_runtime_before_returning(
 
 @pytest.mark.asyncio
 async def test_cancelled_creation_retains_pending_record_until_runtime_close(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     creating = asyncio.Event()
 
@@ -533,18 +595,14 @@ async def test_cancelled_creation_retains_pending_record_until_runtime_close(
     await runtime.start()
     task = asyncio.create_task(runtime.session("model"))
     await creating.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
     await runtime.close()
-    client.delete_session.assert_awaited_once_with(
-        client.create_session.call_args.kwargs["session_id"]
-    )
+    client.delete_session.assert_awaited_once_with(client.session_id)
 
 
 @pytest.mark.asyncio
 async def test_cancelled_session_close_waits_for_record_deletion(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     deleting, release = asyncio.Event(), asyncio.Event()
 
@@ -558,7 +616,7 @@ async def test_cancelled_session_close_waits_for_record_deletion(
     session = await runtime.session("model")
     task = asyncio.create_task(session.close())
     await deleting.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
     release.set()
@@ -570,7 +628,7 @@ async def test_cancelled_session_close_waits_for_record_deletion(
 
 @pytest.mark.asyncio
 async def test_session_endpoint_refresh_returns_fresh_bound_immutable_snapshot(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     original = ProviderEndpoint.from_dict(
         {
@@ -593,8 +651,7 @@ async def test_session_endpoint_refresh_returns_fresh_bound_immutable_snapshot(
             "sessionToken": {"header": "X-Session", "token": "second-secret"},
         }
     )
-    resolve = AsyncMock(side_effect=[original, rotated])
-    client.create_session.return_value.rpc.provider.get_endpoint = resolve
+    client.get_endpoint.side_effect = [original, rotated]
     runtime = sdk.SdkRuntime()
     await runtime.start()
     session = await runtime.session("model")
@@ -609,17 +666,18 @@ async def test_session_endpoint_refresh_returns_fresh_bound_immutable_snapshot(
     assert first.http.headers["x-other"] == "original"
     assert "secret" not in repr(first)
     assert "secret" not in repr(first.http)
-    assert resolve.await_count == 2
-    for call in resolve.await_args_list:
+    assert client.get_endpoint.await_count == 2
+    for call in client.get_endpoint.await_args_list:
         request: object = call.args[0]
         assert getattr(request, "model_id", None) == "model"
         assert call.kwargs["timeout"] == sdk.SDK_RPC_TIMEOUT
     await runtime.close()
     with pytest.raises(CopilotUnavailable, match="closed"):
         await session.endpoint()
-    assert resolve.await_count == 2
+    assert client.get_endpoint.await_count == 2
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "token",
     [
@@ -632,7 +690,9 @@ async def test_session_endpoint_refresh_returns_fresh_bound_immutable_snapshot(
         {"header": "X-Session", "token": "secret", "expiresAt": "2026-09-04T18:00:00"},
     ],
 )
-def test_endpoint_rejects_invalid_rotating_session_token(token: dict[str, str]) -> None:
+async def test_endpoint_rejects_invalid_rotating_session_token(
+    client: MockCopilotClient, endpoint_session: sdk.SdkSession, token: dict[str, str]
+) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {
             "type": "openai",
@@ -641,10 +701,12 @@ def test_endpoint_rejects_invalid_rotating_session_token(token: dict[str, str]) 
             "sessionToken": token,
         }
     )
+    client.get_endpoint.return_value = endpoint
     with pytest.raises(CopilotUnavailable, match="session"):
-        sdk._endpoint(endpoint, "model")
+        _ = await endpoint_session.endpoint()
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "url",
     [
@@ -657,16 +719,22 @@ def test_endpoint_rejects_invalid_rotating_session_token(token: dict[str, str]) 
         "https://upstream.invalid/#fragment",
     ],
 )
-def test_endpoint_rejects_malformed_urls_as_safe_adapter_errors(url: str) -> None:
+async def test_endpoint_rejects_malformed_urls_as_safe_adapter_errors(
+    client: MockCopilotClient, endpoint_session: sdk.SdkSession, url: str
+) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {"type": "openai", "baseUrl": url, "headers": {}}
     )
+    client.get_endpoint.return_value = endpoint
     with pytest.raises(CopilotUnavailable, match="invalid HTTPS endpoint"):
-        sdk._endpoint(endpoint, "model")
+        _ = await endpoint_session.endpoint()
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("value", ["snowman-\u2603", "surrogate-\ud800"])
-def test_endpoint_rejects_non_ascii_credentials_before_transport(value: str) -> None:
+async def test_endpoint_rejects_non_ascii_credentials_before_transport(
+    client: MockCopilotClient, endpoint_session: sdk.SdkSession, value: str
+) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {
             "type": "openai",
@@ -675,8 +743,9 @@ def test_endpoint_rejects_non_ascii_credentials_before_transport(value: str) -> 
             "apiKey": value,
         }
     )
+    client.get_endpoint.return_value = endpoint
     with pytest.raises(CopilotUnavailable, match="credential"):
-        sdk._endpoint(endpoint, "model")
+        _ = await endpoint_session.endpoint()
 
 
 @pytest.mark.asyncio
@@ -684,7 +753,8 @@ def test_endpoint_rejects_non_ascii_credentials_before_transport(value: str) -> 
 async def test_cli_version_accepts_actual_pinned_cli_output(
     monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
-    process = MagicMock(spec=asyncio.subprocess.Process)
+    kill = MagicMock()
+    process = MagicMock(spec=asyncio.subprocess.Process, kill=kill)
     process.returncode = 0
     process.communicate = AsyncMock(
         return_value=(
@@ -705,7 +775,7 @@ async def test_cli_version_accepts_actual_pinned_cli_output(
         "--version",
     )
     assert launch.call_args.kwargs["env"] == env
-    process.kill.assert_not_called()
+    kill.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -755,7 +825,8 @@ async def test_cancelled_cli_version_probe_drains_process_under_repeated_cancell
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started, reaping, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    process = MagicMock(spec=asyncio.subprocess.Process)
+    kill = MagicMock()
+    process = MagicMock(spec=asyncio.subprocess.Process, kill=kill)
     process.returncode = None
 
     async def communicate() -> tuple[bytes, bytes]:
@@ -774,12 +845,12 @@ async def test_cancelled_cli_version_probe_drains_process_under_repeated_cancell
     )
     task = asyncio.create_task(native_cli.verified_cli_path({}))
     await started.wait()
-    task.cancel()
+    cancel_pending(task)
     await reaping.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
-    process.kill.assert_called_once()
+    kill.assert_called_once()
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -788,9 +859,9 @@ async def test_cancelled_cli_version_probe_drains_process_under_repeated_cancell
 
 @pytest.mark.asyncio
 async def test_runtime_version_mismatch_stops_runtime_and_never_creates_session(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
-    client.get_status.return_value.version = "unverified-version"
+    client.status.version = "unverified-version"
     runtime = sdk.SdkRuntime()
     with pytest.raises(CopilotUnavailable, match="version changed"):
         await runtime.start()
@@ -802,21 +873,23 @@ async def test_runtime_version_mismatch_stops_runtime_and_never_creates_session(
 
 @pytest.mark.asyncio
 async def test_native_signed_out_profile_is_distinct_from_invalid_auth(
-    client: MagicMock,
+    client: MockCopilotClient,
 ) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
-    client.get_auth_status.return_value.isAuthenticated = False
+    client.auth.isAuthenticated = False
     assert await runtime.identity() is None
     await runtime.close()
 
 
 @pytest.mark.asyncio
-async def test_gh_cli_enterprise_profile_is_supported(client: MagicMock) -> None:
+async def test_gh_cli_enterprise_profile_is_supported(
+    client: MockCopilotClient,
+) -> None:
     runtime = sdk.SdkRuntime()
     await runtime.start()
-    client.get_auth_status.return_value.authType = "gh-cli"
-    client.get_auth_status.return_value.host = "HTTPS://GitHub.Enterprise.Example"
+    client.auth.authType = "gh-cli"
+    client.auth.host = "HTTPS://GitHub.Enterprise.Example"
     identity = await runtime.identity()
     assert identity is not None
     assert identity.host == "github.enterprise.example"

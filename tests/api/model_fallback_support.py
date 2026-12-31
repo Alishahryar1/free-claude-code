@@ -178,7 +178,7 @@ def _responses_payload(
         "object": "response",
         "model": model,
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "usage": None,
     }
@@ -214,7 +214,9 @@ class ControlledFallbackProvider:
         self.stream_models.append(request.model)
         self.requests.append(request.model_copy(deep=True))
         self.reasoning_policies.append(call.reasoning)
-        public_model = call.response_model or request.model
+        public_model = (
+            call.response_model if call.response_model != "" else request.model
+        )
         self.response_models.append(public_model)
         try:
             for chunk in self._chunks_before_failure:
@@ -236,13 +238,15 @@ class ControlledFallbackProvider:
         self.stream_models.append(request.model)
         self.requests.append(request.model_copy(deep=True))
         self.reasoning_policies.append(call.reasoning)
-        public_model = call.response_model or request.model
+        public_model = (
+            call.response_model if call.response_model != "" else request.model
+        )
         self.response_models.append(public_model)
         try:
             for chunk in self._responses_chunks_before_failure:
                 yield StreamOutput((chunk,))
             if self._failure is not None:
-                if self._responses_chunks_before_failure:
+                if len(self._responses_chunks_before_failure) > 0:
                     yield StreamOutput(
                         (responses_failure_event(self._failure, model=public_model),)
                     )
@@ -265,7 +269,8 @@ def fallback_client(
 ) -> Generator[TestClient]:
     app = create_test_app(
         settings
-        or Settings(
+        if settings is not None
+        else Settings(
             model="nvidia_nim/primary-model",
             model_fallbacks=(ModelFallback(model="groq/fallback-model"),),
         )
@@ -278,9 +283,11 @@ def fallback_client(
         lease: object,
     ) -> ControlledFallbackProvider:
         del lease
-        return {"nvidia_nim": primary, "groq": fallback, **(extra_providers or {})}[
-            provider_id
-        ]
+        return {
+            "nvidia_nim": primary,
+            "groq": fallback,
+            **(extra_providers if extra_providers is not None else {}),
+        }[provider_id]
 
     with (
         patch(

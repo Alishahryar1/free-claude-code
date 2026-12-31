@@ -32,8 +32,12 @@ from free_claude_code.runtime.codex_app_server import (
     CodexAppServer,
     CodexHarnessFactory,
 )
-from tests.assertions import require_present
-from tests.code_sessions_support import FakeHarness, close_code_database
+from tests.assertions import (
+    cancel_and_assert_cancelled,
+    cancel_pending,
+    require_present,
+)
+from tests.code_sessions_support import FakeHarness, FakeSelection
 from tests.fixture_types import DatabaseFactory, ProgressChanges
 from tests.wire_payload import array_payload, decode_object, object_payload
 
@@ -58,14 +62,14 @@ class ProcessOptions(TypedDict, total=False, closed=True):
 
 
 @pytest.fixture
-def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FactoryPeer:
     peer = FactoryPeer()
     spawn = asyncio.create_subprocess_exec
 
     async def start(
         *command: str,
         **kwargs: Unpack[ProcessOptions],
-    ):
+    ) -> asyncio.subprocess.Process:
         if command[0] != "test-codex":
             return await spawn(*command, **kwargs)
         peer.command, peer.env = command, dict(kwargs.get("env", {}))
@@ -74,12 +78,12 @@ def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         )
         path: object = config.get("model_catalog_json")
         assert path is None or isinstance(path, str)
-        peer.catalog = Path(path) if path else None
+        peer.catalog = Path(path) if path not in (None, "") else None
         peer.process = await spawn(
             sys.executable,
             str(Path(__file__).with_name("codex_fake_process.py")),
             peer.mode,
-            path or "",
+            path if path is not None else "",
             str(tmp_path / "catalog-at-exit.json"),
             **kwargs,
         )
@@ -90,22 +94,27 @@ def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
-def factory_runtime():
-    runtime = MagicMock(spec=RequestRuntimePort)
-    runtime.current_settings.return_value = Settings(
+def factory_runtime() -> MagicMock:
+    settings = Settings(
         model="nvidia_nim/default", port=8182, proxy_auth_token="factory-token"
     )
-    runtime.cached_model_info.return_value = None
-    runtime.cached_prefixed_model_infos.return_value = (
+    models = (
         ProviderModelInfo(
             "open_router/selected", supports_thinking=False, context_window_tokens=32000
         ),
     )
-    runtime.wait_for_model_catalog.return_value = ModelCatalogSnapshot(
-        runtime.current_settings(), runtime.cached_prefixed_model_infos()
+    return MagicMock(
+        spec_set=RequestRuntimePort,
+        current_settings=MagicMock(return_value=settings),
+        cached_model_info=MagicMock(return_value=None),
+        cached_prefixed_model_infos=MagicMock(return_value=models),
+        wait_for_model_catalog=AsyncMock(
+            return_value=ModelCatalogSnapshot(settings, models)
+        ),
+        acquire=AsyncMock(
+            side_effect=AssertionError("Setup must not acquire a provider")
+        ),
     )
-    runtime.acquire.side_effect = AssertionError("Setup must not acquire a provider")
-    return runtime
 
 
 @pytest.mark.asyncio
@@ -180,7 +189,7 @@ async def test_factory_initialization_failure_reaps_before_catalog_cleanup(
     initialized = asyncio.Event()
     write = CodexAppServer._write
 
-    async def observe_write(native: CodexAppServer, message: JsonObject):
+    async def observe_write(native: CodexAppServer, message: JsonObject) -> None:
         await write(native, message)
         if message.get("method") == "initialize":
             initialized.set()
@@ -192,13 +201,13 @@ async def test_factory_initialization_failure_reaps_before_catalog_cleanup(
     try:
         await asyncio.wait_for(initialized.wait(), 3)
         if failure == "cancel":
-            opening.cancel()
+            cancel_pending(opening)
         error = asyncio.CancelledError if failure == "cancel" else CodeConflictError
         with pytest.raises(error):
             await asyncio.wait_for(opening, 8)
     finally:
         if not opening.done():
-            opening.cancel()
+            _ = opening.cancel()
         await asyncio.gather(opening, return_exceptions=True)
     assert require_present(factory_peer.process).returncode == 0
     assert json.loads((tmp_path / "catalog-at-exit.json").read_text())["models"]
@@ -242,14 +251,16 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
     releases = []
     warning = asyncio.Event()
 
-    async def selection_for(model: str, effort: str | None, mode: CodeMode):
+    async def selection_for(
+        model: str, effort: str | None, mode: CodeMode
+    ) -> FakeSelection:
         selection = await prepare(model, effort, mode)
 
-        async def open_native(cwd: str, sink: EventSink):
+        async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:
             release = tmp_path / f"release-{len(connections)}"
             releases.append(release)
 
-            async def receive(event: HarnessEvent):
+            async def receive(event: HarnessEvent) -> None:
                 await sink(event)
                 if event.kind == "notice" and event.thread_id == "child":
                     warning.set()
@@ -275,10 +286,10 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
         return selection
 
     monkeypatch.setattr(harness, "prepare", selection_for)
-    service = CodeService(
-        SQLiteCodeStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock")),
-        harness,
+    store = SQLiteCodeStore(
+        database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
+    service = CodeService(store, harness)
     await service.start()
     observing = asyncio.create_task(warning.wait())
     try:
@@ -307,7 +318,7 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
         processed, _ = await asyncio.wait(
             (observing, dispatcher), timeout=3, return_when=asyncio.FIRST_COMPLETED
         )
-        assert processed, "The close-time warning was never processed"
+        assert len(processed) > 0, "The close-time warning was never processed"
         releases[0].touch()
         await asyncio.wait_for(service.wait_idle(session.id), 3)
         detail = await service.get_detail(session.id)
@@ -318,10 +329,10 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
     finally:
         for release in releases:
             release.touch()
-        observing.cancel()
+        _ = observing.cancel()
         await asyncio.gather(observing, return_exceptions=True)
         await service.close()
-        await close_code_database(service)
+        await store.database.close()
 
 
 @pytest.mark.asyncio
@@ -376,7 +387,7 @@ async def test_complete_mode_overrides_restore_native_defaults(
             "approvalsReviewer": "user",
             **(
                 {"permissions": "custom"}
-                if profile
+                if (profile is not None and len(profile) > 0)
                 else {"sandboxPolicy": defaults["sandbox"]}
             ),
         },
@@ -406,12 +417,14 @@ async def test_missing_native_permission_settings_rejects_thread_preparation(
         await native.create_thread()
 
 
-async def connect(tmp_path: Path, mode: str):
+async def connect(
+    tmp_path: Path, mode: str
+) -> tuple[CodexAppServer, list[HarnessEvent], asyncio.Event, asyncio.Event]:
     events = []
     completed = asyncio.Event()
     prompted = asyncio.Event()
 
-    async def receive(event: HarnessEvent):
+    async def receive(event: HarnessEvent) -> None:
         events.append(event)
         if event.kind == "turn_completed":
             completed.set()
@@ -439,7 +452,7 @@ async def test_jsonl_sink_preserves_usage_before_turn_completion(
     release_usage = asyncio.Event()
     completed = asyncio.Event()
 
-    async def receive(event: HarnessEvent):
+    async def receive(event: HarnessEvent) -> None:
         events.append(event.kind)
         if event.kind == "context_usage":
             usage_received.set()
@@ -497,7 +510,9 @@ async def test_jsonl_large_unicode_events_can_precede_rpc_ack(tmp_path: Path) ->
         )
         await asyncio.wait_for(completed.wait(), 3)
         texts = [
-            event.item.text for event in events if event.item and event.item.complete
+            event.item.text
+            for event in events
+            if event.item is not None and event.item.complete
         ]
         assert texts == ["snow ☃ " * 16000]
     finally:
@@ -512,10 +527,10 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
     prepare = harness.prepare
     connections = []
 
-    async def select(model: str, effort: str | None, mode: CodeMode):
+    async def select(model: str, effort: str | None, mode: CodeMode) -> FakeSelection:
         selection = await prepare(model, effort, mode)
 
-        async def open_native(cwd: str, sink: EventSink):
+        async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:
             native = CodexAppServer(
                 [
                     sys.executable,
@@ -544,7 +559,7 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
 
     async def reject_terminal(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
-    ):
+    ) -> None:
         run = values.get("run")
         if run is not None and run.status == "completed":
             rejected.append(run)
@@ -575,7 +590,7 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
             await service.get_detail(session.id)
     finally:
         await asyncio.wait_for(service.close(), 5)
-        await close_code_database(service)
+        await store.database.close()
 
 
 @pytest.mark.asyncio
@@ -595,7 +610,9 @@ async def test_server_rpc_during_start_preserves_numeric_zero_id(
         response = native.prepare_answer(0, {"choice": "0"})
         await native.respond(0, response)
         await asyncio.wait_for(completed.wait(), 3)
-        assert any(event.item and event.item.text == "accept" for event in events)
+        assert any(
+            event.item is not None and event.item.text == "accept" for event in events
+        )
         assert any(
             event.kind == "resolved" and event.request_id == 0 for event in events
         )
@@ -611,9 +628,7 @@ async def test_cancelled_creation_waiter_retains_late_native_identity(
     try:
         creation = asyncio.create_task(native.create_thread())
         await native.rpc("test/barrier", {})
-        creation.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await creation
+        await cancel_and_assert_cancelled(creation)
         await native.rpc("test/release-create", {})
         assert native.thread_id == "native-1"
     finally:
@@ -639,7 +654,7 @@ async def test_malformed_frame_reports_closed_only_after_process_termination(
     closed = asyncio.Event()
     returncodes = []
 
-    async def receive(event: HarnessEvent):
+    async def receive(event: HarnessEvent) -> None:
         if event.kind == "closed":
             returncodes.append(native.process.returncode)
             closed.set()
@@ -659,7 +674,7 @@ async def test_malformed_frame_reports_closed_only_after_process_termination(
         with pytest.raises(CodeUnavailableError):
             await native.rpc(method, {})
         await asyncio.wait_for(closed.wait(), 8)
-        assert returncodes and returncodes[0] is not None
+        assert len(returncodes) > 0 and returncodes[0] is not None
         assert native.process.stdout is not None and native.process.stdout.at_eof()
     finally:
         if native.process.stdout is not None and not native.process.stdout.at_eof():
@@ -696,7 +711,7 @@ async def test_spawned_agent_prompt_is_visible_in_its_registered_root_session(
 async def test_turn_start_resets_sticky_effort_and_preserves_client_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reasoning: bool
 ) -> None:
-    async def receive(event: object):
+    async def receive(event: object) -> None:
         pass
 
     native = CodexAppServer(
@@ -710,7 +725,7 @@ async def test_turn_start_resets_sticky_effort_and_preserves_client_identity(
     native.thread_id = "thread"
     requests = []
 
-    async def rpc(method: str, params: JsonObject):
+    async def rpc(method: str, params: JsonObject) -> JsonObject:
         assert method == "turn/start"
         requests.append(params)
         return {"turn": {"id": "turn"}}

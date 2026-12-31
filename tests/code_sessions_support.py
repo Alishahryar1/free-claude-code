@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from dataclasses import dataclass
 from typing import override
+from unittest.mock import AsyncMock, Mock
 
 from free_claude_code.application.code_sessions.models import (
     CodeCatalog,
@@ -21,33 +22,38 @@ from free_claude_code.application.code_sessions.models import (
     RunStatus,
 )
 from free_claude_code.application.code_sessions.ports import EventSink, HarnessSelection
-from free_claude_code.application.code_sessions.service import CodeService
 from free_claude_code.config.model_refs import split_provider_model_ref
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.runtime.codex_app_server import CodexAppServer
-from free_claude_code.runtime.codex_protocol import CodexProtocol
+from free_claude_code.runtime.codex_protocol import CodexProtocol, object_value
 from tests.assertions import require_present
 
 
-class CodexPackets:
-    """Feed native packets through the real adapter without starting a process."""
+class CodexPackets(CodexAppServer):
+    """Drive the real RPC and notification handlers using an in-memory peer."""
 
-    def __init__(self, connection: FakeConnection):
+    def __init__(self, connection: FakeConnection) -> None:
+        super().__init__([], {}, "", connection.sink)
         self.connection = connection
-        metadata = self.metadata
-
-        class PacketServer(CodexAppServer):
-            @override
-            async def rpc(self, method: str, params: JsonObject) -> JsonObject:
-                return await metadata(method, params)
-
-        self.native = PacketServer([], {}, "", connection.sink)
-        self.native.generation = connection.generation
-        self.native._protocol = CodexProtocol(connection.generation)
+        self.generation = connection.generation
+        self._protocol = CodexProtocol(connection.generation)
         self.parents: dict[str, str] = {}
+        self._drain = AsyncMock()
+        self._process = Mock(stdin=Mock(drain=self._drain))
+        self._alive = True
 
-    async def metadata(self, method: str, params: JsonObject) -> JsonObject:
-        assert method == "thread/read" and params["includeTurns"] is False
+    @override
+    async def _write(self, message: JsonObject) -> None:
+        await super()._write(message)
+        if message["method"] == "thread/resume":
+            result: JsonObject = {"thread": {"id": self.connection.thread_id}}
+        else:
+            assert message["method"] == "thread/read"
+            result = self._metadata(object_value(message["params"]))
+        await self._packet({"id": message["id"], "result": result})
+
+    def _metadata(self, params: JsonObject) -> JsonObject:
+        assert params["includeTurns"] is False
         identity = params["threadId"]
         assert isinstance(identity, str)
         parent = self.parents.get(identity)
@@ -55,27 +61,51 @@ class CodexPackets:
             "thread": {
                 "id": identity,
                 "source": {"subAgent": {"thread_spawn": {"parent_thread_id": parent}}}
-                if parent
+                if parent not in (None, "")
                 else "vscode",
             }
         }
 
-    async def send(self, method: str, params: JsonObject):
-        if self.native.thread_id is None:
-            future = asyncio.get_running_loop().create_future()
-            self.native._pending["register"] = ("thread/resume", future)
-            await self.native._packet(
-                {
-                    "id": "register",
-                    "result": {"thread": {"id": self.connection.thread_id}},
-                }
-            )
-        await self.native._packet({"method": method, "params": params})
-        self.native._queue.put_nowait(None)
-        await self.native._dispatch()
+    async def send(self, method: str, params: JsonObject) -> None:
+        if self.thread_id is None:
+            _ = await self.rpc("thread/resume", {"threadId": self.connection.thread_id})
+        await self._packet({"method": method, "params": params})
+        self._queue.put_nowait(None)
+        await self._dispatch()
 
-    async def spawn(self, child: str = "child", parent: str | None = None):
-        self.parents[child] = parent or require_present(self.connection.thread_id)
+    async def disconnect_during_child_lookup(
+        self, child: str, failure: OSError
+    ) -> None:
+        self._drain.reset_mock()
+        self._drain.side_effect = failure
+        await self._packet(
+            {
+                "method": "guardianWarning",
+                "params": {"threadId": child, "message": "Child warning"},
+            }
+        )
+        self._queue.put_nowait(
+            HarnessEvent(
+                self.generation,
+                self.thread_id,
+                "closed",
+                message="Native process ended",
+            )
+        )
+        self._queue.put_nowait(None)
+        try:
+            await self._dispatch()
+            self._drain.assert_awaited_once()
+        finally:
+            for _, future in self._pending.values():
+                _ = future.cancel()
+
+    async def spawn(self, child: str = "child", parent: str | None = None) -> None:
+        self.parents[child] = (
+            parent
+            if parent not in (None, "")
+            else require_present(self.connection.thread_id)
+        )
         await self.send(
             "thread/started",
             {
@@ -85,7 +115,8 @@ class CodexPackets:
                         "subAgent": {
                             "thread_spawn": {
                                 "parent_thread_id": parent
-                                or require_present(self.connection.thread_id),
+                                if parent not in (None, "")
+                                else require_present(self.connection.thread_id),
                                 "depth": 1 if parent is None else 2,
                             }
                         }
@@ -100,7 +131,7 @@ class CodexPackets:
         review_id: str = "review",
         status: str = "inProgress",
         turn: str = "child-turn",
-    ):
+    ) -> None:
         payload: JsonObject = {
             "threadId": child,
             "turnId": turn,
@@ -124,7 +155,9 @@ class CodexPackets:
             payload,
         )
 
-    async def warning(self, child: str = "child", message: str = "Native warning"):
+    async def warning(
+        self, child: str = "child", message: str = "Native warning"
+    ) -> None:
         await self.send("guardianWarning", {"threadId": child, "message": message})
 
 
@@ -165,10 +198,10 @@ class FakeHarness:
         self.deleting = asyncio.Event()
         self.delete_before_error = False
 
-    def availability(self):
+    def availability(self) -> tuple[bool, str | None]:
         return True, None
 
-    def catalog(self):
+    def catalog(self) -> CodeCatalog:
         return CodeCatalog(
             self.model,
             tuple(
@@ -185,7 +218,9 @@ class FakeHarness:
             ),
         )
 
-    async def prepare(self, model: str, reasoning_effort: str | None, mode: CodeMode):
+    async def prepare(
+        self, model: str, reasoning_effort: str | None, mode: CodeMode
+    ) -> FakeSelection:
         if model not in self.configurations:
             raise CodeValidationError("This model is unavailable.")
         if reasoning_effort is not None and reasoning_effort not in self.efforts:
@@ -195,14 +230,16 @@ class FakeHarness:
             model,
             self.configurations[model],
             dict(self.configurations),
-            reasoning_effort or self.default_effort,
+            reasoning_effort
+            if reasoning_effort not in (None, "")
+            else self.default_effort,
             mode,
         )
 
-    async def open_history(self, cwd: str, sink: EventSink):
+    async def open_history(self, cwd: str, sink: EventSink) -> FakeConnection:
         return await (await self.prepare(self.model, None, "config")).open(cwd, sink)
 
-    async def wait_inputs(self, count: int):
+    async def wait_inputs(self, count: int) -> None:
         while sum(len(connection.inputs) for connection in self.connections) < count:
             self.input_changed.clear()
             await self.input_changed.wait()
@@ -217,7 +254,7 @@ class FakeSelection:
     reasoning_effort: str | None
     mode: CodeMode
 
-    async def open(self, cwd: str, sink: EventSink):
+    async def open(self, cwd: str, sink: EventSink) -> FakeConnection:
         connection = FakeConnection(self.harness, sink, self.catalog)
         self.harness.connections.append(connection)
         return connection
@@ -241,13 +278,13 @@ class FakeConnection:
         self.requests: dict[str | int, PromptRequest] = {}
         self.closed = False
 
-    def supports(self, selection: HarnessSelection):
+    def supports(self, selection: HarnessSelection) -> bool:
         return (
             not self.closed
             and self.catalog.get(selection.model) == selection.configuration_key
         )
 
-    async def create_thread(self):
+    async def create_thread(self) -> NativeThread:
         self.harness.creating.set()
         await self.harness.creation_gate.wait()
         if self.closed:
@@ -258,12 +295,12 @@ class FakeConnection:
             self.thread_id, permission_defaults=self.harness.permission_defaults
         )
 
-    async def resume_thread(self, thread_id: str):
+    async def resume_thread(self, thread_id: str) -> NativeThread:
         self.resumed.append(thread_id)
         self.thread_id = thread_id
         return await self.read_thread(thread_id)
 
-    async def read_thread(self, thread_id: str):
+    async def read_thread(self, thread_id: str) -> NativeThread:
         if thread_id not in self.harness.histories:
             raise NativeHistoryMissing("Native conversation not found.")
         groups: dict[str, list[ItemUpdate]] = {}
@@ -283,7 +320,7 @@ class FakeConnection:
         selection: HarnessSelection,
         client_id: str,
         permission_defaults: JsonObject,
-    ):
+    ) -> str:
         self.inputs.append((client_id, text, selection.model))
         self.efforts.append(selection.reasoning_effort)
         self.modes.append(selection.mode)
@@ -303,7 +340,7 @@ class FakeConnection:
         self.harness.started.set()
         return turn_id
 
-    async def interrupt(self, turn_id: str):
+    async def interrupt(self, turn_id: str) -> None:
         self.interrupts.append(turn_id)
         self.harness.interrupted.set()
         await self.harness.interrupt_gate.wait()
@@ -315,7 +352,7 @@ class FakeConnection:
 
     async def finish(
         self, turn_id: str, status: RunStatus = "completed", message: str | None = None
-    ):
+    ) -> None:
         await self.sink(
             HarnessEvent(
                 self.generation,
@@ -335,7 +372,7 @@ class FakeConnection:
         *,
         complete: bool = False,
         kind: str = "text",
-    ):
+    ) -> None:
         item = ItemUpdate(
             turn_id,
             item_id,
@@ -344,7 +381,7 @@ class FakeConnection:
             complete=complete,
             raw={"id": item_id, "text": text},
         )
-        if self.thread_id:
+        if self.thread_id not in (None, ""):
             self.harness.histories[self.thread_id].append(item)
         await self.sink(
             HarnessEvent(
@@ -359,10 +396,10 @@ class FakeConnection:
         *,
         thread_id: str | None = None,
         generation: str | None = None,
-    ):
+    ) -> None:
         await self.sink(
             HarnessEvent(
-                generation or self.generation,
+                generation if generation not in (None, "") else self.generation,
                 self.thread_id if thread_id is None else thread_id,
                 "context_usage",
                 turn_id=turn_id,
@@ -370,7 +407,9 @@ class FakeConnection:
             )
         )
 
-    async def prompt(self, request_id: str | int, turn_id: str | None = "turn-1"):
+    async def prompt(
+        self, request_id: str | int, turn_id: str | None = "turn-1"
+    ) -> None:
         prompt = PromptRequest(
             request_id,
             "approval",
@@ -395,12 +434,12 @@ class FakeConnection:
             )
         )
 
-    def prepare_answer(self, request_id: str | int, answer: JsonObject):
+    def prepare_answer(self, request_id: str | int, answer: JsonObject) -> JsonObject:
         if request_id not in self.requests:
             raise CodeConflictError("Prompt resolved.")
         return dict(answer)
 
-    async def respond(self, request_id: str | int, response: JsonObject):
+    async def respond(self, request_id: str | int, response: JsonObject) -> None:
         self.harness.answering.set()
         await self.harness.answer_gate.wait()
         try:
@@ -411,25 +450,25 @@ class FakeConnection:
         finally:
             self.harness.answered.set()
 
-    async def resolve(self, request_id: str | int):
-        self.requests.pop(request_id, None)
+    async def resolve(self, request_id: str | int) -> None:
+        _ = self.requests.pop(request_id, None)
         await self.sink(
             HarnessEvent(
                 self.generation, self.thread_id, "resolved", request_id=request_id
             )
         )
 
-    async def delete_thread(self, thread_id: str):
+    async def delete_thread(self, thread_id: str) -> None:
         self.deleted.append(thread_id)
         self.harness.deleting.set()
         await self.harness.delete_gate.wait()
         if self.harness.delete_before_error:
-            self.harness.histories.pop(thread_id, None)
-        if self.harness.delete_error:
+            _ = self.harness.histories.pop(thread_id, None)
+        if self.harness.delete_error is not None:
             raise self.harness.delete_error
-        self.harness.histories.pop(thread_id, None)
+        _ = self.harness.histories.pop(thread_id, None)
 
-    async def close(self):
+    async def close(self) -> None:
         if self.closed:
             return
         self.closed = True
@@ -439,11 +478,3 @@ class FakeConnection:
         self.harness.interrupt_gate.set()
         self.harness.delete_gate.set()
         await self.sink(HarnessEvent(self.generation, self.thread_id, "closed"))
-
-
-async def close_code_database(service: CodeService):
-    """Tests composing a service directly also own its injected database."""
-    from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
-
-    assert isinstance(service._store, SQLiteCodeStore)
-    await service._store.database.close()

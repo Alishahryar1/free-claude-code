@@ -6,6 +6,7 @@ from typing import override
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from free_claude_code.api.app import create_app
 from free_claude_code.api.dependencies import app_services
@@ -30,12 +31,16 @@ from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import array_payload, object_payload, response_object
 
 
-def post_config(client: TestClient, path: str, *, json: Mapping[str, JsonValue]):
+def post_config(
+    client: TestClient, path: str, *, json: Mapping[str, JsonValue]
+) -> Response:
     values = object_payload(json.get("values", {}))
     credential_keys = {
-        d.credential_env for d in PROVIDER_CATALOG.values() if d.credential_env
+        d.credential_env
+        for d in PROVIDER_CATALOG.values()
+        if d.credential_env not in (None, "")
     }
-    if credential_keys.intersection(values):
+    if not credential_keys.isdisjoint(values):
         config = response_object(client.get("/admin/api/config"))
         fields = {
             object_payload(field)["key"]: field
@@ -55,20 +60,28 @@ def post_config(client: TestClient, path: str, *, json: Mapping[str, JsonValue])
 class ApiTestRuntime(ProviderRuntimeManager):
     """API-only tests supply metadata explicitly; startup/discovery has separate tests."""
 
+    def active_leases_by_generation(self) -> dict[int, int]:
+        """Include requests still holding a replaced provider generation."""
+        return {
+            generation.generation_id: generation.active_leases
+            for generation in (self._current, *self._retired.values())
+            if generation.active_leases != 0
+        }
+
     @override
-    def _catalog_task(
+    def catalog_task(
         self,
         generation: _ProviderGeneration,
         provider_id: str,
         *,
         refresh: bool = False,
-    ):
+    ) -> asyncio.Task[ProviderModelRefreshResult]:
         if refresh:
-            return super()._catalog_task(generation, provider_id, refresh=True)
+            return super().catalog_task(generation, provider_id, refresh=True)
         task = generation.catalog_tasks.get(provider_id)
         if task is None:
 
-            async def supplied_catalog():
+            async def supplied_catalog() -> ProviderModelRefreshResult:
                 generation.initialized.add(provider_id)
                 return ProviderModelRefreshResult()
 
@@ -88,8 +101,11 @@ def create_test_app(
     """Build an API app with explicit in-memory runtime services."""
     store = ManagedConfigStore()
     store.initialize()  # API-only tests do not run the production ASGI lifespan.
-    settings = settings or store.read().settings
-    connected_accounts = dict(connected_accounts or {})
+    if settings is None:
+        settings = store.read().settings
+    connected_accounts = (
+        dict(connected_accounts) if connected_accounts is not None else {}
+    )
 
     def connected_provider_ids() -> tuple[str, ...]:
         return tuple(
@@ -146,9 +162,9 @@ def runtime_for_app(app: FastAPI) -> ApplicationRuntime:
     return runtime
 
 
-def provider_manager_for_app(app: FastAPI) -> ProviderRuntimeManager:
+def provider_manager_for_app(app: FastAPI) -> ApiTestRuntime:
     """Return the provider manager supplied by :func:`create_test_app`."""
     manager = app_services(app).requests
-    if not isinstance(manager, ProviderRuntimeManager):
-        raise TypeError("Test app does not use ProviderRuntimeManager")
+    if not isinstance(manager, ApiTestRuntime):
+        raise TypeError("Test app does not use ApiTestRuntime")
     return manager

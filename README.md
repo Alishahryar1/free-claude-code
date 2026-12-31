@@ -61,6 +61,9 @@ Free-tier availability and limits are controlled by each provider and may change
 
 ### 1. Install
 
+> [!WARNING]
+> [github.com/Alishahryar1/free-claude-code](https://github.com/Alishahryar1/free-claude-code) is the only official FCC repository. Do not install FCC from lookalike repositories, or run commands posted in issue comments. Only use the commands in this README.
+
 macOS/Linux:
 
 ```bash
@@ -104,11 +107,11 @@ terminal open.
 1. Create an API key at [build.nvidia.com/settings/api-keys](https://build.nvidia.com/settings/api-keys).
 2. Open the Admin UI URL from the server log.
 3. Open NVIDIA NIM in **Providers**, click **Add key**, paste the key, and click **Save**.
-4. Leave `MODEL` on the default `nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b`, or search the model dropdown and select another model.
+4. Leave `MODEL` on the default `nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b`, or search the model dropdown and select another model.
 5. Click **Apply** to save your model selection.
 
-To protect the local proxy with a bearer token, enable **Proxy Authentication**
-in Admin.
+FCC accepts connections only from this computer. To use it from elsewhere, see
+[Allow Other Devices](#allow-other-devices).
 
 <div align="center">
   <img src="assets/admin-page.png" alt="Free Claude Code Admin UI" width="700">
@@ -213,7 +216,7 @@ For another API endpoint, open **Providers → Custom providers → Add provider
 
 | Provider | Admin UI setting | Example `MODEL` |
 | --- | --- | --- |
-| [NVIDIA NIM](https://build.nvidia.com/settings/api-keys) | `NVIDIA_NIM_API_KEY` | `nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b` |
+| [NVIDIA NIM](https://build.nvidia.com/settings/api-keys) | `NVIDIA_NIM_API_KEY` | `nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | [OpenRouter](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` | `open_router/openrouter/free` |
 | [Groq](https://console.groq.com/keys) | `GROQ_API_KEY` | `groq/llama-3.3-70b-versatile` |
 | [ClinePass](https://docs.cline.bot/getting-started/clinepass) | `CLINE_API_KEY` | `cline_pass/cline-pass/kimi-k3` |
@@ -408,6 +411,29 @@ in VS Code also completes onboarding.
 Run FCC on the same computer and in the same user environment as the client you
 are configuring.
 
+<a id="allow-other-devices"></a>
+
+## Allow Other Devices
+
+FCC accepts connections only from the computer it runs on. To use it from another
+device, a virtual machine, or a container, open **Admin UI → Providers → Runtime** on
+that computer:
+
+1. Turn on **Require API Authentication** and set your own **API/CLI Auth Token**.
+2. Set **Server Host** to `0.0.0.0`, then click **Apply**.
+
+Without a browser on that computer, start `fcc-server` once and stop it. Add these lines
+to `~/.fcc/.env`, replacing any that are already there, then start `fcc-server` again:
+
+```dotenv
+HOST=0.0.0.0
+PROXY_AUTH_ENABLED=true
+ANTHROPIC_AUTH_TOKEN=<your own token>
+```
+
+Anyone who can reach the port and has the token can use your provider keys. The
+Admin UI stays available only on the computer running FCC.
+
 <a id="use-the-api-directly"></a>
 
 ## Use The API Directly
@@ -426,7 +452,7 @@ List the available models with `curl "http://127.0.0.1:8082/v1/models?view=messa
 curl http://127.0.0.1:8082/v1/messages \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "model": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "max_tokens": 1024,
     "messages": [{"role": "user", "content": "Hello!"}]
   }'
@@ -438,7 +464,7 @@ curl http://127.0.0.1:8082/v1/messages \
 curl http://127.0.0.1:8082/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "model": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "messages": [{"role": "user", "content": "Hello!"}]
   }'
 ```
@@ -449,7 +475,7 @@ curl http://127.0.0.1:8082/v1/chat/completions \
 curl http://127.0.0.1:8082/v1/responses \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "model": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "input": "Hello!"
   }'
 ```
@@ -457,7 +483,7 @@ curl http://127.0.0.1:8082/v1/responses \
 [`POST /v1/models/{model}:generateContent`](https://ai.google.dev/api/generate-content):
 
 ```bash
-curl http://127.0.0.1:8082/v1/models/nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b:generateContent \
+curl http://127.0.0.1:8082/v1/models/nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b:generateContent \
   -H "Content-Type: application/json" \
   -d '{"contents": [{"role": "user", "parts": [{"text": "Hello!"}]}]}'
 ```
@@ -495,6 +521,7 @@ in **Admin UI → Messaging**, then click **Apply**.
    In groups, grant the bot permission to delete messages.
 3. Set **Messaging Platform** to **telegram**.
 4. Enter **Telegram Bot Token**, **Allowed Telegram User ID**, and an absolute **Allowed Directory**.
+   The bot ignores everyone until the user ID is set.
 5. Apply the settings and restart the server if requested.
 
 </details>
@@ -568,6 +595,14 @@ To reinstall FCC or change optional components while already up to date, run the
 
 For local voice support, include `--voice-local` (macOS/Linux) or `-VoiceLocal` (Windows), plus your `--torch-backend` or `-TorchBackend` option if used.
 
+### Troubleshoot
+
+For a problem after installation, run the command below and paste its output into your [bug report](https://github.com/Alishahryar1/free-claude-code/issues).
+
+```sh
+fcc-doctor
+```
+
 ### Muse Code on native Windows
 
 To install or update only Muse Code:
@@ -611,12 +646,6 @@ Windows PowerShell:
 ```
 
 ## Project Links
-
-For a problem after installation, run the command below and paste its output into your bug report.
-
-```bash
-fcc-doctor
-```
 
 - [Report bugs or request features](https://github.com/Alishahryar1/free-claude-code/issues)
 - [Contributing guide](CONTRIBUTING.md)

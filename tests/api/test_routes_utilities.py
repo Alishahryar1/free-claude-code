@@ -14,12 +14,12 @@ from tests.wire_payload import object_payload, response_object, string_payload
 
 
 @pytest.fixture
-def app():
+def app() -> FastAPI:
     return create_test_app(Settings())
 
 
 @pytest.fixture
-def client(app: FastAPI):
+def client(app: FastAPI) -> TestClient:
     return TestClient(app)
 
 
@@ -73,7 +73,7 @@ def test_count_tokens_endpoint(client: TestClient) -> None:
         ("github_models/vendor/opus", "groq/default"),
         (
             "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
-            "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
         ),
     ],
 )

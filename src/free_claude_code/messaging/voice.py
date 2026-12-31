@@ -27,7 +27,8 @@ async def _await_owned_task[T](
                 current.cancelling() <= cancelling_before and task.done()
             ):
                 raise
-            cancellation = cancellation or exc
+            if cancellation is None:
+                cancellation = exc
 
 
 class Transcriber(Protocol):
@@ -153,7 +154,7 @@ class PendingVoiceRegistry:
                 and (current.cancelling() > cancelling_before or not task.done())
             )
             if caller_cancelled:
-                task.cancel()
+                _ = task.cancel()
                 child_error: BaseException | None = None
                 try:
                     await self._drain((task,))
@@ -243,7 +244,7 @@ class PendingVoiceRegistry:
                 task for entry in entries if (task := entry.handoff_task) is not None
             )
             for task in tasks:
-                task.cancel()
+                _ = task.cancel()
             cancellation = await self._drain(tasks)
             if cancellation is not None:
                 raise cancellation
@@ -285,14 +286,14 @@ class PendingVoiceRegistry:
     ) -> asyncio.CancelledError | None:
         if task is None or task is asyncio.current_task():
             return None
-        task.cancel()
+        _ = task.cancel()
         return await PendingVoiceRegistry._drain((task,))
 
     @staticmethod
     async def _drain(
         tasks: tuple[asyncio.Task[None], ...],
     ) -> asyncio.CancelledError | None:
-        if not tasks:
+        if len(tasks) == 0:
             return None
         drain_task = asyncio.create_task(
             PendingVoiceRegistry._consume_results(tasks),
@@ -310,7 +311,8 @@ class PendingVoiceRegistry:
             except asyncio.CancelledError, Exception:
                 continue
             except BaseException as error:
-                fatal_error = fatal_error or error
+                if fatal_error is None:
+                    fatal_error = error
         if fatal_error is not None:
             raise fatal_error
 
@@ -360,17 +362,17 @@ class PendingVoiceRegistry:
         if claim is None:
             return
         remaining = self._active_cancellations[claim] - 1
-        if remaining:
+        if remaining != 0:
             self._active_cancellations[claim] = remaining
         else:
-            self._active_cancellations.pop(claim)
+            del self._active_cancellations[claim]
 
     def _remove(self, entry: _PendingVoice) -> None:
         voice_key = (entry.claim.scope, entry.claim.voice_message_id)
         if self._pending.get(voice_key) is entry:
-            self._pending.pop(voice_key)
+            del self._pending[voice_key]
         if entry.status_message_id is None:
             return
         status_key = (entry.claim.scope, entry.status_message_id)
         if self._pending.get(status_key) is entry:
-            self._pending.pop(status_key)
+            del self._pending[status_key]

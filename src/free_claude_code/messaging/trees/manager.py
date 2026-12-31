@@ -3,7 +3,9 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from free_claude_code.core.text import text_or
 
 if TYPE_CHECKING:
     from .ports import MessagingStore
@@ -44,7 +46,7 @@ from .transitions import (
 CANCEL_TASK_DRAIN_TIMEOUT_S = 5.0
 
 
-async def _finish_transition[T](awaitable: Coroutine[Any, Any, T]) -> T:
+async def _finish_transition[T](awaitable: Coroutine[object, None, T]) -> T:
     """Deliver a transition result even if its caller is cancelled mid-commit."""
     task = asyncio.create_task(awaitable)
     current = asyncio.current_task()
@@ -55,19 +57,19 @@ async def _finish_transition[T](awaitable: Coroutine[Any, Any, T]) -> T:
             if task.done():
                 return task.result()
             if current is not None:
-                while current.cancelling():
-                    current.uncancel()
+                while current.cancelling() != 0:
+                    _ = current.uncancel()
 
 
 async def _drain_cancelled_tasks(tasks: list[asyncio.Task[None]]) -> None:
     """Wait briefly for cancelled claims to finish aggregate cleanup."""
-    if not tasks:
+    if len(tasks) == 0:
         return
     done, pending = await asyncio.wait(
         set(tasks),
         timeout=CANCEL_TASK_DRAIN_TIMEOUT_S,
     )
-    if pending:
+    if len(pending) > 0:
         logger.warning(
             "Timed out waiting for {} cancelled messaging task(s) to finish cleanup",
             len(pending),
@@ -100,7 +102,7 @@ class TreeQueueManager:
         _restored_stale_targets: tuple[NodeUiTarget, ...] = (),
     ) -> None:
         self._store = store
-        self._repository = _repository or TreeRepository()
+        self._repository = _repository if _repository is not None else TreeRepository()
         self._lock = asyncio.Lock()
         self._interrupted: dict[MessageTree, tuple[NodeUiTarget, ...]] = {}
         self._closing = False
@@ -133,13 +135,13 @@ class TreeQueueManager:
                 if isinstance(exc, MessagingStorageError) and worker is not None:
                     tree = self._repository.get_tree(worker.identity)
                     if tree is not None and await tree.owns_claim(worker.claim_id):
-                        self._interrupted.setdefault(
+                        _ = self._interrupted.setdefault(
                             tree, await tree.runnable_targets()
                         )
                 raise
             else:
                 for tree in transaction.release_interruptions:
-                    self._interrupted.pop(tree, None)
+                    _ = self._interrupted.pop(tree, None)
 
     async def _prepare_admission(
         self, transaction: TreeTransaction, tree: MessageTree
@@ -172,7 +174,7 @@ class TreeQueueManager:
         """Publish one admission before its processor can begin."""
         node_id = incoming.message_id
         scope = incoming.scope
-        prompt = incoming.text or ""
+        prompt = text_or(incoming.text, "")
         async with self._transaction() as transaction:
             duplicate_tree = self._repository.get_tree_for_reference(scope, node_id)
             if duplicate_tree is None:
@@ -373,7 +375,7 @@ class TreeQueueManager:
                 targets = await self._retire_interrupted(tree, claim)
             completion = None
 
-        if targets:
+        if len(targets) > 0:
             self._notify_failure(
                 FailureResult(
                     affected=targets,

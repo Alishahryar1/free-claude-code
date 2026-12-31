@@ -100,7 +100,7 @@ def test_empty_blocks_and_usage_updates_do_not_finish_overlap() -> None:
     continuation.begin(handoff=False)
     for event in continuation.boundary():
         response.observe(event)
-    continuation.prepare(
+    _ = continuation.prepare(
         {
             "type": "content_block_start",
             "index": 0,
@@ -117,8 +117,8 @@ def test_empty_blocks_and_usage_updates_do_not_finish_overlap() -> None:
         )
         == []
     )
-    continuation.prepare({"type": "content_block_stop", "index": 0})
-    continuation.prepare(
+    _ = continuation.prepare({"type": "content_block_stop", "index": 0})
+    _ = continuation.prepare(
         {
             "type": "message_delta",
             "delta": {"stop_reason": None},

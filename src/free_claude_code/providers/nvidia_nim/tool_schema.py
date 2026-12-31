@@ -51,16 +51,20 @@ def sanitize_nim_tool_schemas(body: JsonObject) -> None:
                     )
                     sanitized_function["parameters"] = aliased_parameters
                     tool_name = function.get("name")
-                    if argument_aliases and isinstance(tool_name, str) and tool_name:
+                    if (
+                        len(argument_aliases) > 0
+                        and isinstance(tool_name, str)
+                        and tool_name != ""
+                    ):
                         tool_argument_aliases[tool_name] = argument_aliases
             sanitized_tool["function"] = sanitized_function
         sanitized_tools.append(sanitized_tool)
 
     body["tools"] = sanitized_tools
-    if tool_argument_aliases:
+    if len(tool_argument_aliases) > 0:
         body[NIM_TOOL_ARGUMENT_ALIASES_KEY] = tool_argument_aliases
     else:
-        body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
+        _ = body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
 
 
 def nim_tool_argument_aliases_from_body(
@@ -80,7 +84,7 @@ def nim_tool_argument_aliases_from_body(
             for alias, original in tool_aliases.items()
             if isinstance(alias, str) and isinstance(original, str)
         }
-        if sanitized_aliases:
+        if len(sanitized_aliases) > 0:
             aliases[tool_name] = sanitized_aliases
     return aliases
 
@@ -90,7 +94,7 @@ def body_without_nim_tool_argument_aliases(body: JsonObject) -> JsonObject:
     if NIM_TOOL_ARGUMENT_ALIASES_KEY not in body:
         return body
     upstream_body = dict(body)
-    upstream_body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
+    _ = upstream_body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
     return upstream_body
 
 
@@ -111,7 +115,7 @@ def _sanitize_nim_schema_node(value: JsonValue) -> tuple[bool, JsonValue]:
                     keep, sanitized_item = _sanitize_nim_schema_node(schema_item)
                     if keep:
                         sanitized_items.append(sanitized_item)
-                if sanitized_items:
+                if len(sanitized_items) > 0:
                     sanitized[key] = sanitized_items
             elif key in _SCHEMA_MAP_KEYS and isinstance(item, dict):
                 sanitized_map: JsonObject = {}
@@ -142,7 +146,7 @@ def _make_nim_tool_parameter_alias(name: str, reserved: set[str]) -> str:
         character if character.isalnum() or character == "_" else "_"
         for character in name
     ).strip("_")
-    if not safe_tail:
+    if safe_tail == "":
         safe_tail = "arg"
     candidate = f"{_NIM_TOOL_PARAMETER_ALIAS_PREFIX}{safe_tail}"
     alias = candidate
@@ -159,9 +163,8 @@ def _collect_nim_tool_property_names(value: JsonValue) -> set[str]:
     if isinstance(value, dict):
         properties = value.get("properties")
         if isinstance(properties, dict):
-            for property_name, property_schema in properties.items():
-                if isinstance(property_name, str):
-                    names.add(property_name)
+            names.update(properties)
+            for property_schema in properties.values():
                 names.update(_collect_nim_tool_property_names(property_schema))
         for key, item in value.items():
             if key != "properties":
@@ -251,6 +254,6 @@ def _alias_nim_tool_parameters(
         alias_to_original=alias_to_original,
         original_to_alias=original_to_alias,
     )
-    if not isinstance(aliased_parameters, dict) or not alias_to_original:
+    if not isinstance(aliased_parameters, dict) or len(alias_to_original) == 0:
         return parameters, {}
     return aliased_parameters, alias_to_original

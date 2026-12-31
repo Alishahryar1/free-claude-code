@@ -5,6 +5,7 @@ from free_claude_code.config.api_keys import selected_api_key
 from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.config.provider_catalog import ProviderDescriptor
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.base import ProviderConfig
 
 
@@ -12,7 +13,7 @@ def provider_credential(
     descriptor: ProviderDescriptor, settings: Settings, api_key_number: int = 1
 ) -> str | None:
     """Return the configured credential for a provider descriptor."""
-    if descriptor.credential_env:
+    if descriptor.credential_env not in (None, ""):
         keys = settings.providers[descriptor.provider_id].api_keys
         credential = selected_api_key(keys, api_key_number)
         if api_key_number != 1 and credential is None:
@@ -33,7 +34,7 @@ def _resolves(descriptor: ProviderDescriptor, settings: Settings, env: str) -> b
     if env == descriptor.credential_env:
         return bool(provider_credential(descriptor, settings))
     if env == descriptor.base_url_env:
-        return bool(provider.base_url or descriptor.default_base_url)
+        return bool(text_or(provider.base_url, descriptor.default_base_url))
     return any(
         option.name in provider.options
         for option in descriptor.options
@@ -46,7 +47,7 @@ def has_provider_configuration(
 ) -> bool:
     """Return whether all provider-defining settings are present."""
     envs = descriptor.configuration_envs()
-    if envs:
+    if len(envs) > 0:
         return all(_resolves(descriptor, settings, env) for env in envs)
     return descriptor.static_credential is not None
 
@@ -57,10 +58,10 @@ def require_provider_credential(
     """Raise a user-facing configuration error when a required key is missing."""
     if descriptor.credential_env is None:
         return
-    if credential:
+    if credential not in (None, ""):
         return
     message = f"{descriptor.credential_env} is not set. Add it in the Admin UI."
-    if descriptor.credential_url:
+    if descriptor.credential_url not in (None, ""):
         message = f"{message} Get a key at {descriptor.credential_url}"
     raise ApplicationUnavailableError(message)
 
@@ -72,8 +73,8 @@ def build_provider_config(
     credential = provider_credential(descriptor, settings, api_key_number)
     require_provider_credential(descriptor, credential)
     provider = settings.providers[descriptor.provider_id]
-    base_url = provider.base_url or descriptor.default_base_url
-    if not base_url:
+    base_url = text_or(provider.base_url, descriptor.default_base_url)
+    if base_url in (None, ""):
         if descriptor.base_url_env is None:
             raise AssertionError(
                 f"Provider {descriptor.provider_id!r} has no base URL owner."

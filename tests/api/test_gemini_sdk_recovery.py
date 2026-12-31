@@ -29,6 +29,26 @@ with warnings.catch_warnings():
     from google.genai import types
 
 
+def _candidates(
+    responses: list[types.GenerateContentResponse],
+) -> list[types.Candidate]:
+    return [
+        candidate
+        for response in responses
+        if response.candidates is not None
+        for candidate in response.candidates
+    ]
+
+
+def _parts(candidates: list[types.Candidate]) -> list[types.Part]:
+    return [
+        part
+        for candidate in candidates
+        if candidate.content is not None and candidate.content.parts is not None
+        for part in candidate.content.parts
+    ]
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("client_api", ["models", "chat_curated", "chat_comprehensive"])
 @pytest.mark.parametrize("empty_terminal", [False, True])
@@ -80,13 +100,13 @@ def test_sdk_recovers_and_replays_native_generation(
     ]
     signed: JsonObject = {"role": "model", "parts": signed_parts}
     if case == "unsigned":
-        signed_parts[0].pop("thoughtSignature")
+        del signed_parts[0]["thoughtSignature"]
     elif empty_terminal:
         signature = signed_parts[0].pop("thoughtSignature")
         signed_parts.append({"thoughtSignature": signature})
     bodies = []
 
-    def upstream(request: httpx.Request):
+    def upstream(request: httpx.Request) -> httpx.Response:
         value = decode_object(request.content)
         bodies.append(deepcopy(value))
         event: JsonObject
@@ -109,8 +129,8 @@ def test_sdk_recovers_and_replays_native_generation(
                     if case == "defaults":
                         function["args"] = {"amount": 1.5}
                     else:
-                        function.pop("args")
-                        function.pop("id")
+                        del function["args"]
+                        del function["id"]
                 assert array_payload(value["contents"])[-2] == expected
             event = {
                 "candidates": [
@@ -129,7 +149,7 @@ def test_sdk_recovers_and_replays_native_generation(
             if empty_terminal:
                 candidate = object_array(events[0]["candidates"])[0]
                 content = object_payload(candidate["content"])
-                candidate.pop("finishReason")
+                del candidate["finishReason"]
                 terminal: JsonObject = {"index": 0, "finishReason": "STOP"}
                 if case != "unsigned":
                     terminal["content"] = {
@@ -144,9 +164,9 @@ def test_sdk_recovers_and_replays_native_generation(
                     ]
                 )
             if case == "no_role":
-                object_payload(object_array(events[0]["candidates"])[0]["content"]).pop(
+                del object_payload(object_array(events[0]["candidates"])[0]["content"])[
                     "role"
-                )
+                ]
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -156,7 +176,7 @@ def test_sdk_recovers_and_replays_native_generation(
     app = matrix_app("gemini", native_reply=upstream)
     with TestClient(app) as fcc:
 
-        def bridge(request: httpx.Request):
+        def bridge(request: httpx.Request) -> httpx.Response:
             return fcc.request(
                 request.method,
                 str(request.url),
@@ -209,26 +229,19 @@ def test_sdk_recovers_and_replays_native_generation(
                         model="public", contents=[initial], config=config
                     )
                 ]
-            parts = [
-                part
-                for response in responses
-                for candidate in response.candidates or []
-                if candidate.content
-                for part in candidate.content.parts or []
-            ]
+            candidates = _candidates(responses)
+            parts = _parts(candidates)
             assert (
-                sum(
-                    candidate.finish_reason is not None
-                    for response in responses
-                    for candidate in response.candidates or []
-                )
+                sum(candidate.finish_reason is not None for candidate in candidates)
                 == 1
             )
             signatures = [
-                part.thought_signature for part in parts if part.thought_signature
+                part.thought_signature
+                for part in parts
+                if part.thought_signature not in (None, b"")
             ]
             if case == "unsigned":
-                assert not signatures
+                assert signatures == []
             elif not streaming:
                 assert signatures == [b"original-native-signature"]
             else:
@@ -238,7 +251,11 @@ def test_sdk_recovers_and_replays_native_generation(
             assistant = types.Content(role="model", parts=parts)
             followup = types.Content(role="user", parts=[types.Part(text="next")])
             if args is not None:
-                call = next(part.function_call for part in parts if part.function_call)
+                call = next(
+                    part.function_call
+                    for part in parts
+                    if part.function_call is not None
+                )
                 assert call.args == (None if case == "null_fields" else args)
                 if case == "defaults":
                     call.args = {"amount": 1.5}
@@ -265,7 +282,7 @@ def test_sdk_recovers_and_replays_native_generation(
                     model="public", contents=[*history, followup], config=config
                 )
             assert result.text == "FOLLOWUP_OK"
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 3
 
 
@@ -286,7 +303,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
         ],
     }
 
-    def upstream(request: httpx.Request):
+    def upstream(request: httpx.Request) -> httpx.Response:
         value = decode_object(request.content)
         bodies.append(deepcopy(value))
         if len(bodies) == 1:
@@ -326,7 +343,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
             text="data: " + json.dumps(event) + "\n\n",
         )
 
-    def read(amount: float):
+    def read(amount: float) -> dict[str, str]:
         """Read the requested amount."""
         executed.append(amount)
         return {"result": "ok"}
@@ -334,7 +351,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
     app = matrix_app("gemini", native_reply=upstream)
     with TestClient(app) as fcc:
 
-        def bridge(request: httpx.Request):
+        def bridge(request: httpx.Request) -> httpx.Response:
             return fcc.request(
                 request.method,
                 str(request.url),
@@ -342,7 +359,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
                 headers=request.headers,
             )
 
-        async def async_bridge(request: httpx.Request):
+        async def async_bridge(request: httpx.Request) -> httpx.Response:
             response = bridge(request)
             return httpx.Response(
                 response.status_code, headers=response.headers, content=response.content
@@ -373,13 +390,16 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
                 responses = list(chat.send_message_stream("hello"))
                 followup = chat.send_message("next")
             assert any(
-                part.text == "FOLLOWUP_OK"
-                for response in responses
-                for candidate in response.candidates or []
-                if candidate.content
-                for part in candidate.content.parts or []
+                part.text == "FOLLOWUP_OK" for part in _parts(_candidates(responses))
             )
             assert followup.text == "FOLLOWUP_OK"
             assert executed == [1.5]
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 4
+    declaration = object_array(
+        object_array(bodies[0]["tools"])[0]["functionDeclarations"]
+    )[0]
+    assert declaration["responseJsonSchema"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }

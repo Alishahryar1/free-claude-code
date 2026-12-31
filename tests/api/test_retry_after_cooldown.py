@@ -29,7 +29,7 @@ class _Clock:
 
 
 @pytest.fixture
-def cooldown_clock(monkeypatch: pytest.MonkeyPatch):
+def cooldown_clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     clock = _Clock(100.0)
     monotonic_time = SimpleNamespace(monotonic=lambda: clock.now)
     monkeypatch.setattr(admission, "time", monotonic_time)
@@ -54,7 +54,9 @@ async def test_cooldown_reports_remaining_time_for_initial_and_later_requests(
 ) -> None:
     calls = []
 
-    def rate_limit(request: httpx.Request | httpx2.Request):
+    def rate_limit(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         calls.append(request)
         response = (
             httpx.Response if protocol in {"messages", "gemini"} else httpx2.Response
@@ -101,7 +103,9 @@ async def test_continuation_cooldown_uses_terminal_event(
     calls = []
     response_type = httpx.Response if protocol == "messages" else httpx2.Response
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         calls.append(request)
         if len(calls) == 1:
             events = text_events(protocol, "Hello", complete=False)
@@ -145,7 +149,7 @@ async def test_automatic_websearch_preserves_continuation_cooldown(
     partial = "Partial answer" if with_backup else "a" * 66_000
     calls = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         calls.append(body)
         if body["model"] == "backup":

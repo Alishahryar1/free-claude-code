@@ -22,19 +22,14 @@ from .outbox import PlatformOutbox
 DISCORD_MESSAGE_LIMIT = 2000
 
 if TYPE_CHECKING:
-    from discord import Client, Forbidden, Intents, Message, MessageReference, NotFound
+    from discord import Client, Forbidden, Message, MessageReference, NotFound
     from discord.abc import Messageable
 
 
 class DiscordLibrary(Protocol):
-    Intents: type[Intents]
     MessageReference: type[MessageReference]
     NotFound: type[NotFound]
     Forbidden: type[Forbidden]
-
-
-type ClientGetter = Callable[[], Client]
-type DiscordGetter = Callable[[], DiscordLibrary]
 
 
 def truncate_discord_message(text: str, limit: int = DISCORD_MESSAGE_LIMIT) -> str:
@@ -68,12 +63,12 @@ class DiscordMessenger:
     def __init__(
         self,
         *,
-        get_client: ClientGetter,
-        get_discord: DiscordGetter,
+        client: Client,
+        discord: DiscordLibrary,
         limiter: MessagingRateLimiter,
     ) -> None:
-        self._get_client = get_client
-        self._get_discord = get_discord
+        self._client = client
+        self._discord = discord
         self._outbox = PlatformOutbox(
             limiter=limiter,
             send=self.send_message,
@@ -121,9 +116,8 @@ class DiscordMessenger:
         message_thread_id: str | None = None,
     ) -> str:
         """Send a Discord message immediately."""
-        client = self._get_client()
-        channel = client.get_channel(int(chat_id))
-        if not channel or not hasattr(channel, "send"):
+        channel = self._client.get_channel(int(chat_id))
+        if channel is None or not hasattr(channel, "send"):
             raise RuntimeError(f"Channel {chat_id} not found")
 
         text = truncate_discord_message(text)
@@ -132,8 +126,8 @@ class DiscordMessenger:
         # retried send whose response was lost does not post twice.
         nonce = secrets.token_hex(12)
 
-        if reply_to:
-            discord = self._get_discord()
+        if reply_to not in (None, ""):
+            discord = self._discord
             ref = discord.MessageReference(
                 message_id=int(reply_to),
                 channel_id=int(chat_id),
@@ -159,12 +153,11 @@ class DiscordMessenger:
         parse_mode: str | None = None,
     ) -> None:
         """Edit a Discord message immediately."""
-        client = self._get_client()
-        channel = client.get_channel(int(chat_id))
-        if not channel or not hasattr(channel, "fetch_message"):
+        channel = self._client.get_channel(int(chat_id))
+        if channel is None or not hasattr(channel, "fetch_message"):
             raise RuntimeError(f"Channel {chat_id} not found")
 
-        discord = self._get_discord()
+        discord = self._discord
         message_channel = cast("Messageable", channel)
 
         async def _edit() -> None:
@@ -178,12 +171,11 @@ class DiscordMessenger:
 
     async def delete_message(self, chat_id: str, message_id: str) -> None:
         """Delete a Discord message immediately."""
-        client = self._get_client()
-        channel = client.get_channel(int(chat_id))
-        if not channel or not hasattr(channel, "fetch_message"):
+        channel = self._client.get_channel(int(chat_id))
+        if channel is None or not hasattr(channel, "fetch_message"):
             return
 
-        discord = self._get_discord()
+        discord = self._discord
         message_channel = cast("Messageable", channel)
 
         async def _delete() -> None:
