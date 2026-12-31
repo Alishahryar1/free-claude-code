@@ -44,7 +44,6 @@ class NamedEffortReasoning:
     field: str = "reasoning_effort"
     budget_field: str | None = None
     use_extra_body: bool = False
-    preserve_client_disabled: bool = False
 
     @property
     def off_field(self) -> tuple[str, ...] | None:
@@ -53,26 +52,11 @@ class NamedEffortReasoning:
         return ("extra_body", self.field) if self.use_extra_body else (self.field,)
 
     def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
+        target = _extra_body(body) if self.use_extra_body else body
         if policy.control is ReasoningControl.OFF:
             if self.disabled_value is not None:
-                target = _extra_body(body) if self.use_extra_body else body
                 target[self.field] = self.disabled_value
-            else:
-                target = body.get("extra_body") if self.use_extra_body else body
-                if (
-                    isinstance(target, dict)
-                    and self.field in target
-                    and not (
-                        self.preserve_client_disabled
-                        and _is_disabled_value(target[self.field])
-                    )
-                ):
-                    _ = target.pop(self.field, None)
-                    if self.use_extra_body and len(target) == 0:
-                        _ = body.pop("extra_body", None)
             return
-
-        target = _extra_body(body) if self.use_extra_body else body
 
         if policy.budget_tokens is not None and self.budget_field is not None:
             target[self.budget_field] = policy.budget_tokens
@@ -202,12 +186,6 @@ class ModelPrefixReasoning:
 
     def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
         self.for_model(body.get("model")).encode(body, policy)
-
-
-def _is_disabled_value(value: JsonValue) -> bool:
-    return value is False or (
-        isinstance(value, str) and value.strip().lower() == "none"
-    )
 
 
 def _extra_body(body: JsonObject) -> JsonObject:

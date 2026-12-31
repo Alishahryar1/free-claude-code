@@ -10,7 +10,10 @@ import pytest_asyncio
 from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.application.reasoning import resolve_chat_reasoning_policy
+from free_claude_code.application.reasoning import (
+    prepare_fallback_request,
+    resolve_chat_reasoning_policy,
+)
 from free_claude_code.config.provider_catalog import BF16_DEFAULT_BASE
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.models import MessagesRequest
@@ -383,6 +386,9 @@ async def test_off_reasoning_is_model_aware_across_chat_gemini_and_responses(
             "stream": True,
         }
     )
+    chat_off_req = prepare_fallback_request(
+        chat_high_req, model=model, preference=ReasoningPreference.OFF
+    )
     chat_none_req = ChatRequest.model_validate(
         {
             "model": model,
@@ -390,6 +396,9 @@ async def test_off_reasoning_is_model_aware_across_chat_gemini_and_responses(
             "reasoning_effort": "none",
             "stream": True,
         }
+    )
+    chat_client_none_req = prepare_fallback_request(
+        chat_none_req, model=model, preference=ReasoningPreference.CLIENT
     )
     gem_req = gemini_request(model=model)
     resp_req = OpenAIResponsesRequest.model_validate(
@@ -399,14 +408,14 @@ async def test_off_reasoning_is_model_aware_across_chat_gemini_and_responses(
     client_none_call = provider_call(
         model,
         reasoning=resolve_chat_reasoning_policy(
-            chat_none_req, ReasoningPreference.CLIENT
+            chat_client_none_req, ReasoningPreference.CLIENT
         ),
     )
 
     async with _wire_provider(handler) as provider:
         for stream in (
-            provider.stream_chat(chat_high_req, off_call),
-            provider.stream_chat(chat_none_req, client_none_call),
+            provider.stream_chat(chat_off_req, off_call),
+            provider.stream_chat(chat_client_none_req, client_none_call),
             provider.stream_gemini(gem_req, off_call),
             provider.stream_responses(resp_req, off_call),
         ):
@@ -414,7 +423,7 @@ async def test_off_reasoning_is_model_aware_across_chat_gemini_and_responses(
 
     assert [body.get("reasoning_effort") for body in captured] == [
         expected_effort,
-        expected_effort,
+        "none",
         expected_effort,
         expected_effort,
     ]

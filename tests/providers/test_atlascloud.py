@@ -4,25 +4,16 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.application.reasoning import resolve_chat_reasoning_policy
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import ATLASCLOUD_DEFAULT_BASE
-from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
-from free_claude_code.providers.openai_chat import (
-    OPENAI_CHAT_PROFILES,
-    OpenAIChatProvider,
-)
-from tests.provider_calls import provider_call
-from tests.providers.gemini_support import chat_response
+from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
@@ -35,7 +26,7 @@ from tests.providers.support import (
     messages_chat_body,
     profiled_provider,
 )
-from tests.wire_payload import array_payload, decode_object, object_payload
+from tests.wire_payload import array_payload, object_payload
 
 _MODEL = "deepseek-ai/deepseek-v4-flash"
 
@@ -116,72 +107,6 @@ def test_encodes_only_efforts_every_model_accepts(
     )
     assert "thinking" not in body
     assert "extra_body" not in body
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "model",
-    [
-        "zai-org/glm-5.3",
-        "minimax/minimax-m2.7",
-        "openai/gpt-5.5",
-    ],
-)
-@pytest.mark.parametrize(
-    ("client_effort", "preference"),
-    [
-        ("none", ReasoningPreference.CLIENT),
-        ("none", ReasoningPreference.OFF),
-        ("high", ReasoningPreference.OFF),
-    ],
-    ids=["client-none", "off-none", "off-high"],
-)
-async def test_chat_reasoning_off_omits_reasoning_effort(
-    model: str,
-    client_effort: str,
-    preference: ReasoningPreference,
-) -> None:
-    captured: list[JsonObject] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        captured.append(decode_object(request.content))
-        return chat_response([{"content": "ok"}])
-
-    chat_req = ChatRequest.model_validate(
-        {
-            "model": model,
-            "messages": [{"role": "user", "content": "hi"}],
-            "reasoning_effort": client_effort,
-            "stream": True,
-        }
-    )
-    policy = resolve_chat_reasoning_policy(chat_req, preference)
-
-    async with AsyncOpenAI(
-        api_key="wire-atlascloud-key",
-        base_url=ATLASCLOUD_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
-    ) as client:
-        provider = OpenAIChatProvider(
-            make_provider_config(
-                api_key="wire-atlascloud-key",
-                base_url=ATLASCLOUD_DEFAULT_BASE,
-            ),
-            profile=OPENAI_CHAT_PROFILES["atlascloud"],
-            admission=immediate_admission(provider_name="atlascloud", max_attempts=1),
-            client=client,
-        )
-        _ = [
-            frame
-            async for event in provider.stream_chat(
-                chat_req, provider_call(model, reasoning=policy)
-            )
-            for frame in event.frames
-        ]
-
-    assert len(captured) == 1
-    assert "reasoning_effort" not in captured[0]
 
 
 def test_replays_reasoning_content_with_tool_history(

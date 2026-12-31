@@ -8,12 +8,9 @@ import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.application.reasoning import resolve_chat_reasoning_policy
 from free_claude_code.config.custom_providers import CustomProviderDefinition
-from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import MessagesRequest
-from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -862,60 +859,5 @@ async def test_messages_discovery_retains_text_and_advertised_limits(
         assert info.input_modalities == frozenset(expected)
         assert info.context_window_tokens == 200000
         assert info.max_output_tokens == 32000
-    finally:
-        await instance.cleanup()
-
-
-async def test_limited_effort_chat_preserves_client_none_and_clears_overridden_high() -> (
-    None
-):
-    bodies: list[JsonObject] = []
-
-    def reply(request: httpx2.Request) -> httpx2.Response:
-        bodies.append(decode_object(request.content))
-        return httpx2.Response(
-            200,
-            text=completion("openai_chat"),
-            headers={"content-type": "text/event-stream"},
-        )
-
-    instance = provider(
-        definition(api_format="openai_chat", reasoning_format="limited_effort"),
-        openai_handler=reply,
-    )
-    try:
-        client_none = ChatRequest.model_validate(
-            {
-                "model": "m",
-                "messages": [{"role": "user", "content": "Hello"}],
-                "reasoning_effort": "none",
-                "stream": True,
-            }
-        )
-        client_high = ChatRequest.model_validate(
-            {
-                "model": "m",
-                "messages": [{"role": "user", "content": "Hello"}],
-                "reasoning_effort": "high",
-                "stream": True,
-            }
-        )
-        for request, preference in (
-            (client_none, ReasoningPreference.CLIENT),
-            (client_high, ReasoningPreference.OFF),
-        ):
-            policy = resolve_chat_reasoning_policy(request, preference)
-            _ = [
-                frame
-                async for chunk in instance.stream_chat(
-                    request,
-                    provider_call(request.model, reasoning=policy),
-                )
-                for frame in chunk.frames
-            ]
-
-        assert len(bodies) == 2
-        assert bodies[0].get("reasoning_effort") == "none"
-        assert "reasoning_effort" not in bodies[1]
     finally:
         await instance.cleanup()
