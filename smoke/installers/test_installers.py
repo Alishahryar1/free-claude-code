@@ -2554,7 +2554,6 @@ if defined UV_TOOL_BIN_DIR set "UV_BIN_DIR=%UV_TOOL_BIN_DIR%"
 echo uv:%*>>"%CALL_LOG%"
 if "%1"=="--version" goto version
 if "%1"=="tool" if "%2"=="install" goto install
-if "%1"=="tool" if "%2"=="run" goto tool_run
 if "%1"=="tool" if "%2"=="update-shell" goto update_shell
 if "%1"=="tool" if "%2"=="dir" if "%3"=="--bin" goto tool_bin
 exit /b 59
@@ -2567,18 +2566,6 @@ exit /b 0
 if "%5"=="python3.12" goto install_aider
 if "%5"=="headroom-ai[mcp]==0.40.0" goto install_headroom
 if "%5"=="headroom-ai[mcp]" goto install_headroom
-if "%FAIL_STEP%"=="fcc-launcher-persist" (
-echo error: Failed to persist temporary file to C:\Users\runner\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: The system cannot find the file specified. (os error 2) 1>&2
-exit /b 1
-)
-if "%FAIL_STEP%"=="fcc-launcher-persist-5" (
-echo error: Failed to persist temporary file to C:\Users\runner\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: Access is denied. (os error 5) 1>&2
-exit /b 1
-)
-if "%FAIL_STEP%"=="fcc-launcher-persist-run-failure" (
-echo error: Failed to persist temporary file to C:\Users\runner\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: The system cannot find the file specified. (os error 2) 1>&2
-exit /b 1
-)
 if "%FAIL_STEP%"=="fcc-install" exit /b 53
 if not exist "%UV_BIN_DIR%" mkdir "%UV_BIN_DIR%"
 copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-server.cmd" >nul
@@ -2609,11 +2596,6 @@ copy /y "%FAKE_FIXTURES%\headroom-command.cmd" "%UV_BIN_DIR%\headroom.cmd" >nul
 exit /b 0
 :update_shell
 if "%FAIL_STEP%"=="path-update" exit /b 54
-exit /b 0
-:tool_run
-if "%FAIL_STEP%"=="fcc-tool-run" exit /b 79
-if "%FAIL_STEP%"=="fcc-launcher-persist-run-failure" exit /b 79
-echo Free Claude Code v{version}
 exit /b 0
 :tool_bin
 echo %UV_BIN_DIR%
@@ -6937,144 +6919,94 @@ def test_install_sh_keeps_package_output_attached_to_terminal(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize(
-    "fail_step", ("fcc-launcher-persist", "fcc-launcher-persist-5")
+
+
+def test_install_ps1_uses_local_appdata_for_uv_tool_dir_by_default(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.env.pop("UV_TOOL_DIR", None)
+    result = powershell_harness.run_functions(
+        'Write-Output "FCC_UV_TOOL_DIR=$env:UV_TOOL_DIR"'
+    )
+
+    expected = Path(powershell_harness.env["LOCALAPPDATA"]) / "uv" / "tools"
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"FCC_UV_TOOL_DIR={expected}".lower() in result.stdout.lower()
+
+
+def test_install_ps1_respects_explicit_uv_tool_dir_override(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    custom_dir = Path(powershell_harness.env["LOCALAPPDATA"]) / "custom-uv-tools"
+    powershell_harness.env["UV_TOOL_DIR"] = str(custom_dir)
+    result = powershell_harness.run_functions(
+        'Write-Output "FCC_UV_TOOL_DIR=$env:UV_TOOL_DIR"'
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"FCC_UV_TOOL_DIR={custom_dir}" in result.stdout
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or shutil.which("uv") is None,
+    reason="Windows uv integration check",
 )
-def test_install_ps1_falls_back_to_uv_tool_run_when_windows_launcher_persistence_fails(
-    powershell_harness: PowerShellHarness,
-    fail_step: str,
-) -> None:
-    result = powershell_harness.run_functions(
-        """
-Install-FreeClaudeCode
-foreach ($commandName in @(
-    "fcc-server", "fcc-doctor", "fcc-claude", "fcc-codex", "fcc-pi",
-    "fcc-opencode", "fcc-cline", "fcc-hermes", "fcc-dsh", "fcc-grok",
-    "fcc-muse", "fcc-agy", "fcc-aider", "fcc-desktop"
-)) {
-    Invoke-NativeCommand -FilePath (Join-Path $env:FAKE_TOOL_BIN "$commandName.cmd") -Arguments @("--probe")
-}
-""",
-        fail_step=fail_step,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "Retrying with uv tool run wrappers" in result.stdout
-    assert "Free Claude Code v" in result.stdout
-    calls = powershell_harness.calls()
-    assert any(call.startswith("uv:tool install ") for call in calls)
-    tool_run_calls = [call for call in calls if call.startswith("uv:tool run --isolated --from free-claude-code==")]
-    assert len(tool_run_calls) == 15  # initial verification + every generated launcher
-
-    tool_bin = Path(powershell_harness.env["FAKE_TOOL_BIN"])
-    command_names = (
-        "fcc-server",
-        "fcc-doctor",
-        "fcc-claude",
-        "fcc-codex",
-        "fcc-pi",
-        "fcc-opencode",
-        "fcc-cline",
-        "fcc-hermes",
-        "fcc-dsh",
-        "fcc-grok",
-        "fcc-muse",
-        "fcc-agy",
-        "fcc-aider",
-        "fcc-desktop",
-    )
-    for command_name in command_names:
-        assert (tool_bin / f"{command_name}.cmd").is_file()
-        assert not (tool_bin / f"{command_name}.exe").exists()
-
-    aider_wrapper = (tool_bin / "fcc-aider.cmd").read_text(encoding="ascii")
-    assert "python -c" in aider_wrapper
-    assert "free_claude_code.cli.launchers.aider import launch" in aider_wrapper
-    desktop_wrapper = (tool_bin / "fcc-desktop.cmd").read_text(encoding="ascii")
-    assert "pythonw -c" in desktop_wrapper
-    assert (tool_bin / "fcc-update.cmd").is_file()
-
-
-
-
-def test_install_ps1_preserves_torch_backend_in_uv_tool_run_fallback(
-    powershell_harness: PowerShellHarness,
-) -> None:
-    result = powershell_harness.run_functions(
-        "$TorchBackend = 'cu130'\nInstall-FreeClaudeCode",
-        fail_step="fcc-launcher-persist",
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    calls = powershell_harness.calls()
-    tool_run_calls = [call for call in calls if call.startswith("uv:tool run ")]
-    assert tool_run_calls
-    assert all("--isolated" in call for call in tool_run_calls)
-    assert all('--torch-backend "cu130"' in call for call in tool_run_calls)
-
-
-def test_install_ps1_does_not_use_uv_tool_run_fallback_for_unrelated_uv_errors(
-    powershell_harness: PowerShellHarness,
-) -> None:
-    result = powershell_harness.run_functions(
-        "try { Install-FreeClaudeCode } catch { Write-Output $_.Exception.Message }",
-        fail_step="fcc-install",
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "exit code 53" in result.stdout
-    assert not any(call.startswith("uv:tool run ") for call in powershell_harness.calls())
-    assert not (Path(powershell_harness.env["FAKE_TOOL_BIN"]) / "fcc-server.cmd").exists()
-
-
-def test_install_ps1_reports_uv_tool_run_fallback_failure_instead_of_claiming_success(
-    powershell_harness: PowerShellHarness,
-) -> None:
-    result = powershell_harness.run_functions(
-        "Install-FreeClaudeCode", fail_step="fcc-launcher-persist-run-failure"
-    )
-
-    assert result.returncode != 0
-    assert any(call.startswith("uv:tool run ") for call in powershell_harness.calls())
-    assert "Free Claude Code v" not in result.stdout
-
-
-@pytest.mark.skipif(sys.platform != "win32" or shutil.which("uv") is None, reason="Windows uv integration check")
-def test_uv_tool_run_fallback_does_not_require_fcc_console_script_executables(
+def test_uv_tool_install_uses_configured_tool_directory_and_creates_fcc_launchers(
     tmp_path: Path,
 ) -> None:
     project_root = Path(__file__).resolve().parents[2]
     uv = shutil.which("uv")
     assert uv is not None
+    tool_dir = tmp_path / "uv-tools"
+    bin_dir = tmp_path / "uv-tool-bin"
+    env = os.environ | {
+        "UV_TOOL_DIR": str(tool_dir),
+        "UV_TOOL_BIN_DIR": str(bin_dir),
+    }
 
-    result = subprocess.run(
+    install = subprocess.run(
         [
             uv,
             "tool",
-            "run",
-            "--isolated",
-            "--from",
-            str(project_root),
+            "install",
+            "--force",
             "--python",
             PYTHON_VERSION,
-            "python",
-            "-c",
-            "import sys; import free_claude_code.cli.launchers.aider; print('FCC_TOOL_PREFIX=' + sys.prefix)",
+            str(project_root),
         ],
         cwd=tmp_path,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
         timeout=900,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert install.returncode == 0, install.stdout + install.stderr
 
-    prefix_lines = [
-        line.removeprefix("FCC_TOOL_PREFIX=")
-        for line in result.stdout.splitlines()
-        if line.startswith("FCC_TOOL_PREFIX=")
-    ]
-    assert len(prefix_lines) == 1, result.stdout + result.stderr
-    scripts = Path(prefix_lines[0]) / "Scripts"
-    assert scripts.is_dir()
-    assert not (scripts / "fcc-aider.exe").exists()
+    resolved_dir = subprocess.run(
+        [uv, "tool", "dir"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert resolved_dir.returncode == 0, resolved_dir.stdout + resolved_dir.stderr
+    assert Path(resolved_dir.stdout.strip()) == tool_dir
+
+    scripts = tool_dir / "free-claude-code" / "Scripts"
+    assert (scripts / "fcc-aider.exe").is_file()
+    assert (bin_dir / "fcc-aider.exe").is_file()
+
+    version = subprocess.run(
+        [str(bin_dir / "fcc-server.exe"), "--version"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert version.returncode == 0, version.stdout + version.stderr
+    assert version.stdout.strip()
