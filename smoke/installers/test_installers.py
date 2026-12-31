@@ -2563,6 +2563,7 @@ if "%FAIL_STEP%"=="uv-verify" exit /b 52
 echo uv {version}
 exit /b 0
 :install
+if "%FAIL_STEP%"=="fcc-launcher-persist-once" if not exist "%FAKE_FIXTURES%\uv-failed-once.marker" goto fcc_launcher_persist_once
 if "%5"=="python3.12" goto install_aider
 if "%5"=="headroom-ai[mcp]==0.40.0" goto install_headroom
 if "%5"=="headroom-ai[mcp]" goto install_headroom
@@ -2584,6 +2585,10 @@ copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-doctor.cmd" >nul
 copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-update.cmd" >nul
 if not "%FAIL_STEP%"=="fcc-missing" copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-codex.cmd" >nul
 exit /b 0
+:fcc_launcher_persist_once
+echo failed>"%FAKE_FIXTURES%\uv-failed-once.marker"
+echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: The system cannot find the file specified. ^(os error 2^) 1>&2
+exit /b 1
 :install_aider
 if "%FAIL_STEP%"=="aider-install" exit /b 57
 if not exist "%UV_BIN_DIR%" mkdir "%UV_BIN_DIR%"
@@ -7035,3 +7040,42 @@ def test_uv_tool_install_uses_configured_tool_directory_and_creates_fcc_launcher
     )
     assert version.returncode == 0, version.stdout + version.stderr
     assert version.stdout.strip()
+
+
+def test_install_ps1_retries_complete_windows_install_after_missing_launcher_file(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    result = powershell_harness.run_functions(
+        "Install-FreeClaudeCode",
+        fail_step="fcc-launcher-persist-once",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Retrying the complete tool installation with --force" in result.stdout
+    assert "attempt 2 of 3" in result.stdout
+    install_calls = [
+        call for call in powershell_harness.calls()
+        if call.startswith("uv:tool install ")
+    ]
+    assert len(install_calls) == 2
+    assert all("--force" in call for call in install_calls)
+    assert (Path(powershell_harness.env["FAKE_TOOL_BIN"]) / "fcc-server.cmd").is_file()
+
+
+def test_install_ps1_does_not_retry_unrelated_uv_tool_install_errors(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    result = powershell_harness.run_functions(
+        "Install-FreeClaudeCode",
+        fail_step="fcc-install",
+    )
+
+    assert result.returncode != 0
+    install_calls = [
+        call for call in powershell_harness.calls()
+        if call.startswith("uv:tool install ")
+    ]
+    assert len(install_calls) == 1
+    assert "Retrying the complete tool installation" not in result.stdout
