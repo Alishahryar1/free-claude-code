@@ -6446,7 +6446,7 @@ exit /b 1
     assert "uv tool dir" in output
     assert "Do not disable Defender" in output
     assert "fcc-aider.exe" in result.stderr
-    normalized_stderr = re.sub(r"\\s+", " ", result.stderr)
+    normalized_stderr = re.sub(r"\s+", " ", result.stderr)
     assert f"(os error {code})" in normalized_stderr
     assert result.stderr.count("Failed to persist temporary file") == 1
     assert result.stdout.count("uv stdout marker") == 1
