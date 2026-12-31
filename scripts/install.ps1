@@ -2014,13 +2014,12 @@ function Install-FreeClaudeCode {
                 }
             }
 
-            $launcherPersistenceFailure = $failureText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\\.exe.*?\\(os error (2|5)\\)'
+            $launcherPersistenceFailure = $failureText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\.exe.*?\(os error (2|5)\)'
             if (-not $launcherPersistenceFailure) {
                 throw
             }
 
             if ($attempt -ge $maxAttempts) {
-                Write-WindowsLaunchGuidance -FilePath "uv" -Exception $_.Exception -Stderr $failureText
                 throw
             }
 
