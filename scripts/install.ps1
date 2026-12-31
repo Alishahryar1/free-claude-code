@@ -2017,11 +2017,33 @@ function Install-FreeClaudeCode {
             $toolDirectory = $toolDirectory.Trim()
             $toolEnvironment = Join-Path -Path $toolDirectory -ChildPath "free-claude-code"
             $scriptsDirectory = Join-Path -Path $toolEnvironment -ChildPath "Scripts"
-            $launcherPath = Join-Path -Path $scriptsDirectory -ChildPath "fcc-aider.exe"
-            if (Test-Path -LiteralPath $launcherPath -PathType Leaf) {
+            $requiredLaunchers = @(
+                "fcc-server.exe",
+                "fcc-doctor.exe",
+                "fcc-desktop.exe",
+                "fcc-claude.exe",
+                "fcc-codex.exe",
+                "fcc-pi.exe",
+                "fcc-opencode.exe",
+                "fcc-cline.exe",
+                "fcc-hermes.exe",
+                "fcc-dsh.exe",
+                "fcc-grok.exe",
+                "fcc-muse.exe",
+                "fcc-agy.exe",
+                "fcc-aider.exe"
+            )
+            $missingLaunchers = @()
+            foreach ($launcherName in $requiredLaunchers) {
+                $launcherPath = Join-Path -Path $scriptsDirectory -ChildPath $launcherName
+                if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) {
+                    $missingLaunchers += $launcherPath
+                }
+            }
+            if ($missingLaunchers.Count -eq 0) {
                 return
             }
-            $retryReason = "uv reported a successful install, but the FCC entry point is missing: '$launcherPath'."
+            $retryReason = "uv reported a successful install, but FCC entry point(s) are missing: $($missingLaunchers -join ', ')."
             if ($attempt -ge $maxAttempts) {
                 throw "$retryReason Free Claude Code was not marked as installed."
             }
