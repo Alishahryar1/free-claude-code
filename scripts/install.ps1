@@ -418,13 +418,22 @@ function Invoke-NativeCommand {
 
     Write-InstallLog "+ $commandText"
     $originalErrorPreference = $ErrorActionPreference
+    $nativeOutput = [Collections.Generic.List[object]]::new()
     try {
         # Windows PowerShell 5.1 can turn redirected native stderr into a terminating
         # NativeCommandError when ErrorActionPreference is Stop. Keep it non-terminating
-        # until LASTEXITCODE is captured so successful installs with warnings still succeed.
+        # while streaming output so successful commands with warnings still succeed.
         $ErrorActionPreference = "Continue"
         $global:LASTEXITCODE = 0
-        $nativeOutput = @(& $FilePath @Arguments 2>&1)
+        & $FilePath @Arguments 2>&1 | ForEach-Object {
+            [void] $nativeOutput.Add($_)
+            if ($_ -is [Management.Automation.ErrorRecord]) {
+                Write-Host $_.ToString()
+            }
+            else {
+                Write-Output $_
+            }
+        }
         $exitCode = $LASTEXITCODE
     }
     catch {
@@ -441,17 +450,6 @@ function Invoke-NativeCommand {
     if ($null -eq $exitCode -or $exitCode -ne 0) {
         Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeText
         throw "Command failed with exit code ${exitCode}: $commandText`n$nativeText"
-    }
-
-    # Preserve stdout as pipeline output and show stderr without converting a successful
-    # native command into a terminating PowerShell error.
-    foreach ($item in $nativeOutput) {
-        if ($item -is [Management.Automation.ErrorRecord]) {
-            Write-Host $item.ToString()
-        }
-        else {
-            Write-Output $item
-        }
     }
 }
 
