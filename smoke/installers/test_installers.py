@@ -2566,6 +2566,7 @@ exit /b 0
 if "%FAIL_STEP%"=="fcc-launcher-persist-once" if not exist "%FAKE_FIXTURES%\uv-failed-once.marker" goto fcc_launcher_persist_once_2
 if "%FAIL_STEP%"=="fcc-launcher-persist-once-5" if not exist "%FAKE_FIXTURES%\uv-failed-once.marker" goto fcc_launcher_persist_once_5
 if "%FAIL_STEP%"=="fcc-launcher-persist-always" goto fcc_launcher_persist_always
+if "%FAIL_STEP%"=="fcc-other-launcher-persist" goto fcc_other_launcher_persist
 if "%5"=="python3.12" goto install_aider
 if "%5"=="headroom-ai[mcp]==0.40.0" goto install_headroom
 if "%5"=="headroom-ai[mcp]" goto install_headroom
@@ -2595,6 +2596,9 @@ exit /b 1
 echo failed>"%FAKE_FIXTURES%\uv-failed-once.marker"
 :fcc_launcher_persist_always
 echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: Access is denied. ^(os error 5^) 1>&2
+exit /b 1
+:fcc_other_launcher_persist
+echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\httpx.exe: The system cannot find the file specified. ^(os error 2^) 1>&2
 exit /b 1
 :install_aider
 if "%FAIL_STEP%"=="aider-install" exit /b 57
@@ -7008,3 +7012,23 @@ def test_install_ps1_does_not_retry_unrelated_uv_tool_install_errors(
     ]
     assert len(install_calls) == 1
     assert "Retrying the installation" not in result.stdout
+
+
+def test_install_ps1_does_not_retry_when_uv_persist_fails_for_dependency_launcher(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    result = powershell_harness.run_functions(
+        "Install-FreeClaudeCode",
+        fail_step="fcc-other-launcher-persist",
+    )
+
+    assert result.returncode != 0
+    install_calls = [
+        call
+        for call in powershell_harness.calls()
+        if call.startswith("uv:tool install ")
+    ]
+    assert len(install_calls) == 1
+    assert "Retrying the installation" not in result.stdout
+    assert "httpx.exe" in result.stdout + result.stderr
