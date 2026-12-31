@@ -1986,8 +1986,7 @@ function Install-FreeClaudeCode {
         "install"
     )
     if ($env:OS -eq "Windows_NT") {
-        # A previous failed install may have left some launchers in the shared bin dir.
-        # Replace those launchers when moving the tool environment out of AppData\Roaming.
+        # Replace stale or partially-written launchers when retrying a Windows install.
         $arguments += "--force"
     }
     $arguments += @(
@@ -2000,7 +1999,39 @@ function Install-FreeClaudeCode {
         $arguments += @("--torch-backend", $TorchBackend)
     }
     $arguments += $packageSpec
-    Invoke-NativeCommand -FilePath "uv" -Arguments $arguments
+
+    $maxAttempts = if ($env:OS -eq "Windows_NT") { 3 } else { 1 }
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        try {
+            Invoke-NativeCommand -FilePath "uv" -Arguments $arguments
+            return
+        }
+        catch {
+            $failureText = $_.ToString()
+            for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
+                if ($cause.Message) {
+                    $failureText += [Environment]::NewLine + $cause.Message
+                }
+            }
+
+            $launcherPersistenceFailure = $failureText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\\.exe.*?\\(os error (2|5)\\)'
+            if (-not $launcherPersistenceFailure) {
+                throw
+            }
+
+            if ($attempt -ge $maxAttempts) {
+                Write-WindowsLaunchGuidance -FilePath "uv" -Exception $_.Exception -Stderr $failureText
+                throw
+            }
+
+            $nextAttempt = $attempt + 1
+            $delaySeconds = [math]::Pow(2, $attempt)
+            $message = "uv could not persist an FCC Windows launcher (os error 2 or 5). Retrying the complete tool installation with --force (attempt $nextAttempt of $maxAttempts) so uv creates a fresh temporary launcher."
+            Write-Host $message
+            Write-InstallLog $message
+            Start-Sleep -Seconds $delaySeconds
+        }
+    }
 }
 
 function Export-FccDesktopIcon {
