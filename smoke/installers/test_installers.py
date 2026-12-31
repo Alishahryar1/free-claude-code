@@ -6430,7 +6430,8 @@ exit /b 1
     assert "uv tool dir" in output
     assert "Do not disable Defender" in output
     assert "fcc-aider.exe" in result.stderr
-    assert f"(os error {code})" in result.stderr
+    normalized_stderr = re.sub(r"\\s+", " ", result.stderr)
+    assert f"(os error {code})" in normalized_stderr
     assert result.stderr.count("Failed to persist temporary file") == 1
     assert result.stdout.count("uv stdout marker") == 1
     assert output.count("Failed to persist temporary file") == 1
@@ -6564,6 +6565,10 @@ exit /b 0
             _ = process.wait()
         stdout_reader.join(timeout=5)
         stderr_reader.join(timeout=5)
+        if process.stdout is not None:
+            process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
 
     assert sum("Downloading package metadata..." in line for line in stderr_lines) == 1
     assert any("install completed" in line for line in stdout_lines)
@@ -6949,7 +6954,9 @@ def test_install_ps1_forces_windows_tool_install_to_replace_stale_launchers(
         if call.startswith("uv:tool install ")
     )
     assert " --force " in f" {install_call} "
-\n\ndef test_install_ps1_respects_explicit_uv_tool_dir_override(
+
+
+def test_install_ps1_respects_explicit_uv_tool_dir_override(
     powershell_harness: PowerShellHarness,
 ) -> None:
     custom_dir = Path(powershell_harness.env["LOCALAPPDATA"]) / "custom-uv-tools"
