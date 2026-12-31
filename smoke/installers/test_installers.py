@@ -6405,6 +6405,40 @@ def test_install_ps1_identifies_native_policy_launch_errors(
     assert "blocked.exe" in result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("code", [2, 5])
+def test_install_ps1_identifies_uv_launcher_persistence_failures(
+    powershell_harness: PowerShellHarness, code: int
+) -> None:
+    result = powershell_harness.run_functions(
+        f"""function uv {{
+    throw [InvalidOperationException]::new('Failed to persist temporary file to C:\\Users\\tester\\AppData\\Roaming\\uv\\tools\\free-claude-code\\Scripts\\fcc-aider.exe: Windows file operation failed (os error {code})')
+}}
+Invoke-NativeCommand -FilePath 'uv' -Arguments @('tool', 'install', 'free-claude-code')
+"""
+    )
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert "uv could not persist a generated Free Claude Code Windows launcher" in output
+    assert "Microsoft-Windows-Windows Defender/Operational" in output
+    assert "uv tool dir" in output
+    assert "Do not disable Defender" in output
+
+
+def test_install_ps1_does_not_misidentify_other_uv_persistence_failures(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    result = powershell_harness.run_functions(
+        """function uv {
+    throw [InvalidOperationException]::new('Failed to persist temporary file to C:\\Users\\tester\\AppData\\Roaming\\uv\\tools\\free-claude-code\\Scripts\\httpx.exe: Windows file operation failed (os error 2)')
+}
+Invoke-NativeCommand -FilePath 'uv' -Arguments @('tool', 'install', 'free-claude-code')
+"""
+    )
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert "uv could not persist a generated Free Claude Code Windows launcher" not in output
+
+
 def test_install_ps1_checks_selected_prerequisites_before_installing_uv(
     powershell_harness: PowerShellHarness,
 ) -> None:

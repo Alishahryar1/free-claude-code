@@ -214,6 +214,31 @@ function Show-InstallReport {
 function Write-WindowsLaunchGuidance {
     param([string] $FilePath, [Exception] $Exception, [string] $Stderr = "")
 
+    $diagnosticText = $Stderr
+    for ($cause = $Exception; $null -ne $cause; $cause = $cause.InnerException) {
+        if ($cause.Message) { $diagnosticText += [Environment]::NewLine + $cause.Message }
+    }
+    $uvLauncherPersistFailure = $diagnosticText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\.exe.*?\(os error (2|5)\)'
+    if ($uvLauncherPersistFailure) {
+        $uvGuidance = @"
+uv could not persist a generated Free Claude Code Windows launcher under the tool environment's Scripts directory.
+This happens while uv is installing the package entry points; the FCC launcher code has not run yet. The error alone does not prove that antivirus software caused it. A transient Defender/EDR scan, a file-system/path problem, or another process interfering with the temporary executable can produce this failure.
+
+Check Windows Security > Virus & threat protection > Protection history, then inspect recent Defender events:
+
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116,1117,1121; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,Message
+
+Also record the uv version and tool directory:
+
+uv --version
+uv tool dir
+
+If the failure repeats with no Defender event, check whether the reported Scripts path exists and whether it approaches the legacy 260-character Windows path limit. A fresh PowerShell window outside an IDE terminal can also help isolate inherited process state. Do not disable Defender or add broad security exclusions. On a managed device, ask the administrator to review the relevant protection event before changing policy.
+"@
+        Write-Host $uvGuidance
+        Write-InstallLog $uvGuidance
+    }
+
     $policyFailure = $Stderr -match '\(os error (4551|1260)\)'
     for ($cause = $Exception; $null -ne $cause; $cause = $cause.InnerException) {
         if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -in @(4551, 1260)) {
@@ -403,7 +428,7 @@ function Invoke-NativeCommand {
     }
     catch {
         Write-InstallLog $_.Exception.Message
-        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $_.Exception
+        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $_.Exception -Stderr $_.ToString()
         throw
     }
 }
