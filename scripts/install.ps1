@@ -427,10 +427,7 @@ function Invoke-NativeCommand {
         $global:LASTEXITCODE = 0
         & $FilePath @Arguments 2>&1 | ForEach-Object {
             [void] $nativeOutput.Add($_)
-            if ($_ -is [Management.Automation.ErrorRecord]) {
-                Write-Host $_.ToString()
-            }
-            else {
+            if ($_ -isnot [Management.Automation.ErrorRecord]) {
                 Write-Output $_
             }
         }
@@ -449,7 +446,13 @@ function Invoke-NativeCommand {
     Write-InstallLog "Exit code ${exitCode}: $commandText`n$nativeText"
     if ($null -eq $exitCode -or $exitCode -ne 0) {
         Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeText
-        throw "Command failed with exit code ${exitCode}: $commandText"
+        throw "Command failed with exit code ${exitCode}: $commandText`n$nativeText"
+    }
+
+    foreach ($errorRecord in $nativeOutput) {
+        if ($errorRecord -is [Management.Automation.ErrorRecord]) {
+            Write-Error -ErrorRecord $errorRecord -ErrorAction Continue
+        }
     }
 }
 
