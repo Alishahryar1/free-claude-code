@@ -2657,7 +2657,6 @@ exit /b 0
 """
 
 
-
 def _batch_rtk() -> str:
     return r"""@echo off
 >>"%CALL_LOG%" echo rtk:%*:telemetry=%RTK_TELEMETRY_DISABLED%
@@ -2790,7 +2789,15 @@ def powershell_harness(
     local_app_data = tmp_path / "local-app-data"
     app_data = tmp_path / "app-data"
     log = tmp_path / "calls.log"
-    for path in (bin_dir, fixtures, tool_bin, uv_tool_dir, home, local_app_data, app_data):
+    for path in (
+        bin_dir,
+        fixtures,
+        tool_bin,
+        uv_tool_dir,
+        home,
+        local_app_data,
+        app_data,
+    ):
         path.mkdir(parents=True)
     _ = (fixtures / "pyproject.toml").write_text(
         (_repo_root() / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8"
@@ -7039,10 +7046,7 @@ def test_install_ps1_repairs_missing_launcher_after_successful_uv_exit(
     assert len(install_calls) == 2
     assert "--reinstall-package free-claude-code" in install_calls[1]
     assert (
-        custom_tool_dir
-        / "free-claude-code"
-        / "Scripts"
-        / "fcc-aider.exe"
+        custom_tool_dir / "free-claude-code" / "Scripts" / "fcc-aider.exe"
     ).is_file()
     assert "uv:tool dir" in powershell_harness.calls()
 
