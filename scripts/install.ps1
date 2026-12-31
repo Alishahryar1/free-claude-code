@@ -214,6 +214,31 @@ function Show-InstallReport {
 function Write-WindowsLaunchGuidance {
     param([string] $FilePath, [Exception] $Exception, [string] $Stderr = "")
 
+    $diagnosticText = $Stderr
+    for ($cause = $Exception; $null -ne $cause; $cause = $cause.InnerException) {
+        if ($cause.Message) { $diagnosticText += [Environment]::NewLine + $cause.Message }
+    }
+    $uvLauncherPersistFailure = $diagnosticText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\.exe.*?\(os error (2|5)\)'
+    if ($uvLauncherPersistFailure) {
+        $uvGuidance = @"
+uv could not persist a generated Free Claude Code Windows launcher under the tool environment's Scripts directory.
+This happens while uv is installing the package entry points; the FCC launcher code has not run yet. The error alone does not prove that antivirus software caused it. A transient Defender/EDR scan, a file-system/path problem, or another process interfering with the temporary executable can produce this failure.
+
+Check Windows Security > Virus & threat protection > Protection history, then inspect recent Defender events:
+
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116,1117,1121; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,Message
+
+Also record the uv version and tool directory:
+
+uv --version
+uv tool dir
+
+If the failure repeats with no Defender event, check whether the reported Scripts path exists and whether it approaches the legacy 260-character Windows path limit. A fresh PowerShell window outside an IDE terminal can also help isolate inherited process state. Do not disable Defender or add broad security exclusions. On a managed device, ask the administrator to review the relevant protection event before changing policy.
+"@
+        Write-Host $uvGuidance
+        Write-InstallLog $uvGuidance
+    }
+
     $policyFailure = $Stderr -match '\(os error (4551|1260)\)'
     for ($cause = $Exception; $null -ne $cause; $cause = $cause.InnerException) {
         if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -in @(4551, 1260)) {
@@ -392,19 +417,59 @@ function Invoke-NativeCommand {
     }
 
     Write-InstallLog "+ $commandText"
+    $originalErrorPreference = $ErrorActionPreference
+    $nativeOutput = [Collections.Generic.List[object]]::new()
     try {
+        # Windows PowerShell 5.1 can turn redirected native stderr into a terminating
+        # NativeCommandError when ErrorActionPreference is Stop. Keep it non-terminating
+        # while streaming output so successful commands with warnings still succeed.
+        $ErrorActionPreference = "Continue"
         $global:LASTEXITCODE = 0
-        & $FilePath @Arguments
-        $exitCode = $LASTEXITCODE
-        Write-InstallLog "Exit code ${exitCode}: $commandText"
-        if ($exitCode -ne 0) {
-            throw "Command failed with exit code ${exitCode}: $commandText"
+        & $FilePath @Arguments 2>&1 | ForEach-Object {
+            [void] $nativeOutput.Add($_)
+            if ($_ -is [Management.Automation.ErrorRecord]) {
+                # Re-emit only the message: Windows PowerShell 5.1's native ErrorRecord
+                # repeats the stderr line in TargetObject when rendered with NormalView.
+                # Keeping this inside the pipeline forwards progress as each line arrives.
+                Write-Error -Message $_.Exception.Message -ErrorAction Continue
+            }
+            else {
+                Write-Output $_
+            }
         }
+        $exitCode = $LASTEXITCODE
     }
     catch {
         Write-InstallLog $_.Exception.Message
-        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $_.Exception
+        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $_.Exception -Stderr $_.ToString()
         throw
+    }
+    finally {
+        $ErrorActionPreference = $originalErrorPreference
+    }
+
+    $nativeText = ($nativeOutput | ForEach-Object {
+        if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message }
+        else { $_.ToString() }
+    }) -join [Environment]::NewLine
+    $nativeErrorText = ($nativeOutput |
+        Where-Object { $_ -is [Management.Automation.ErrorRecord] } |
+        ForEach-Object { $_.Exception.Message }) -join [Environment]::NewLine
+    Write-InstallLog "Exit code ${exitCode}: $commandText`n$nativeText"
+    if ($null -eq $exitCode -or $exitCode -ne 0) {
+        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $null -Stderr $nativeErrorText
+        # Keep stdout out of the exception because it has already been streamed. Preserve
+        # stderr as an inner cause for callers without repeating it in PowerShell NormalView.
+        $nativeCause = if ($nativeErrorText) {
+            [InvalidOperationException]::new($nativeErrorText)
+        }
+        else {
+            [InvalidOperationException]::new("Native command exited without stderr.")
+        }
+        throw [InvalidOperationException]::new(
+            "Command failed with exit code ${exitCode}: $commandText",
+            $nativeCause
+        )
     }
 }
 
@@ -1201,7 +1266,8 @@ function Invoke-OpenCodeUpgrade {
         return [pscustomobject] @{ Command = $command; Version = $version }
     }
     catch {
-        throw "OpenCode upgrade $Target failed: $($_.Exception.Message) Finish the official upgrade manually, then rerun the installer."
+        $message = "OpenCode upgrade $Target failed: $($_.Exception.Message) Finish the official upgrade manually, then rerun the installer."
+        throw [InvalidOperationException]::new($message, $_.Exception)
     }
     finally {
         $env:Path = $savedPath
@@ -1902,19 +1968,6 @@ function Get-PackageSpec {
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
     $packageSpec = Get-PackageSpec
-    $arguments = @(
-        "tool",
-        "install",
-        "--refresh-package",
-        "free-claude-code",
-        "--python",
-        $PythonRequest
-    )
-    if (-not [string]::IsNullOrWhiteSpace($TorchBackend)) {
-        $arguments += @("--torch-backend", $TorchBackend)
-    }
-    $arguments += $packageSpec
-
     $uvPath = "uv"
     if (-not $DryRun) {
         $uvCommand = Get-ApplicationCommand "uv"
@@ -1923,7 +1976,98 @@ function Install-FreeClaudeCode {
         }
         $uvPath = $uvCommand.Source
     }
-    Invoke-NativeCommand -FilePath $uvPath -Arguments $arguments
+    $reinstallFccPackage = $false
+    $maxAttempts = if ($env:OS -eq "Windows_NT") { 3 } else { 1 }
+
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $arguments = @("tool", "install")
+        if ($reinstallFccPackage) {
+            # A failed uv install can leave .dist-info behind. Reinstall only FCC
+            # so uv cannot mistake that partial environment for a complete install.
+            $arguments += @("--reinstall-package", "free-claude-code")
+        }
+        else {
+            $arguments += @("--refresh-package", "free-claude-code")
+        }
+        $arguments += @("--python", $PythonRequest)
+        if (-not [string]::IsNullOrWhiteSpace($TorchBackend)) {
+            $arguments += @("--torch-backend", $TorchBackend)
+        }
+        $arguments += $packageSpec
+
+        $retryReason = ""
+        try {
+            Invoke-NativeCommand -FilePath $uvPath -Arguments $arguments
+            if ($DryRun) { return }
+        }
+        catch {
+            $installFailure = $_
+            $failureText = $installFailure.ToString()
+            for ($cause = $installFailure.Exception; $null -ne $cause; $cause = $cause.InnerException) {
+                if ($cause.Message) {
+                    $failureText += [Environment]::NewLine + $cause.Message
+                }
+            }
+
+            $launcherPersistenceFailure = $failureText -match '(?is)Failed to persist temporary file.*?[\\/]+Scripts[\\/]+fcc-[^\\/]+?\.exe.*?\(os error (2|5)\)'
+            if (-not $launcherPersistenceFailure -or $attempt -ge $maxAttempts) {
+                throw
+            }
+            $retryReason = "uv could not persist an FCC Windows launcher (os error 2 or 5)."
+        }
+
+        if (-not $retryReason -and $env:OS -eq "Windows_NT") {
+            # Confirm the entry point inside the tool environment, not just its bin shim.
+            $toolDirectory = Invoke-Utf8NativeCapture -FilePath $uvPath -Arguments @("tool", "dir")
+            if ([string]::IsNullOrWhiteSpace($toolDirectory)) {
+                throw "uv returned an empty tool directory after installing Free Claude Code."
+            }
+            $toolDirectory = $toolDirectory.Trim()
+            $toolEnvironment = Join-Path -Path $toolDirectory -ChildPath "free-claude-code"
+            $scriptsDirectory = Join-Path -Path $toolEnvironment -ChildPath "Scripts"
+            $requiredLaunchers = @(
+                "fcc-server.exe",
+                "fcc-doctor.exe",
+                "fcc-desktop.exe",
+                "fcc-claude.exe",
+                "fcc-codex.exe",
+                "fcc-pi.exe",
+                "fcc-opencode.exe",
+                "fcc-cline.exe",
+                "fcc-hermes.exe",
+                "fcc-dsh.exe",
+                "fcc-grok.exe",
+                "fcc-muse.exe",
+                "fcc-agy.exe",
+                "fcc-aider.exe"
+            )
+            $missingLaunchers = @()
+            foreach ($launcherName in $requiredLaunchers) {
+                $launcherPath = Join-Path -Path $scriptsDirectory -ChildPath $launcherName
+                if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) {
+                    $missingLaunchers += $launcherPath
+                }
+            }
+            if ($missingLaunchers.Count -eq 0) {
+                return
+            }
+            $retryReason = "uv reported a successful install, but FCC entry point(s) are missing: $($missingLaunchers -join ', ')."
+            if ($attempt -ge $maxAttempts) {
+                throw "$retryReason Free Claude Code was not marked as installed."
+            }
+        }
+        elseif (-not $retryReason) {
+            return
+        }
+
+        $reinstallFccPackage = $true
+        $nextAttempt = $attempt + 1
+        $delaySeconds = [math]::Pow(2, $attempt - 1)
+        $message = "$retryReason Retrying the installation (attempt $nextAttempt of $maxAttempts) with --reinstall-package free-claude-code."
+        Write-Host $message
+        Write-InstallLog $message
+        Start-Sleep -Seconds $delaySeconds
+    }
 }
 
 function Export-FccDesktopIcon {
