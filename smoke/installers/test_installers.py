@@ -6429,6 +6429,7 @@ exit /b 1
     assert "Microsoft-Windows-Windows Defender/Operational" in output
     assert "uv tool dir" in output
     assert "Do not disable Defender" in output
+    assert output.count("Failed to persist temporary file") == 1
     assert (
         output.count(
             "uv could not persist a generated Free Claude Code Windows launcher"
