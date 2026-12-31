@@ -6944,7 +6944,7 @@ def test_install_sh_keeps_package_output_attached_to_terminal(
     "fail_step",
     ("fcc-launcher-persist-once", "fcc-launcher-persist-once-5"),
 )
-def test_install_ps1_retries_complete_windows_install_after_launcher_persistence_failure(
+def test_install_ps1_retries_windows_install_after_launcher_persistence_failure(
     powershell_harness: PowerShellHarness,
     fail_step: str,
 ) -> None:
@@ -6962,7 +6962,8 @@ def test_install_ps1_retries_complete_windows_install_after_launcher_persistence
     ]
     assert len(install_calls) == 2
     assert all("--force" not in call for call in install_calls)
-    assert (Path(powershell_harness.env["FAKE_TOOL_BIN"]) / "fcc-server.cmd").is_file()
+    server_launcher = Path(powershell_harness.env["FAKE_TOOL_BIN"]) / "fcc-server.cmd"
+    assert server_launcher.is_file()
 
 
 def test_install_ps1_stops_after_repeated_launcher_persistence_failures(
@@ -6982,7 +6983,10 @@ def test_install_ps1_stops_after_repeated_launcher_persistence_failures(
     assert len(install_calls) == 3
     assert "Retrying the installation (attempt 2 of 3)" in result.stdout
     assert "Retrying the installation (attempt 3 of 3)" in result.stdout
-    assert "uv could not persist a generated Free Claude Code Windows launcher" in result.stdout
+    assert (
+        "uv could not persist a generated Free Claude Code Windows launcher"
+        in result.stdout
+    )
 
 
 def test_install_ps1_does_not_retry_unrelated_uv_tool_install_errors(
