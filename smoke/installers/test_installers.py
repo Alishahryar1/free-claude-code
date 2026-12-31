@@ -6429,6 +6429,36 @@ exit /b 1
     assert "Microsoft-Windows-Windows Defender/Operational" in output
     assert "uv tool dir" in output
     assert "Do not disable Defender" in output
+    assert (
+        output.count(
+            "uv could not persist a generated Free Claude Code Windows launcher"
+        )
+        == 1
+    )
+
+
+def test_install_ps1_preserves_success_when_native_command_writes_stderr(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    command = powershell_harness.bin_dir / "uv.cmd"
+    write_executable(
+        command,
+        r"""@echo off
+echo Downloading package metadata... 1>&2
+echo install completed
+exit /b 0
+""",
+    )
+
+    result = powershell_harness.run_functions(
+        f"""Invoke-NativeCommand -FilePath '{command}' -Arguments @('tool', 'install', 'free-claude-code')"""
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    output = result.stdout + result.stderr
+    assert "Downloading package metadata..." in output
+    assert "install completed" in output
+    assert "Command failed with exit code" not in output
 
 
 def test_install_ps1_does_not_misidentify_other_uv_persistence_failures(
