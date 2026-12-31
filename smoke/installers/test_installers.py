@@ -6429,6 +6429,8 @@ exit /b 1
     assert "Microsoft-Windows-Windows Defender/Operational" in output
     assert "uv tool dir" in output
     assert "Do not disable Defender" in output
+    assert "fcc-aider.exe" in result.stderr
+    assert f"(os error {code})" in result.stderr
     assert output.count("Failed to persist temporary file") == 1
     assert (
         output.count(
@@ -6458,6 +6460,7 @@ exit /b 0
     assert result.returncode == 0, result.stdout + result.stderr
     output = result.stdout + result.stderr
     assert "Downloading package metadata..." in output
+    assert "Downloading package metadata..." in result.stderr
     assert "install completed" in output
     assert "Command failed with exit code" not in output
 
