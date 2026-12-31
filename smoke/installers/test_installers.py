@@ -848,6 +848,7 @@ def posix_harness(tmp_path: Path) -> PosixHarness:
     bin_dir = tmp_path / "bin"
     fixtures = tmp_path / "fixtures"
     tool_bin = tmp_path / "tool-bin"
+    uv_tool_dir = tmp_path / "uv-tools"
     home = tmp_path / "home"
     log = tmp_path / "calls.log"
     for path in (bin_dir, fixtures, tool_bin, home):
@@ -1156,6 +1157,7 @@ printf '%s  %s\n' "$checksum" "$1"
     _ = env.pop("UV_INSTALL_DIR", None)
     _ = env.pop("UV_UNMANAGED_INSTALL", None)
     _ = env.pop("UV_TOOL_BIN_DIR", None)
+    _ = env.pop("UV_TOOL_DIR", None)
     _ = env.pop("CARGO_HOME", None)
     _ = env.pop("GROK_BIN_DIR", None)
     return PosixHarness(tmp_path, bin_dir, fixtures, tool_bin, log, env)
@@ -2551,11 +2553,14 @@ def _batch_uv(version: str) -> str:
     return rf"""@echo off
 set "UV_BIN_DIR=%FAKE_TOOL_BIN%"
 if defined UV_TOOL_BIN_DIR set "UV_BIN_DIR=%UV_TOOL_BIN_DIR%"
+set "UV_TOOLS_DIR=%FAKE_UV_TOOL_DIR%"
+if defined UV_TOOL_DIR set "UV_TOOLS_DIR=%UV_TOOL_DIR%"
 echo uv:%*>>"%CALL_LOG%"
 if "%1"=="--version" goto version
 if "%1"=="tool" if "%2"=="install" goto install
 if "%1"=="tool" if "%2"=="update-shell" goto update_shell
 if "%1"=="tool" if "%2"=="dir" if "%3"=="--bin" goto tool_bin
+if "%1"=="tool" if "%2"=="dir" goto tool_dir
 exit /b 59
 :version
 if "%FCC_RUNNING_PHASE%"=="late" type nul > "%FCC_PROCESS_MARKER%"
@@ -2567,6 +2572,10 @@ if "%FAIL_STEP%"=="fcc-launcher-persist-once" if not exist "%FAKE_FIXTURES%\uv-f
 if "%FAIL_STEP%"=="fcc-launcher-persist-once-5" if not exist "%FAKE_FIXTURES%\uv-failed-once.marker" goto fcc_launcher_persist_once_5
 if "%FAIL_STEP%"=="fcc-launcher-persist-always" goto fcc_launcher_persist_always
 if "%FAIL_STEP%"=="fcc-other-launcher-persist" goto fcc_other_launcher_persist
+if exist "%FAKE_FIXTURES%\uv-partial-install.marker" (
+    echo %*| findstr /c:"--reinstall-package free-claude-code" >nul
+    if errorlevel 1 goto install_already_present
+)
 if "%5"=="python3.12" goto install_aider
 if "%5"=="headroom-ai[mcp]==0.40.0" goto install_headroom
 if "%5"=="headroom-ai[mcp]" goto install_headroom
@@ -2587,19 +2596,41 @@ copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-agy.cmd" >nul
 copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-doctor.cmd" >nul
 copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-update.cmd" >nul
 if not "%FAIL_STEP%"=="fcc-missing" copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_BIN_DIR%\fcc-codex.cmd" >nul
+if not exist "%UV_TOOLS_DIR%\free-claude-code\Scripts" mkdir "%UV_TOOLS_DIR%\free-claude-code\Scripts"
+if not exist "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info" mkdir "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info"
+echo complete>"%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info\INSTALLER"
+if "%FAIL_STEP%"=="fcc-launcher-success-missing" echo partial>"%FAKE_FIXTURES%\uv-partial-install.marker"
+if "%FAIL_STEP%"=="fcc-launcher-missing-always" echo partial>"%FAKE_FIXTURES%\uv-partial-install.marker"
+if not "%FAIL_STEP%"=="fcc-launcher-missing-always" if not "%FAIL_STEP%"=="fcc-launcher-success-missing" (
+    copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\fcc-aider.exe" >nul
+)
+if "%FAIL_STEP%"=="fcc-launcher-success-missing" if not exist "%FAKE_FIXTURES%\uv-partial-install.marker" (
+    copy /y "%FAKE_FIXTURES%\fcc-command.cmd" "%UV_TOOLS_DIR%\free-claude-code\Scripts\fcc-aider.exe" >nul
+)
 exit /b 0
 :fcc_launcher_persist_once_2
-echo failed>"%FAKE_FIXTURES%\uv-failed-once.marker"
+if not exist "%UV_TOOLS_DIR%\free-claude-code\Scripts" mkdir "%UV_TOOLS_DIR%\free-claude-code\Scripts"
+if not exist "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info" mkdir "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info"
+echo partial>"%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info\INSTALLER"
+echo failed>"%FAKE_FIXTURES%\uv-partial-install.marker"
 echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: The system cannot find the file specified. ^(os error 2^) 1>&2
 exit /b 1
 :fcc_launcher_persist_once_5
-echo failed>"%FAKE_FIXTURES%\uv-failed-once.marker"
+if not exist "%UV_TOOLS_DIR%\free-claude-code\Scripts" mkdir "%UV_TOOLS_DIR%\free-claude-code\Scripts"
+if not exist "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info" mkdir "%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info"
+echo partial>"%UV_TOOLS_DIR%\free-claude-code\Lib\site-packages\free_claude_code-3.5.18.dist-info\INSTALLER"
+echo failed>"%FAKE_FIXTURES%\uv-partial-install.marker"
+echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: Access is denied. ^(os error 5^) 1>&2
+exit /b 1
 :fcc_launcher_persist_always
 echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\fcc-aider.exe: Access is denied. ^(os error 5^) 1>&2
 exit /b 1
 :fcc_other_launcher_persist
 echo error: Failed to persist temporary file to C:\Users\tester\AppData\Roaming\uv\tools\free-claude-code\Scripts\httpx.exe: The system cannot find the file specified. ^(os error 2^) 1>&2
 exit /b 1
+:install_already_present
+rem Simulate uv mistaking the partial dist-info from a failed install for a complete tool.
+exit /b 0
 :install_aider
 if "%FAIL_STEP%"=="aider-install" exit /b 57
 if not exist "%UV_BIN_DIR%" mkdir "%UV_BIN_DIR%"
@@ -2616,7 +2647,11 @@ exit /b 0
 :tool_bin
 echo %UV_BIN_DIR%
 exit /b 0
+:tool_dir
+echo %UV_TOOLS_DIR%
+exit /b 0
 """
+
 
 
 def _batch_rtk() -> str:
@@ -2751,7 +2786,7 @@ def powershell_harness(
     local_app_data = tmp_path / "local-app-data"
     app_data = tmp_path / "app-data"
     log = tmp_path / "calls.log"
-    for path in (bin_dir, fixtures, tool_bin, home, local_app_data, app_data):
+    for path in (bin_dir, fixtures, tool_bin, uv_tool_dir, home, local_app_data, app_data):
         path.mkdir(parents=True)
     _ = (fixtures / "pyproject.toml").write_text(
         (_repo_root() / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8"
@@ -3168,6 +3203,7 @@ $installer = [scriptblock]::Create($installerSource)
             "FCC_INSTALL_VERSION": RELEASE_VERSION,
             "_FCC_INSTALLER_RELEASE": RELEASE_VERSION,
             "FAKE_TOOL_BIN": str(tool_bin),
+            "FAKE_UV_TOOL_DIR": str(uv_tool_dir),
             "FAKE_NPM_PREFIX": str(npm_prefix),
             "FCC_INSTALLER": str(_repo_root() / "scripts" / "install.ps1"),
             "FCC_PROCESS_MARKER": str(tmp_path / "fcc-process-ready"),
@@ -6963,8 +6999,69 @@ def test_install_ps1_retries_windows_install_after_launcher_persistence_failure(
     ]
     assert len(install_calls) == 2
     assert all("--force" not in call for call in install_calls)
+    assert "--reinstall-package free-claude-code" in install_calls[1]
     server_launcher = Path(powershell_harness.env["FAKE_TOOL_BIN"]) / "fcc-server.cmd"
     assert server_launcher.is_file()
+    aider_launcher = (
+        Path(powershell_harness.env["FAKE_UV_TOOL_DIR"])
+        / "free-claude-code"
+        / "Scripts"
+        / "fcc-aider.exe"
+    )
+    assert aider_launcher.is_file()
+
+
+def test_install_ps1_repairs_missing_launcher_after_successful_uv_exit(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    custom_tool_dir = powershell_harness.root / "custom-uv-tools"
+    powershell_harness.env["UV_TOOL_DIR"] = str(custom_tool_dir)
+    result = powershell_harness.run_functions(
+        "Install-FreeClaudeCode",
+        fail_step="fcc-launcher-success-missing",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        "uv reported a successful install, but the FCC entry point is missing"
+        in result.stdout
+    )
+    install_calls = [
+        call
+        for call in powershell_harness.calls()
+        if call.startswith("uv:tool install ")
+    ]
+    assert len(install_calls) == 2
+    assert "--reinstall-package free-claude-code" in install_calls[1]
+    assert (
+        custom_tool_dir
+        / "free-claude-code"
+        / "Scripts"
+        / "fcc-aider.exe"
+    ).is_file()
+    assert "uv:tool dir" in powershell_harness.calls()
+
+
+def test_install_ps1_never_accepts_a_missing_fcc_launcher_as_success(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    result = powershell_harness.run_functions(
+        "Install-FreeClaudeCode",
+        fail_step="fcc-launcher-missing-always",
+    )
+
+    assert result.returncode != 0
+    assert "Free Claude Code was not marked as installed" in result.stderr
+    install_calls = [
+        call
+        for call in powershell_harness.calls()
+        if call.startswith("uv:tool install ")
+    ]
+    assert len(install_calls) == 3
+    assert "--reinstall-package free-claude-code" in install_calls[1]
+    assert "--reinstall-package free-claude-code" in install_calls[2]
 
 
 def test_install_ps1_stops_after_repeated_launcher_persistence_failures(

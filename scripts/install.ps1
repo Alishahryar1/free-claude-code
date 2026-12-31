@@ -1968,31 +1968,34 @@ function Get-PackageSpec {
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
     $packageSpec = Get-PackageSpec
-    $arguments = @(
-        "tool",
-        "install",
-        "--refresh-package",
-        "free-claude-code",
-        "--python",
-        $PythonRequest
-    )
-    if (-not [string]::IsNullOrWhiteSpace($TorchBackend)) {
-        $arguments += @("--torch-backend", $TorchBackend)
-    }
-    $arguments += $packageSpec
-
-    # uv already retries transient Windows file locks. If a scanner removes the
-    # temporary launcher itself, retrying uv's whole install gives it a new file
-    # to persist instead of retrying the same missing temporary path.
+    $reinstallFccPackage = $false
     $maxAttempts = if ($env:OS -eq "Windows_NT") { 3 } else { 1 }
+
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $arguments = @("tool", "install")
+        if ($reinstallFccPackage) {
+            # A failed uv install can leave .dist-info behind. Reinstall only FCC
+            # so uv cannot mistake that partial environment for a complete install.
+            $arguments += @("--reinstall-package", "free-claude-code")
+        }
+        else {
+            $arguments += @("--refresh-package", "free-claude-code")
+        }
+        $arguments += @("--python", $PythonRequest)
+        if (-not [string]::IsNullOrWhiteSpace($TorchBackend)) {
+            $arguments += @("--torch-backend", $TorchBackend)
+        }
+        $arguments += $packageSpec
+
+        $retryReason = ""
         try {
             Invoke-NativeCommand -FilePath "uv" -Arguments $arguments
-            return
+            if ($DryRun) { return }
         }
         catch {
-            $failureText = $_.ToString()
-            for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
+            $installFailure = $_
+            $failureText = $installFailure.ToString()
+            for ($cause = $installFailure.Exception; $null -ne $cause; $cause = $cause.InnerException) {
                 if ($cause.Message) {
                     $failureText += [Environment]::NewLine + $cause.Message
                 }
@@ -2002,14 +2005,38 @@ function Install-FreeClaudeCode {
             if (-not $launcherPersistenceFailure -or $attempt -ge $maxAttempts) {
                 throw
             }
-
-            $nextAttempt = $attempt + 1
-            $delaySeconds = [math]::Pow(2, $attempt - 1)
-            $message = "uv could not persist an FCC Windows launcher (os error 2 or 5). Retrying the installation (attempt $nextAttempt of $maxAttempts) so uv can create a fresh temporary launcher."
-            Write-Host $message
-            Write-InstallLog $message
-            Start-Sleep -Seconds $delaySeconds
+            $retryReason = "uv could not persist an FCC Windows launcher (os error 2 or 5)."
         }
+
+        if (-not $retryReason -and $env:OS -eq "Windows_NT") {
+            # Confirm the entry point inside the tool environment, not just its bin shim.
+            $toolDirectory = Invoke-Utf8NativeCapture -FilePath "uv" -Arguments @("tool", "dir")
+            if ([string]::IsNullOrWhiteSpace($toolDirectory)) {
+                throw "uv returned an empty tool directory after installing Free Claude Code."
+            }
+            $toolDirectory = $toolDirectory.Trim()
+            $toolEnvironment = Join-Path -Path $toolDirectory -ChildPath "free-claude-code"
+            $scriptsDirectory = Join-Path -Path $toolEnvironment -ChildPath "Scripts"
+            $launcherPath = Join-Path -Path $scriptsDirectory -ChildPath "fcc-aider.exe"
+            if (Test-Path -LiteralPath $launcherPath -PathType Leaf) {
+                return
+            }
+            $retryReason = "uv reported a successful install, but the FCC entry point is missing: '$launcherPath'."
+            if ($attempt -ge $maxAttempts) {
+                throw "$retryReason Free Claude Code was not marked as installed."
+            }
+        }
+        elseif (-not $retryReason) {
+            return
+        }
+
+        $reinstallFccPackage = $true
+        $nextAttempt = $attempt + 1
+        $delaySeconds = [math]::Pow(2, $attempt - 1)
+        $message = "$retryReason Retrying the installation (attempt $nextAttempt of $maxAttempts) with --reinstall-package free-claude-code."
+        Write-Host $message
+        Write-InstallLog $message
+        Start-Sleep -Seconds $delaySeconds
     }
 }
 
