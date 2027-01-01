@@ -3,6 +3,7 @@ const adminAssetBase = new URL(".", document.currentScript.src);
 const state = {
   config: null,
   applying: false,
+  applyingProvider: false,
   restart: null,
   fields: new Map(),
   modelOptions: [],
@@ -220,6 +221,7 @@ async function load({ providersOnly = false } = {}) {
   config.provider_status.push(...config.custom_providers.map((provider) => ({ ...provider, kind: "custom", status: "configured", settings_keys: [], missing_configuration_keys: [] })));
   state.config = config;
   state.configRefreshRequired = false;
+  byId("providerFields").inert = false;
   window.CodeSessions.setProviderNames(config.custom_providers);
   state.startup = null;
   state.fields = new Map(config.fields.map((field) => [field.key, field]));
@@ -1406,12 +1408,27 @@ function changedValues(root = byId("adminViews")) {
   return values;
 }
 
+function warnBeforeUnload(event) {
+  // A dismissed provider dialog can still be waiting for its close event.
+  if (byId("providerDialog").open || Object.keys(changedValues()).length) event.preventDefault();
+}
+
 function updateDirtyState() {
   const count = Object.keys(changedValues()).length;
+  const fields = byId("providerFields");
+  const providerDirty = !fields.inert && Object.keys(changedValues(fields)).length > 0;
+  // A provider-only save or reconnect never submits edits in the main form.
+  const busy = state.applying || state.restart;
+  const providersOnly = state.applyingProvider || state.restart?.providersOnly;
+  if ((!busy && (count > 0 || providerDirty)) || (providersOnly && count > 0)) {
+    window.addEventListener("beforeunload", warnBeforeUnload);
+  } else {
+    window.removeEventListener("beforeunload", warnBeforeUnload);
+  }
   byId("dirtyState").textContent =
     state.restart ? "Changes saved" : count === 0 ? "No changes" : `${count} unsaved change${count === 1 ? "" : "s"}`;
   byId("applyButton").disabled = state.applying || (!state.restart && count === 0);
-  byId("saveProvider").disabled = state.applying || !!state.restart || state.configRefreshRequired || !Object.keys(changedValues(byId("providerFields"))).length;
+  byId("saveProvider").disabled = state.applying || !!state.restart || state.configRefreshRequired || !providerDirty;
 }
 
 function clearCredentialError(input) {
@@ -1451,7 +1468,8 @@ function showCredentialErrors(checks, rowErrors = []) {
   return first;
 }
 
-function setApplying(applying) {
+function setApplying(applying, providersOnly = false) {
+  state.applyingProvider = providersOnly;
   state.applying = applying;
   VIEW_GROUPS.filter((view) => view.id !== "code").forEach((view) => {
     byId(`view-${view.id}`).inert = applying || !!state.restart;
@@ -1482,7 +1500,7 @@ async function waitForRestart(restart, target) {
       if (response.ok) {
         const status = await response.json();
         if (status.status === "running" && typeof status.instance_id === "string"
-          && status.instance_id !== restart.instance_id) return;
+          && status.instance_id !== restart.instance_id) return status.instance_id;
       }
     } catch {
       // Closing listeners and unfinished startup are expected during a restart.
@@ -1507,15 +1525,20 @@ async function reconnectAfterRestart() {
   state.startupAgain = false;
   const { restart, warnings, providersOnly, providerId, checks } = state.restart;
   const target = new URL(restart.admin_url || "/admin", window.location.href);
-  setApplying(true);
+  setApplying(true, providersOnly);
   showMessage(["Applied. Reconnecting to the server…", ...warnings].join("\n"), warnings.length ? "warn" : "ok");
   try {
-    await waitForRestart(restart, target);
+    const instanceId = await waitForRestart(restart, target);
     if (target.origin !== window.location.origin) {
       // Carry only the safe warning text across an address change, never edits.
       target.hash = new URLSearchParams({ "fcc-applied": JSON.stringify(warnings), ...(providerId ? { "fcc-provider": providerId, "fcc-checks": JSON.stringify(checks) } : {}) }).toString();
       window.location.replace(target.href);
-      return;
+      if (!providersOnly || !Object.keys(changedValues()).length) return;
+      // Stay can cancel the navigation. Only resume edits on the same restarted server.
+      const current = await api("/admin/api/status", { credentials: "omit", signal: AbortSignal.timeout(1500) });
+      if (current.status !== "running" || current.instance_id !== instanceId) {
+        throw new Error("The restarted server is not available at this address.");
+      }
     }
     await load({ providersOnly });
     state.restart = null;
@@ -1601,7 +1624,7 @@ async function apply(providerId = null, customAction = null) {
   const checkingKeys = credentialEditors().some((editor) => values[editor.field.key]?.entries.length);
   let rejectedField = null;
   let applied = false;
-  setApplying(true);
+  setApplying(true, !!providerId);
   showMessage(checkingKeys ? "Checking API keys…" : "Applying…");
   try {
     const result = await api("/admin/api/config/apply", {
@@ -1640,6 +1663,8 @@ async function apply(providerId = null, customAction = null) {
       byId("providerMessage").className = "message-area warn";
     }
   } catch (error) {
+    // Saved rows are stale until we fetch fresh masks. Never baseline raw credentials.
+    if (providerId && applied) byId("providerFields").inert = true;
     if (providerId && (applied || error.status === 409 || !error.status || error.status >= 500)) state.configRefreshRequired = true;
     showMessage(applied ? `Applied, but could not reload settings: ${error.message}` : `Could not apply settings: ${error.message}`, "error");
     if (providerId && state.configRefreshRequired) byId("providerMessage").append(" Close and reopen this modal to load saved settings before saving again.");

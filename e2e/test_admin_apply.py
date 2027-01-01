@@ -1,7 +1,7 @@
 """Rendered one-step Admin configuration workflow regressions."""
 
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Dialog, Page, Route, expect
 
 from e2e.form_support import request_object
 from e2e.navigation import assert_page_loaded
@@ -39,6 +39,36 @@ def test_saved_unverified_notice_names_the_credential_owners(
     expect(dialog.get_by_text(message, exact=True)).to_be_visible()
     expect(page.locator("#messageArea")).to_contain_text(message)
     expect(page.locator("#dirtyState")).to_have_text("No changes")
+
+
+@pytest.mark.parametrize("provider_edit", [False, True], ids=["setting", "provider"])
+def test_reload_warns_only_for_unsaved_edits(
+    page: Page, admin_base_url: str, provider_edit: bool
+) -> None:
+    dialogs: list[str] = []
+
+    def accept_dialog(dialog: Dialog) -> None:
+        dialogs.append(dialog.type)
+        dialog.accept()
+
+    page.on("dialog", accept_dialog)
+    _ = page.goto(f"{admin_base_url}/admin")
+    for discard in (False, True):
+        dialogs.clear()
+        if provider_edit:
+            _ = open_provider(page, "mistral")
+            api_key_input(page, "MISTRAL_API_KEY").fill("unsaved-test-key")
+            if discard:
+                close_provider(page)
+        else:
+            field = page.locator("#field-PROVIDER_MAX_CONCURRENCY")
+            field.click()
+            original = field.input_value()
+            field.fill("27")
+            if discard:
+                field.fill(original)
+        _ = page.reload()
+        assert dialogs == ([] if discard else ["beforeunload"])
 
 
 def test_apply_is_the_only_config_action_and_retains_invalid_edits(
@@ -280,6 +310,40 @@ def test_restart_waits_for_a_new_running_server(
     expect(page.locator("#messageArea")).to_have_text("Applied")
 
 
+@pytest.mark.parametrize("failed", [False, True], ids=["pending", "failed"])
+def test_provider_save_keeps_unsubmitted_edits_protected(
+    page: Page, admin_base_url: str, failed: bool
+) -> None:
+    dialogs: list[str] = []
+
+    def accept(dialog: Dialog) -> None:
+        dialogs.append(dialog.type)
+        dialog.accept()
+
+    def handle_save(route: Route) -> None:
+        if failed:
+            route.fulfill(status=503, json={"detail": "Save unavailable"})
+
+    page.on("dialog", accept)
+    _ = page.route("**/admin/api/config/apply", handle_save)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
+    if not failed:
+        page.locator("#field-PROVIDER_MAX_CONCURRENCY").fill("27")
+    _ = open_provider(page, "nvidia_nim")
+    api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
+    with page.expect_request("**/admin/api/config/apply") as request:
+        page.locator("#saveProvider").click()
+    assert set(object_payload(request_object(request.value)["values"])) == {
+        "NVIDIA_NIM_API_KEY"
+    }
+    if failed:
+        expect(page.locator("#providerMessage")).to_contain_text("Save unavailable")
+    else:
+        expect(page.locator("#saveProvider")).to_have_text("Saving…")
+    _ = page.reload()
+    assert dialogs == ["beforeunload"]
+
+
 def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     page: Page, admin_base_url: str
 ) -> None:
@@ -320,6 +384,8 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.clock.install()
+    concurrency = page.locator("#field-PROVIDER_MAX_CONCURRENCY")
+    concurrency.fill("27")
     _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     with page.expect_request("**/admin/api/status"):
@@ -335,10 +401,15 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     expect(page.get_by_role("link", name="Open Admin")).to_have_attribute(
         "href", f"{admin_base_url}/admin"
     )
+    with page.expect_event("dialog") as warning:
+        page.close(run_before_unload=True)
+    assert warning.value.type == "beforeunload"
+    warning.value.dismiss()
     ready = True
     reconnect.click()
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_enabled()
     expect(page.locator("#messageArea")).to_contain_text("Verification unavailable.")
+    expect(concurrency).to_have_value("27")
     assert len(submissions) == 1
     assert set(object_payload(submissions[0]["values"])) == {"NVIDIA_NIM_API_KEY"}
     assert object_payload(
@@ -391,3 +462,71 @@ def test_restart_to_another_local_origin_keeps_the_warning(
     assert "new-key" not in page.url
     assert_page_loaded(page.reload())
     expect(page.locator("#messageArea")).to_have_text("")
+
+
+@pytest.mark.parametrize("action", ["stay", "leave", "wrong-instance"])
+def test_provider_restart_navigation_with_unsaved_settings(
+    page: Page, admin_base_url: str, action: str
+) -> None:
+    origin = admin_base_url.replace("127.0.0.1", "localhost")
+    target = f"{admin_base_url}/admin"
+    _ = page.route(
+        "**/admin/api/config/apply",
+        lambda route: route.fulfill(
+            json={
+                "applied": True,
+                "restart": {
+                    "required": True,
+                    "automatic": True,
+                    "admin_url": target,
+                    "fields": ["OPENAI_PROXY"],
+                    "instance_id": "old-server",
+                },
+            }
+        ),
+        times=1,
+    )
+
+    def status_result(route: Route) -> None:
+        mismatch = action == "wrong-instance" and route.request.url.startswith(
+            origin + "/"
+        )
+        route.fulfill(
+            headers={"Access-Control-Allow-Origin": origin},
+            json={
+                "status": "running",
+                "instance_id": "other" if mismatch else "new-server",
+            },
+        )
+
+    _ = page.route("**/admin/api/status", status_result)
+    assert_page_loaded(page.goto(f"{origin}/admin"))
+    concurrency = page.locator("#field-PROVIDER_MAX_CONCURRENCY")
+    concurrency.fill("27")
+    dialog = open_provider(page, "openai")
+    dialog.locator("#field-OPENAI_PROXY").fill("http://localhost:8080")
+    with page.expect_event("dialog") as warning:
+        page.locator("#saveProvider").click()
+    assert warning.value.type == "beforeunload"
+    if action == "leave":
+        warning.value.accept()
+        page.wait_for_url(target)
+        return
+    warning.value.dismiss()
+    expect(page).to_have_url(f"{origin}/admin")
+    if action == "wrong-instance":
+        expect(page.locator("#messageArea")).to_contain_text(
+            "not available at this address"
+        )
+        expect(page.locator("#applyButton")).to_have_text("Reconnect")
+        expect(page.locator("#view-providers")).to_have_attribute("inert", "")
+        expect(concurrency).to_have_value("27")
+        return
+    expect(page.locator("#applyButton")).to_have_text("Apply")
+    expect(concurrency).to_have_value("27")
+    concurrency.fill("28")
+    with page.expect_response("**/admin/api/config/apply") as saved:
+        page.locator("#applyButton").click()
+    assert response_object(saved.value)["applied"] is True
+    expect(page.locator("#dirtyState")).to_have_text("No changes")
+    expect(concurrency).to_have_value("28")
