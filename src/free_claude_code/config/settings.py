@@ -123,6 +123,7 @@ def parse_model_context_overrides(value: object) -> object:
             return None
         normalized: dict[object, object] = {}
         migrated: dict[str, object] = {}
+        stripped_refs: dict[str, str] = {}
         for key, count in mapping.items():
             if not isinstance(key, str):
                 normalized[key] = count
@@ -131,20 +132,34 @@ def parse_model_context_overrides(value: object) -> object:
             model_ref = (
                 f"{provider.strip()}/{model}" if separator != "" else key.strip()
             )
+            stripped = model_ref.strip()
             replacement = replace_retired_model_ref(model_ref)
             if replacement != model_ref:
-                # An explicit replacement entry wins over a migrated retired one.
-                if replacement not in migrated:
+                # An explicit replacement entry wins over a migrated retired
+                # one, and conflicting retired limits are rejected instead of
+                # depending on JSON entry order.
+                previous = migrated.get(replacement)
+                if previous is None:
                     migrated[replacement] = count
+                elif previous != count:
+                    raise ValueError(
+                        "MODEL_CONTEXT_OVERRIDES: conflicting limits for model "
+                        f"reference {replacement!r}."
+                    )
                 continue
-            if model_ref in normalized:
+            if model_ref in normalized or stripped in stripped_refs:
                 raise ValueError(
                     f"MODEL_CONTEXT_OVERRIDES: duplicate model reference {model_ref!r}."
                 )
             normalized[model_ref] = count
-        for replacement, count in migrated.items():
-            if replacement not in normalized:
-                normalized[replacement] = count
+            stripped_refs[stripped] = model_ref
+        normalized.update(
+            {
+                replacement: count
+                for replacement, count in migrated.items()
+                if replacement not in stripped_refs
+            }
+        )
         return normalized
     return value
 

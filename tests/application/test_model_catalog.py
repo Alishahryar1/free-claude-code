@@ -290,3 +290,18 @@ def test_context_overrides_match_exact_model_ids_before_stripping_whitespace() -
     assert models["open_router/vendor/vision"].context_window_overridden is False
     assert models["deepseek/deepseek-chat"].context_window_tokens == 8192
     assert models["deepseek/deepseek-chat"].context_window_overridden is True
+
+
+def test_padded_replacement_override_applies_to_the_unpadded_model_id() -> None:
+    replacement = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    settings = Settings(
+        model=replacement,
+        model_context_overrides={f"{replacement} ": 262144},
+    )
+    catalog = read_model_catalog(
+        ModelCatalogSnapshot(settings, (ProviderModelInfo(replacement),))
+    )
+    models = {model.provider_model_ref: model for model in catalog.models}
+
+    assert models[replacement].context_window_tokens == 262144
+    assert models[replacement].context_window_overridden is True

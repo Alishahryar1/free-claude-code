@@ -874,3 +874,52 @@ def test_model_context_overrides_reject_colliding_normalized_keys() -> None:
                 )
             }
         )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"deepseek/deepseek-chat ": 8192, "deepseek/deepseek-chat  ": 4096},
+        {"deepseek/deepseek-chat": 8192, "deepseek/deepseek-chat ": 4096},
+    ],
+)
+def test_model_context_overrides_reject_keys_colliding_after_stripping(
+    overrides: dict[str, int],
+) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
+
+
+def test_model_context_overrides_reject_conflicting_retired_limits() -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate(
+            {
+                "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                    {_SUPER_REF: 1048576, _ULTRA_REF: 262144}
+                )
+            }
+        )
+
+
+def test_model_context_overrides_agreeing_retired_limits_migrate_once() -> None:
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {_SUPER_REF: 262144, _ULTRA_REF: 262144}
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {_REPLACEMENT_REF: 262144}
+
+
+def test_model_context_overrides_padded_replacement_wins_over_retired_key() -> None:
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {_SUPER_REF: 1048576, f"{_REPLACEMENT_REF} ": 262144}
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {f"{_REPLACEMENT_REF} ": 262144}
