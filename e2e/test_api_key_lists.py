@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Dialog, Locator, Page, expect
 
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import close_provider, open_provider
@@ -350,8 +350,9 @@ def test_custom_warning_save_and_rename_retain_masked_rows(
     assert object_array(definitions)[0]["api_keys"] == ["custom-first", "custom-second"]
 
 
+@pytest.mark.parametrize("action", ["reopen", "reload", "reload-with-edits"])
 def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
-    page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch
+    page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch, action: str
 ) -> None:
     async def unavailable(
         settings: object, submissions: Sequence[CredentialSubmission]
@@ -372,6 +373,8 @@ def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
         "free_claude_code.runtime.application.check_credentials", unavailable
     )
     assert_page_loaded(page.goto(admin_base_url + "/admin"))
+    if action == "reload-with-edits":
+        page.locator("#field-PROVIDER_MAX_CONCURRENCY").fill("27")
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "saved-before-reload-failed")
     with page.route(
@@ -386,8 +389,21 @@ def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
         expect(dialog.locator(".api-key-row input")).to_have_value(
             "saved-before-reload-failed"
         )
-        close_provider(page)
+        expect(dialog.locator("#providerFields")).to_have_attribute("inert", "")
+        if action == "reopen":
+            close_provider(page)
+    if action != "reopen":
+        dialogs: list[str] = []
+
+        def accept(dialog: Dialog) -> None:
+            dialogs.append(dialog.type)
+            dialog.accept()
+
+        page.on("dialog", accept)
+        assert_page_loaded(page.reload())
+        assert dialogs == (["beforeunload"] if action == "reload-with-edits" else [])
     dialog = open_provider(page, "nvidia_nim")
     expect(dialog.locator(".api-key-row input")).to_have_count(1)
     expect(dialog.locator(".api-key-row input")).to_have_value("")
     expect(page.locator("#saveProvider")).to_be_disabled()
+    expect(dialog.locator(".api-key-row input")).to_be_editable()

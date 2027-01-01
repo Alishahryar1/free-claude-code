@@ -310,6 +310,40 @@ def test_restart_waits_for_a_new_running_server(
     expect(page.locator("#messageArea")).to_have_text("Applied")
 
 
+@pytest.mark.parametrize("failed", [False, True], ids=["pending", "failed"])
+def test_provider_save_keeps_unsubmitted_edits_protected(
+    page: Page, admin_base_url: str, failed: bool
+) -> None:
+    dialogs: list[str] = []
+
+    def accept(dialog: Dialog) -> None:
+        dialogs.append(dialog.type)
+        dialog.accept()
+
+    def handle_save(route: Route) -> None:
+        if failed:
+            route.fulfill(status=503, json={"detail": "Save unavailable"})
+
+    page.on("dialog", accept)
+    _ = page.route("**/admin/api/config/apply", handle_save)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
+    if not failed:
+        page.locator("#field-PROVIDER_MAX_CONCURRENCY").fill("27")
+    _ = open_provider(page, "nvidia_nim")
+    api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
+    with page.expect_request("**/admin/api/config/apply") as request:
+        page.locator("#saveProvider").click()
+    assert set(object_payload(request_object(request.value)["values"])) == {
+        "NVIDIA_NIM_API_KEY"
+    }
+    if failed:
+        expect(page.locator("#providerMessage")).to_contain_text("Save unavailable")
+    else:
+        expect(page.locator("#saveProvider")).to_have_text("Saving…")
+    _ = page.reload()
+    assert dialogs == ["beforeunload"]
+
+
 def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     page: Page, admin_base_url: str
 ) -> None:
@@ -350,6 +384,8 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.clock.install()
+    concurrency = page.locator("#field-PROVIDER_MAX_CONCURRENCY")
+    concurrency.fill("27")
     _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     with page.expect_request("**/admin/api/status"):
@@ -365,10 +401,15 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     expect(page.get_by_role("link", name="Open Admin")).to_have_attribute(
         "href", f"{admin_base_url}/admin"
     )
+    with page.expect_event("dialog") as warning:
+        page.close(run_before_unload=True)
+    assert warning.value.type == "beforeunload"
+    warning.value.dismiss()
     ready = True
     reconnect.click()
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_enabled()
     expect(page.locator("#messageArea")).to_contain_text("Verification unavailable.")
+    expect(concurrency).to_have_value("27")
     assert len(submissions) == 1
     assert set(object_payload(submissions[0]["values"])) == {"NVIDIA_NIM_API_KEY"}
     assert object_payload(
