@@ -112,6 +112,17 @@ class OpenAIModelListing:
 
 
 @dataclass(frozen=True, slots=True)
+class _ArkaReasoning(NamedEffortReasoning):
+    """Drop a client's ``thinking``: Arka lets it win over ``reasoning_effort``."""
+
+    def encode(self, body: JsonObject, policy: ReasoningPolicy) -> None:
+        extra_body = body.get("extra_body")
+        if isinstance(extra_body, dict):
+            extra_body.pop("thinking", None)
+        NamedEffortReasoning.encode(self, body, policy)
+
+
+@dataclass(frozen=True, slots=True)
 class OpenAIChatProfile:
     """Immutable transport and reasoning behavior for one provider."""
 
@@ -805,9 +816,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             ReasoningReplayMode.REASONING_CONTENT,
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
         ),
-        NamedEffortReasoning(
-            _ALL_EFFORTS, disabled_value="none", enabled_value="medium"
-        ),
+        _ArkaReasoning(_ALL_EFFORTS, disabled_value="none", enabled_value="medium"),
         model_listing=OpenAIModelListing(
             path="/models",
             input_modalities_path=("input_modalities",),
