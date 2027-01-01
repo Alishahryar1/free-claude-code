@@ -83,6 +83,15 @@ def _catalog_candidates(
         provider_model_ref = _provider_model_ref(item.get("provider_model_ref"))
         if provider_model_ref is None:
             continue
+        context_source = item.get("contextWindowSource")
+        context_window_tokens = (
+            None
+            if context_source == "default"
+            else _optional_positive_int(item.get("contextWindow"))
+        )
+        reported_output = _optional_positive_int(
+            item.get("reportedMaxCompletionTokens")
+        )
         candidates.append(
             CatalogModel(
                 wire_slug=model_id,
@@ -92,13 +101,17 @@ def _catalog_candidates(
                 ),
                 supports_reasoning=_optional_boolean(item.get("supportsReasoning")),
                 input_modalities=_input_modalities(item.get("inputModalities")),
-                context_window_tokens=(
-                    None
-                    if item.get("contextWindowSource") == "default"
-                    else _optional_positive_int(item.get("contextWindow"))
+                context_window_tokens=context_window_tokens,
+                context_window_overridden=context_source == "override",
+                max_output_tokens=(
+                    reported_output
+                    if reported_output is not None
+                    else _optional_positive_int(item.get("maxCompletionTokens"))
                 ),
-                max_output_tokens=_optional_positive_int(
-                    item.get("maxCompletionTokens")
+                provider_context_window_tokens=(
+                    _optional_positive_int(item.get("reportedContextWindow"))
+                    if context_source == "override"
+                    else context_window_tokens
                 ),
             )
         )

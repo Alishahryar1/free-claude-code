@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from free_claude_code.application.model_catalog import (
     CatalogModel,
     context_window_for_client,
+    max_output_tokens_for_client,
     model_order_key,
 )
 from free_claude_code.core.json_types import JsonObject
@@ -78,6 +79,7 @@ def _model_metadata(model: CatalogModel) -> JsonObject:
     if model.input_modalities is not None:
         metadata["supports_vision"] = ModelInputModality.IMAGE in model.input_modalities
     metadata["max_input_tokens"] = context_window_for_client(model)
-    if model.max_output_tokens is not None:
-        metadata["max_output_tokens"] = model.max_output_tokens
+    output = max_output_tokens_for_client(model)
+    if output is not None:
+        metadata["max_output_tokens"] = output
     return metadata

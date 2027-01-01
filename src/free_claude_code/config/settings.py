@@ -1,9 +1,10 @@
 """Pure, validated application settings schema."""
 
+import json
 from collections.abc import Iterator, Mapping
 from functools import cache
 from types import MappingProxyType
-from typing import Annotated, override
+from typing import Annotated, cast, override
 
 from pydantic import (
     AfterValidator,
@@ -27,7 +28,7 @@ from .constants import (
     PROVIDER_MAX_ATTEMPTS_DEFAULT,
 )
 from .custom_providers import CustomProviderDefinition, decode_custom_providers
-from .model_refs import ModelFallback, ModelFallbacks
+from .model_refs import ModelFallback, ModelFallbacks, replace_retired_model_ref
 from .provider_catalog import (
     PROVIDER_CATALOG,
     SUPPORTED_PROVIDER_IDS,
@@ -96,6 +97,89 @@ type _FrozenMapping[T] = Annotated[
     Mapping[str, T],
     AfterValidator(_ReadOnlyMapping),
     WrapSerializer(_serialize_mapping),
+]
+
+
+def parse_model_context_overrides(value: object) -> object:
+    """Decode a JSON object of model references to context-window token counts."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value.strip() == "":
+            return None
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise ValueError(
+                "MODEL_CONTEXT_OVERRIDES must contain a valid JSON object."
+            ) from None
+        if value is None:
+            raise ValueError(
+                "MODEL_CONTEXT_OVERRIDES must contain a valid JSON object."
+            )
+    if isinstance(value, Mapping):
+        mapping = cast(Mapping[object, object], value)
+        if len(mapping) == 0:
+            return None
+        normalized: dict[object, object] = {}
+        migrated: dict[str, object] = {}
+        conflicting_migrated: set[str] = set()
+        padded_siblings: dict[str, list[str]] = {}
+        for key, count in mapping.items():
+            if not isinstance(key, str):
+                normalized[key] = count
+                continue
+            provider, separator, model = key.partition("/")
+            model_ref = (
+                f"{provider.strip()}/{model}" if separator != "" else key.strip()
+            )
+            stripped = model_ref.strip()
+            replacement = replace_retired_model_ref(model_ref)
+            if replacement != model_ref:
+                # A retired entry can be discarded before Pydantic sees it, so its
+                # count is still checked here.
+                if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+                    raise ValueError(
+                        "MODEL_CONTEXT_OVERRIDES: retired model reference "
+                        f"{model_ref!r} must map to a positive integer token count."
+                    )
+                if replacement in migrated:
+                    if migrated[replacement] != count:
+                        conflicting_migrated.add(replacement)
+                else:
+                    migrated[replacement] = count
+                continue
+            if model_ref in normalized:
+                raise ValueError(
+                    f"MODEL_CONTEXT_OVERRIDES: duplicate model reference {model_ref!r}."
+                )
+            if model_ref != stripped:
+                padded_siblings.setdefault(stripped, []).append(model_ref)
+            normalized[model_ref] = count
+        for stripped, refs in padded_siblings.items():
+            # Padded keys that collapse to the same model ID are only safe when
+            # the exact ID is also present to disambiguate catalog matching.
+            if stripped not in normalized and len(refs) > 1:
+                raise ValueError(
+                    f"MODEL_CONTEXT_OVERRIDES: duplicate model reference {refs[0]!r}."
+                )
+        for replacement, count in migrated.items():
+            if replacement in normalized or replacement in padded_siblings:
+                # An explicit replacement entry wins over migrated retired ones.
+                continue
+            if replacement in conflicting_migrated:
+                raise ValueError(
+                    "MODEL_CONTEXT_OVERRIDES: conflicting limits for model "
+                    f"reference {replacement!r}."
+                )
+            normalized[replacement] = count
+        return normalized
+    return value
+
+
+type ModelContextOverrides = Annotated[
+    _FrozenMapping[Annotated[int, Field(strict=True, gt=0)]] | None,
+    BeforeValidator(parse_model_context_overrides),
 ]
 
 
@@ -254,6 +338,13 @@ class Settings(BaseModel):
                             f"{ref.api_key_number}, but only {len(keys)} keys are "
                             "configured. Update the fallback selection first."
                         )
+        if self.model_context_overrides is not None:
+            for model_ref in self.model_context_overrides:
+                provider_id = model_ref.partition("/")[0]
+                if provider_id not in self.provider_ids:
+                    raise ValueError(
+                        "MODEL_CONTEXT_OVERRIDES: Invalid provider in model reference"
+                    )
         return self
 
     # ==================== Messaging Platform Selection ====================
@@ -293,6 +384,10 @@ class Settings(BaseModel):
     model_fallbacks: ModelFallbacks = Field(
         default=None,
         validation_alias="MODEL_FALLBACKS",
+    )
+    model_context_overrides: ModelContextOverrides = Field(
+        default=None,
+        validation_alias="MODEL_CONTEXT_OVERRIDES",
     )
 
     # ==================== Provider Rate Limiting ====================
@@ -523,6 +618,23 @@ class Settings(BaseModel):
         if v is None:
             return None
         return _validate_model_ref(v)
+
+    @field_validator("model_context_overrides")
+    @classmethod
+    def validate_model_context_overrides(
+        cls, value: Mapping[str, int] | None
+    ) -> Mapping[str, int] | None:
+        if value is None:
+            return None
+        for model_ref in value:
+            try:
+                _ = _validate_model_ref(model_ref)
+            except ValueError as exc:
+                raise ValueError(
+                    "MODEL_CONTEXT_OVERRIDES: invalid model reference "
+                    f"{model_ref!r}: {exc}"
+                ) from None
+        return value
 
     @field_validator("model_fallbacks")
     @classmethod

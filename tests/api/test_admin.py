@@ -1168,6 +1168,68 @@ def test_admin_apply_null_removes_model_fallbacks(
     assert "MODEL_FALLBACKS=" not in env_file.read_text(encoding="utf-8")
 
 
+def test_admin_apply_hot_publishes_model_context_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    _clear_process_config(monkeypatch)
+    app = create_test_app()
+    ref = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    value = json.dumps({ref: 1048576})
+
+    response = post_config(
+        _local_client(app),
+        "/admin/api/config/apply",
+        json={"values": {"MODEL_CONTEXT_OVERRIDES": value}},
+    )
+
+    assert response.status_code == 200
+    body = response_object(response)
+    assert body["applied"] is True
+    assert object_payload(body["restart"])["required"] is False
+    assert provider_manager_for_app(app).current_settings().model_context_overrides == {
+        ref: 1048576
+    }
+    managed_env = tmp_path / ".fcc" / ".env"
+    assert dotenv_values_from_file(managed_env)["MODEL_CONTEXT_OVERRIDES"] == value
+    loaded = response_object(_local_client(app).get("/admin/api/config"))
+    field = next(
+        item
+        for item in array_payload(loaded["fields"])
+        if object_payload(item)["key"] == "MODEL_CONTEXT_OVERRIDES"
+    )
+    assert json.loads(string_payload(object_payload(field)["value"])) == {ref: 1048576}
+    assert object_payload(field)["type"] == "textarea"
+    assert object_payload(field)["source"] == "managed_env"
+
+
+def test_admin_apply_null_removes_model_context_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    _clear_process_config(monkeypatch)
+    env_file = tmp_path / ".fcc" / ".env"
+    env_file.parent.mkdir(parents=True)
+    _ = env_file.write_text(
+        'FCC_CONFIG_SCHEMA=1\nMODEL_CONTEXT_OVERRIDES={"nvidia_nim/nvidia/model": 1024}\n',
+        encoding="utf-8",
+    )
+    app = create_test_app()
+
+    response = post_config(
+        _local_client(app),
+        "/admin/api/config/apply",
+        json={"values": {"MODEL_CONTEXT_OVERRIDES": None}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["applied"] is True
+    assert (
+        provider_manager_for_app(app).current_settings().model_context_overrides is None
+    )
+    assert "MODEL_CONTEXT_OVERRIDES=" not in env_file.read_text(encoding="utf-8")
+
+
 def test_admin_ignores_retired_progress_setting_without_writing(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

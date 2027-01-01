@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from free_claude_code.config.constants import DEFAULT_MODEL_CONTEXT_TOKENS
 from free_claude_code.config.model_refs import (
@@ -30,7 +30,9 @@ class CatalogModel:
     supports_reasoning: bool | None
     input_modalities: frozenset[ModelInputModality] | None = None
     context_window_tokens: int | None = None
+    context_window_overridden: bool = False
     max_output_tokens: int | None = None
+    provider_context_window_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,12 +43,36 @@ class ModelCatalog:
     default_model_id: str
 
 
+type ContextWindowSource = Literal["provider", "default", "override"]
+
+
 def context_window_for_client(model: CatalogModel) -> int:
     """Resolve client capacity without changing reported provider metadata."""
     context = model.context_window_tokens
     return (
         context if context is not None and context > 0 else DEFAULT_MODEL_CONTEXT_TOKENS
     )
+
+
+def context_window_source(model: CatalogModel) -> ContextWindowSource:
+    """Identify where a catalog model's client context window came from."""
+    if model.context_window_overridden:
+        return "override"
+    context = model.context_window_tokens
+    return "provider" if context is not None and context > 0 else "default"
+
+
+def max_output_tokens_for_client(model: CatalogModel) -> int | None:
+    """Cap a reported output budget so it fits a known client context window."""
+    if model.max_output_tokens is None:
+        return None
+    context = model.context_window_tokens
+    if context is None or context <= 0:
+        # Only the default estimate is known; keep the reported limit as before.
+        return model.max_output_tokens
+    if model.max_output_tokens < context:
+        return model.max_output_tokens
+    return max(1, context // 2)
 
 
 def model_order_key(provider_model_ref: str) -> tuple[str, str, str, str]:
@@ -67,14 +93,32 @@ def read_model_catalog(
     for info in runtime.cached_prefixed_model_infos():
         if info.model_id not in models:
             models[info.model_id] = _catalog_model(info.model_id, info)
+    overrides = settings.model_context_overrides
+    exact_refs = set(models)
+    normalized_overrides: dict[str, int] = {}
+    if overrides is not None:
+        for key, value in overrides.items():
+            stripped = key.strip()
+            if key not in exact_refs and stripped not in normalized_overrides:
+                normalized_overrides[stripped] = value
     for ref, model in tuple(models.items()):
         provider_id, model_id = split_provider_model_ref(ref)
         if (definition := settings.custom_provider(provider_id)) is not None:
-            models[ref] = replace(
+            model = replace(
                 model,
                 display_name=f"{definition.display_name}/{model_id}"
                 + (" (no thinking)" if model.supports_reasoning is False else ""),
             )
+        override = overrides.get(ref) if overrides is not None else None
+        if override is None:
+            override = normalized_overrides.get(ref)
+        if override is not None:
+            model = replace(
+                model,
+                context_window_tokens=override,
+                context_window_overridden=True,
+            )
+        models[ref] = model
 
     def order(model: CatalogModel) -> tuple[str, str, str, str, str]:
         provider_id, model_id = split_provider_model_ref(model.provider_model_ref)
@@ -110,6 +154,7 @@ def _catalog_model(ref: str, info: ProviderModelInfo | None) -> CatalogModel:
         input_modalities=info.input_modalities,
         context_window_tokens=info.context_window_tokens,
         max_output_tokens=info.max_output_tokens,
+        provider_context_window_tokens=info.context_window_tokens,
     )
 
 

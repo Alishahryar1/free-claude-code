@@ -794,3 +794,199 @@ def test_settings_defaults_do_not_contain_empty_enum_strings() -> None:
     for _name, value in fields:
         if isinstance(value, StrEnum):
             assert value != ""
+
+
+def test_model_context_overrides_parse_json_object_and_normalize_empty() -> None:
+    ref = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    snapshot = compose_settings_snapshot(
+        {}, {"MODEL_CONTEXT_OVERRIDES": json.dumps({ref: 1048576})}
+    )
+
+    assert snapshot.settings.model_context_overrides == {ref: 1048576}
+    assert snapshot.sources["MODEL_CONTEXT_OVERRIDES"] is ConfigSource.PROCESS
+    empty_values: tuple[object, ...] = (None, "", "   ", "{}", {})
+    for value in empty_values:
+        settings = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": value})
+        assert settings.model_context_overrides is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{not json",
+        '["nvidia_nim/nvidia/model"]',
+        '{"nvidia_nim/nvidia/model": 0}',
+        '{"nvidia_nim/nvidia/model": -1}',
+        '{"nvidia_nim/nvidia/model": 1.5}',
+        '{"nvidia_nim/nvidia/model": "1024"}',
+        '{"nvidia_nim/nvidia/model": true}',
+        '{"missing-provider": 1024}',
+        '{"unknown_provider/model": 1024}',
+    ],
+)
+def test_model_context_overrides_reject_invalid_values(value: str) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": value})
+
+
+def test_model_context_overrides_reject_json_null_text() -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": "null"})
+
+
+def test_model_context_overrides_strip_provider_whitespace_and_migrate_retired_refs() -> (
+    None
+):
+    retired = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    replacement = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {" deepseek/deepseek-chat ": 8192, retired: 1048576}
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {
+        "deepseek/deepseek-chat ": 8192,
+        replacement: 1048576,
+    }
+
+
+def test_model_context_overrides_keep_the_explicit_replacement_over_a_retired_key() -> (
+    None
+):
+    retired = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    replacement = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    settings = Settings.model_validate(
+        {"MODEL_CONTEXT_OVERRIDES": json.dumps({retired: 1048576, replacement: 262144})}
+    )
+
+    assert settings.model_context_overrides == {replacement: 262144}
+
+
+def test_model_context_overrides_reject_colliding_normalized_keys() -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate(
+            {
+                "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                    {"deepseek/deepseek-chat": 8192, " deepseek/deepseek-chat": 4096}
+                )
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"deepseek/deepseek-chat ": 8192, "deepseek/deepseek-chat  ": 4096},
+        {" deepseek/deepseek-chat ": 8192, "deepseek/deepseek-chat  ": 4096},
+    ],
+)
+def test_model_context_overrides_reject_keys_colliding_after_stripping(
+    overrides: dict[str, int],
+) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
+
+
+def test_model_context_overrides_keep_exact_and_padded_sibling_ids() -> None:
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {
+                    "open_router/vendor/vision": 8192,
+                    "open_router/vendor/vision ": 4096,
+                }
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {
+        "open_router/vendor/vision": 8192,
+        "open_router/vendor/vision ": 4096,
+    }
+
+
+def test_model_context_overrides_reject_conflicting_retired_limits() -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate(
+            {
+                "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                    {_SUPER_REF: 1048576, _ULTRA_REF: 262144}
+                )
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {_SUPER_REF: 1048576, _ULTRA_REF: 262144, _REPLACEMENT_REF: 131072},
+        {_REPLACEMENT_REF: 131072, _SUPER_REF: 1048576, _ULTRA_REF: 262144},
+    ],
+)
+def test_model_context_overrides_explicit_replacement_wins_over_conflicting_retired(
+    overrides: dict[str, int],
+) -> None:
+    settings = Settings.model_validate(
+        {"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)}
+    )
+
+    assert settings.model_context_overrides == {_REPLACEMENT_REF: 131072}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {_SUPER_REF: None, _ULTRA_REF: 262144},
+        {_ULTRA_REF: 262144, _SUPER_REF: None},
+        {_SUPER_REF: None},
+    ],
+)
+def test_model_context_overrides_reject_null_values_on_retired_keys(
+    overrides: dict[str, int | None],
+) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {_SUPER_REF: 0, _ULTRA_REF: 262144, _REPLACEMENT_REF: 131072},
+        {_ULTRA_REF: 262144, _SUPER_REF: 0, _REPLACEMENT_REF: 131072},
+        {_SUPER_REF: 0, _REPLACEMENT_REF: 131072},
+        {_SUPER_REF: None, _REPLACEMENT_REF: 131072},
+        {_SUPER_REF: True, _REPLACEMENT_REF: 131072},
+    ],
+)
+def test_model_context_overrides_reject_invalid_retired_values_despite_replacement(
+    overrides: dict[str, int | bool | None],
+) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
+
+
+def test_model_context_overrides_agreeing_retired_limits_migrate_once() -> None:
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {_SUPER_REF: 262144, _ULTRA_REF: 262144}
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {_REPLACEMENT_REF: 262144}
+
+
+def test_model_context_overrides_padded_replacement_wins_over_retired_key() -> None:
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {_SUPER_REF: 1048576, f"{_REPLACEMENT_REF} ": 262144}
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {f"{_REPLACEMENT_REF} ": 262144}

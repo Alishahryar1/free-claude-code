@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from free_claude_code.application.model_catalog import (
     ModelCatalog,
     context_window_for_client,
+    context_window_source,
+    max_output_tokens_for_client,
     read_model_catalog,
 )
 from free_claude_code.application.ports import ModelCatalogPort
@@ -81,11 +83,17 @@ class ModelResponse(BaseModel):
     context_window_tokens: int | None = Field(
         default=None, serialization_alias="contextWindow"
     )
-    context_window_source: Literal["provider", "default"] | None = Field(
+    context_window_source: Literal["provider", "default", "override"] | None = Field(
         default=None, serialization_alias="contextWindowSource"
     )
     max_output_tokens: int | None = Field(
         default=None, serialization_alias="maxCompletionTokens"
+    )
+    reported_max_output_tokens: int | None = Field(
+        default=None, serialization_alias="reportedMaxCompletionTokens"
+    )
+    reported_context_window_tokens: int | None = Field(
+        default=None, serialization_alias="reportedContextWindow"
     )
     reasoning_efforts: tuple[str, ...] | None = Field(
         default=None, serialization_alias="reasoningEfforts"
@@ -222,6 +230,7 @@ def _build_direct_models_response(
         if model.wire_slug == catalog.default_model_id:
             default_model_id = model_id
         allows_reasoning = model.supports_reasoning is not False
+        client_output = max_output_tokens_for_client(model)
         models.append(
             ModelResponse(
                 id=model_id,
@@ -235,11 +244,18 @@ def _build_direct_models_response(
                 supports_reasoning=model.supports_reasoning,
                 input_modalities=_serialize_input_modalities(model.input_modalities),
                 context_window_tokens=context_window_for_client(model),
-                context_window_source="provider"
-                if model.context_window_tokens is not None
-                and model.context_window_tokens > 0
-                else "default",
-                max_output_tokens=model.max_output_tokens,
+                context_window_source=context_window_source(model),
+                max_output_tokens=client_output,
+                reported_max_output_tokens=(
+                    model.max_output_tokens
+                    if model.max_output_tokens != client_output
+                    else None
+                ),
+                reported_context_window_tokens=(
+                    model.provider_context_window_tokens
+                    if model.context_window_overridden
+                    else None
+                ),
                 supports_reasoning_effort=(
                     allows_reasoning if view is ModelCatalogView.RESPONSES else None
                 ),
