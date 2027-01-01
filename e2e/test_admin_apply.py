@@ -462,3 +462,71 @@ def test_restart_to_another_local_origin_keeps_the_warning(
     assert "new-key" not in page.url
     assert_page_loaded(page.reload())
     expect(page.locator("#messageArea")).to_have_text("")
+
+
+@pytest.mark.parametrize("action", ["stay", "leave", "wrong-instance"])
+def test_provider_restart_navigation_with_unsaved_settings(
+    page: Page, admin_base_url: str, action: str
+) -> None:
+    origin = admin_base_url.replace("127.0.0.1", "localhost")
+    target = f"{admin_base_url}/admin"
+    _ = page.route(
+        "**/admin/api/config/apply",
+        lambda route: route.fulfill(
+            json={
+                "applied": True,
+                "restart": {
+                    "required": True,
+                    "automatic": True,
+                    "admin_url": target,
+                    "fields": ["OPENAI_PROXY"],
+                    "instance_id": "old-server",
+                },
+            }
+        ),
+        times=1,
+    )
+
+    def status_result(route: Route) -> None:
+        mismatch = action == "wrong-instance" and route.request.url.startswith(
+            origin + "/"
+        )
+        route.fulfill(
+            headers={"Access-Control-Allow-Origin": origin},
+            json={
+                "status": "running",
+                "instance_id": "other" if mismatch else "new-server",
+            },
+        )
+
+    _ = page.route("**/admin/api/status", status_result)
+    assert_page_loaded(page.goto(f"{origin}/admin"))
+    concurrency = page.locator("#field-PROVIDER_MAX_CONCURRENCY")
+    concurrency.fill("27")
+    dialog = open_provider(page, "openai")
+    dialog.locator("#field-OPENAI_PROXY").fill("http://localhost:8080")
+    with page.expect_event("dialog") as warning:
+        page.locator("#saveProvider").click()
+    assert warning.value.type == "beforeunload"
+    if action == "leave":
+        warning.value.accept()
+        page.wait_for_url(target)
+        return
+    warning.value.dismiss()
+    expect(page).to_have_url(f"{origin}/admin")
+    if action == "wrong-instance":
+        expect(page.locator("#messageArea")).to_contain_text(
+            "not available at this address"
+        )
+        expect(page.locator("#applyButton")).to_have_text("Reconnect")
+        expect(page.locator("#view-providers")).to_have_attribute("inert", "")
+        expect(concurrency).to_have_value("27")
+        return
+    expect(page.locator("#applyButton")).to_have_text("Apply")
+    expect(concurrency).to_have_value("27")
+    concurrency.fill("28")
+    with page.expect_response("**/admin/api/config/apply") as saved:
+        page.locator("#applyButton").click()
+    assert response_object(saved.value)["applied"] is True
+    expect(page.locator("#dirtyState")).to_have_text("No changes")
+    expect(concurrency).to_have_value("28")

@@ -1500,7 +1500,7 @@ async function waitForRestart(restart, target) {
       if (response.ok) {
         const status = await response.json();
         if (status.status === "running" && typeof status.instance_id === "string"
-          && status.instance_id !== restart.instance_id) return;
+          && status.instance_id !== restart.instance_id) return status.instance_id;
       }
     } catch {
       // Closing listeners and unfinished startup are expected during a restart.
@@ -1528,12 +1528,17 @@ async function reconnectAfterRestart() {
   setApplying(true, providersOnly);
   showMessage(["Applied. Reconnecting to the server…", ...warnings].join("\n"), warnings.length ? "warn" : "ok");
   try {
-    await waitForRestart(restart, target);
+    const instanceId = await waitForRestart(restart, target);
     if (target.origin !== window.location.origin) {
       // Carry only the safe warning text across an address change, never edits.
       target.hash = new URLSearchParams({ "fcc-applied": JSON.stringify(warnings), ...(providerId ? { "fcc-provider": providerId, "fcc-checks": JSON.stringify(checks) } : {}) }).toString();
       window.location.replace(target.href);
-      return;
+      if (!providersOnly || !Object.keys(changedValues()).length) return;
+      // Stay can cancel the navigation. Only resume edits on the same restarted server.
+      const current = await api("/admin/api/status", { credentials: "omit", signal: AbortSignal.timeout(1500) });
+      if (current.status !== "running" || current.instance_id !== instanceId) {
+        throw new Error("The restarted server is not available at this address.");
+      }
     }
     await load({ providersOnly });
     state.restart = null;
