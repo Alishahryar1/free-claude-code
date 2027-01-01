@@ -136,6 +136,13 @@ def parse_model_context_overrides(value: object) -> object:
             stripped = model_ref.strip()
             replacement = replace_retired_model_ref(model_ref)
             if replacement != model_ref:
+                # A retired entry can be discarded before Pydantic sees it, so its
+                # count is still checked here.
+                if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+                    raise ValueError(
+                        "MODEL_CONTEXT_OVERRIDES: retired model reference "
+                        f"{model_ref!r} must map to a positive integer token count."
+                    )
                 if replacement in migrated:
                     if migrated[replacement] != count:
                         conflicting_migrated.add(replacement)

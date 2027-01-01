@@ -951,6 +951,23 @@ def test_model_context_overrides_reject_null_values_on_retired_keys(
         _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {_SUPER_REF: 0, _ULTRA_REF: 262144, _REPLACEMENT_REF: 131072},
+        {_ULTRA_REF: 262144, _SUPER_REF: 0, _REPLACEMENT_REF: 131072},
+        {_SUPER_REF: 0, _REPLACEMENT_REF: 131072},
+        {_SUPER_REF: None, _REPLACEMENT_REF: 131072},
+        {_SUPER_REF: True, _REPLACEMENT_REF: 131072},
+    ],
+)
+def test_model_context_overrides_reject_invalid_retired_values_despite_replacement(
+    overrides: dict[str, int | bool | None],
+) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
+
+
 def test_model_context_overrides_agreeing_retired_limits_migrate_once() -> None:
     settings = Settings.model_validate(
         {
