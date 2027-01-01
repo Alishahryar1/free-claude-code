@@ -31,6 +31,7 @@ def _settings(
     model_opus: str | None = "open_router/anthropic/claude-opus",
     model_haiku: str | None = "deepseek/deepseek-chat",
     model_fallbacks: tuple[ModelFallback, ...] | None = None,
+    model_context_overrides: str | None = None,
     custom_providers: tuple[CustomProviderDefinition, ...] = (),
 ) -> Settings:
     return settings_from_env(
@@ -41,6 +42,7 @@ def _settings(
             "MODEL_SONNET": None,
             "MODEL_HAIKU": model_haiku,
             "MODEL_FALLBACKS": model_fallbacks,
+            "MODEL_CONTEXT_OVERRIDES": model_context_overrides,
             "PROXY_AUTH_ENABLED": False,
             "ANTHROPIC_AUTH_TOKEN": "freecc",
             "DEEPSEEK_API_KEY": "deepseek-key",
@@ -697,6 +699,30 @@ def test_unknown_model_view_is_rejected() -> None:
     response = TestClient(create_test_app(_settings())).get("/v1/models?view=other")
 
     assert response.status_code == 422
+
+
+def test_context_window_override_is_reported_and_survives_catalog_round_trip() -> None:
+    from free_claude_code.application.model_catalog import read_model_catalog
+    from free_claude_code.cli.launchers.catalog_http import model_catalog_from_response
+
+    ref = "deepseek/deepseek-chat"
+    app = create_test_app(
+        _settings(
+            model_opus=None,
+            model_context_overrides=json.dumps({ref: 1048576}),
+        )
+    )
+    provider_manager_for_app(app).cache_model_infos(
+        "deepseek", {ProviderModelInfo("deepseek-chat", context_window_tokens=8000)}
+    )
+    expected = read_model_catalog(app_services(app).requests)
+    body = response_object(TestClient(app).get("/v1/models?view=messages"))
+    rows = {object_payload(row)["id"]: row for row in array_payload(body["data"])}
+
+    row = object_payload(rows[ref])
+    assert row["contextWindow"] == 1048576
+    assert row["contextWindowSource"] == "override"
+    assert model_catalog_from_response(body) == expected
 
 
 @pytest.mark.parametrize("view", ["messages", "responses"])

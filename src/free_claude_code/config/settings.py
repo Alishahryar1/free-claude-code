@@ -1,9 +1,10 @@
 """Pure, validated application settings schema."""
 
+import json
 from collections.abc import Iterator, Mapping
 from functools import cache
 from types import MappingProxyType
-from typing import Annotated, override
+from typing import Annotated, cast, override
 
 from pydantic import (
     AfterValidator,
@@ -96,6 +97,33 @@ type _FrozenMapping[T] = Annotated[
     Mapping[str, T],
     AfterValidator(_ReadOnlyMapping),
     WrapSerializer(_serialize_mapping),
+]
+
+
+def parse_model_context_overrides(value: object) -> object:
+    """Decode a JSON object of model references to context-window token counts."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value.strip() == "":
+            return None
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise ValueError(
+                "MODEL_CONTEXT_OVERRIDES must contain a valid JSON object."
+            ) from None
+    if isinstance(value, Mapping):
+        mapping = cast(Mapping[object, object], value)
+        if len(mapping) == 0:
+            return None
+        return dict(mapping)
+    return value
+
+
+type ModelContextOverrides = Annotated[
+    _FrozenMapping[Annotated[int, Field(strict=True, gt=0)]] | None,
+    BeforeValidator(parse_model_context_overrides),
 ]
 
 
@@ -254,6 +282,13 @@ class Settings(BaseModel):
                             f"{ref.api_key_number}, but only {len(keys)} keys are "
                             "configured. Update the fallback selection first."
                         )
+        if self.model_context_overrides is not None:
+            for model_ref in self.model_context_overrides:
+                provider_id = model_ref.partition("/")[0]
+                if provider_id not in self.provider_ids:
+                    raise ValueError(
+                        "MODEL_CONTEXT_OVERRIDES: Invalid provider in model reference"
+                    )
         return self
 
     # ==================== Messaging Platform Selection ====================
@@ -293,6 +328,10 @@ class Settings(BaseModel):
     model_fallbacks: ModelFallbacks = Field(
         default=None,
         validation_alias="MODEL_FALLBACKS",
+    )
+    model_context_overrides: ModelContextOverrides = Field(
+        default=None,
+        validation_alias="MODEL_CONTEXT_OVERRIDES",
     )
 
     # ==================== Provider Rate Limiting ====================
@@ -523,6 +562,23 @@ class Settings(BaseModel):
         if v is None:
             return None
         return _validate_model_ref(v)
+
+    @field_validator("model_context_overrides")
+    @classmethod
+    def validate_model_context_overrides(
+        cls, value: Mapping[str, int] | None
+    ) -> Mapping[str, int] | None:
+        if value is None:
+            return None
+        for model_ref in value:
+            try:
+                _ = _validate_model_ref(model_ref)
+            except ValueError as exc:
+                raise ValueError(
+                    "MODEL_CONTEXT_OVERRIDES: invalid model reference "
+                    f"{model_ref!r}: {exc}"
+                ) from None
+        return value
 
     @field_validator("model_fallbacks")
     @classmethod

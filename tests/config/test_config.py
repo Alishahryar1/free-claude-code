@@ -794,3 +794,36 @@ def test_settings_defaults_do_not_contain_empty_enum_strings() -> None:
     for _name, value in fields:
         if isinstance(value, StrEnum):
             assert value != ""
+
+
+def test_model_context_overrides_parse_json_object_and_normalize_empty() -> None:
+    ref = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    snapshot = compose_settings_snapshot(
+        {}, {"MODEL_CONTEXT_OVERRIDES": json.dumps({ref: 1048576})}
+    )
+
+    assert snapshot.settings.model_context_overrides == {ref: 1048576}
+    assert snapshot.sources["MODEL_CONTEXT_OVERRIDES"] is ConfigSource.PROCESS
+    empty_values: tuple[object, ...] = (None, "", "   ", "{}", {})
+    for value in empty_values:
+        settings = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": value})
+        assert settings.model_context_overrides is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{not json",
+        '["nvidia_nim/nvidia/model"]',
+        '{"nvidia_nim/nvidia/model": 0}',
+        '{"nvidia_nim/nvidia/model": -1}',
+        '{"nvidia_nim/nvidia/model": 1.5}',
+        '{"nvidia_nim/nvidia/model": "1024"}',
+        '{"nvidia_nim/nvidia/model": true}',
+        '{"missing-provider": 1024}',
+        '{"unknown_provider/model": 1024}',
+    ],
+)
+def test_model_context_overrides_reject_invalid_values(value: str) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": value})

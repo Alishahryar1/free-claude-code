@@ -127,6 +127,17 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         ),
     ),
     ConfigFieldSpec(
+        "MODEL_CONTEXT_OVERRIDES",
+        "Context Window Overrides",
+        "models",
+        "textarea",
+        description=(
+            "JSON object mapping provider/model references to context-window token "
+            "counts when a provider reports no limit or its reported limit is not "
+            'the one to use. Example: {"nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b": 1048576}'
+        ),
+    ),
+    ConfigFieldSpec(
         "REASONING_POLICY",
         "Default Effort",
         "models",

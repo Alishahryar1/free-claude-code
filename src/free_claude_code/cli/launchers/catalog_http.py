@@ -97,6 +97,7 @@ def _catalog_candidates(
                     if item.get("contextWindowSource") == "default"
                     else _optional_positive_int(item.get("contextWindow"))
                 ),
+                context_window_overridden=item.get("contextWindowSource") == "override",
                 max_output_tokens=_optional_positive_int(
                     item.get("maxCompletionTokens")
                 ),

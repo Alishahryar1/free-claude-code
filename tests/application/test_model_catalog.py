@@ -169,3 +169,54 @@ def test_catalog_wire_slug_falls_back_when_the_catalog_omits_the_ref() -> None:
 def test_catalog_wire_slug_passes_through_an_unset_model() -> None:
     assert catalog_wire_slug_for_ref((), None) is None
     assert catalog_wire_slug_for_ref((), "") == ""
+
+
+def test_context_window_override_wins_over_provider_and_default_limits() -> None:
+    from free_claude_code.application.model_catalog import (
+        context_window_for_client,
+        context_window_source,
+    )
+
+    nvidia_ref = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    settings = Settings(
+        model=nvidia_ref,
+        model_context_overrides={nvidia_ref: 1048576, "open_router/Zulu": 131072},
+    )
+    infos = (
+        ProviderModelInfo(nvidia_ref),
+        ProviderModelInfo("open_router/Zulu", context_window_tokens=32000),
+        ProviderModelInfo("open_router/other", context_window_tokens=65536),
+    )
+    catalog = read_model_catalog(ModelCatalogSnapshot(settings, infos))
+    models = {model.provider_model_ref: model for model in catalog.models}
+
+    nvidia = models[nvidia_ref]
+    assert nvidia.context_window_tokens == 1048576
+    assert context_window_for_client(nvidia) == 1048576
+    assert context_window_source(nvidia) == "override"
+
+    zulu = models["open_router/Zulu"]
+    assert zulu.context_window_tokens == 131072
+    assert context_window_for_client(zulu) == 131072
+    assert context_window_source(zulu) == "override"
+
+    other = models["open_router/other"]
+    assert other.context_window_tokens == 65536
+    assert other.context_window_overridden is False
+    assert context_window_source(other) == "provider"
+
+
+def test_context_window_without_override_keeps_default_and_provider_sources() -> None:
+    from free_claude_code.application.model_catalog import (
+        context_window_for_client,
+        context_window_source,
+    )
+
+    settings = Settings(model="open_router/unknown")
+    catalog = read_model_catalog(ModelCatalogSnapshot(settings, ()))
+    model = catalog.models[0]
+
+    assert model.context_window_tokens is None
+    assert model.context_window_overridden is False
+    assert context_window_for_client(model) == 200000
+    assert context_window_source(model) == "default"

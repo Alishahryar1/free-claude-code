@@ -1,6 +1,8 @@
 """Admin config value state and API response assembly."""
 
 import json
+from collections.abc import Mapping
+from typing import cast
 
 from free_claude_code.config.api_keys import encode_api_keys, normalize_api_keys
 from free_claude_code.config.custom_providers import REASONING_FORMATS
@@ -45,6 +47,13 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
                 separators=(",", ":"),
             )
             if len(value) > 0
+            else None
+        )
+    if key == "MODEL_CONTEXT_OVERRIDES" and isinstance(value, Mapping):
+        overrides = cast(Mapping[object, object], value)
+        return (
+            json.dumps(dict(overrides), ensure_ascii=False, separators=(",", ":"))
+            if len(overrides) > 0
             else None
         )
     if isinstance(value, bool):

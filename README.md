@@ -367,6 +367,8 @@ Choose a model, effort, and API key number in the bottom row, then click **+**. 
 
 **Inherit** keeps the original request's resolved reasoning setting. **From client** uses the effort or token budget sent by your coding agent, bypassing the global or tier setting. You can select the same model with another key number.
 
+When a provider's model list reports no context limit, FCC falls back to 200,000 tokens for client-side context windows. Set **Context Window Overrides** in **Admin UI → Model Config** (or `MODEL_CONTEXT_OVERRIDES` in `~/.fcc/.env`) to a JSON object mapping `provider/model` references to token counts, for example `{"nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b": 1048576}`. Overrides apply to every client and take precedence over provider-reported limits.
+
 </details>
 
 <details>

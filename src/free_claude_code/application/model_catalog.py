@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from free_claude_code.config.constants import DEFAULT_MODEL_CONTEXT_TOKENS
 from free_claude_code.config.model_refs import (
@@ -30,6 +30,7 @@ class CatalogModel:
     supports_reasoning: bool | None
     input_modalities: frozenset[ModelInputModality] | None = None
     context_window_tokens: int | None = None
+    context_window_overridden: bool = False
     max_output_tokens: int | None = None
 
 
@@ -41,12 +42,23 @@ class ModelCatalog:
     default_model_id: str
 
 
+type ContextWindowSource = Literal["provider", "default", "override"]
+
+
 def context_window_for_client(model: CatalogModel) -> int:
     """Resolve client capacity without changing reported provider metadata."""
     context = model.context_window_tokens
     return (
         context if context is not None and context > 0 else DEFAULT_MODEL_CONTEXT_TOKENS
     )
+
+
+def context_window_source(model: CatalogModel) -> ContextWindowSource:
+    """Identify where a catalog model's client context window came from."""
+    if model.context_window_overridden:
+        return "override"
+    context = model.context_window_tokens
+    return "provider" if context is not None and context > 0 else "default"
 
 
 def model_order_key(provider_model_ref: str) -> tuple[str, str, str, str]:
@@ -67,14 +79,22 @@ def read_model_catalog(
     for info in runtime.cached_prefixed_model_infos():
         if info.model_id not in models:
             models[info.model_id] = _catalog_model(info.model_id, info)
+    overrides = settings.model_context_overrides
     for ref, model in tuple(models.items()):
         provider_id, model_id = split_provider_model_ref(ref)
         if (definition := settings.custom_provider(provider_id)) is not None:
-            models[ref] = replace(
+            model = replace(
                 model,
                 display_name=f"{definition.display_name}/{model_id}"
                 + (" (no thinking)" if model.supports_reasoning is False else ""),
             )
+        if overrides is not None and (override := overrides.get(ref)) is not None:
+            model = replace(
+                model,
+                context_window_tokens=override,
+                context_window_overridden=True,
+            )
+        models[ref] = model
 
     def order(model: CatalogModel) -> tuple[str, str, str, str, str]:
         provider_id, model_id = split_provider_model_ref(model.provider_model_ref)

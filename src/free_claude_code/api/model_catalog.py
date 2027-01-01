@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from free_claude_code.application.model_catalog import (
     ModelCatalog,
     context_window_for_client,
+    context_window_source,
     read_model_catalog,
 )
 from free_claude_code.application.ports import ModelCatalogPort
@@ -81,7 +82,7 @@ class ModelResponse(BaseModel):
     context_window_tokens: int | None = Field(
         default=None, serialization_alias="contextWindow"
     )
-    context_window_source: Literal["provider", "default"] | None = Field(
+    context_window_source: Literal["provider", "default", "override"] | None = Field(
         default=None, serialization_alias="contextWindowSource"
     )
     max_output_tokens: int | None = Field(
@@ -235,10 +236,7 @@ def _build_direct_models_response(
                 supports_reasoning=model.supports_reasoning,
                 input_modalities=_serialize_input_modalities(model.input_modalities),
                 context_window_tokens=context_window_for_client(model),
-                context_window_source="provider"
-                if model.context_window_tokens is not None
-                and model.context_window_tokens > 0
-                else "default",
+                context_window_source=context_window_source(model),
                 max_output_tokens=model.max_output_tokens,
                 supports_reasoning_effort=(
                     allows_reasoning if view is ModelCatalogView.RESPONSES else None
