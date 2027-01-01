@@ -97,6 +97,8 @@ ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
 OPPER_DEFAULT_BASE = "https://api.opper.ai/v3/compat"
+# Arka API by BuildItOmi, OpenAI-compatible Chat Completions.
+ARKA_DEFAULT_BASE = "https://api.builditomi.com/v1"
 # Agnes AI OpenAI-compatible Chat Completions API.
 AGNES_DEFAULT_BASE = "https://apihub.agnes-ai.com/v1"
 # ZenMux OpenAI-compatible Chat Completions gateway.
@@ -785,6 +787,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://platform.opper.ai/",
         default_base_url=OPPER_DEFAULT_BASE,
         proxy_env="OPPER_PROXY",
+    ),
+    "arka": ProviderDescriptor(
+        provider_id="arka",
+        display_name="Arka API",
+        website_url="https://arka.builditomi.com/",
+        logo_filename="arka.png",
+        credential_env="ARKA_API_KEY",
+        credential_url="https://arka.builditomi.com/keys",
+        default_base_url=ARKA_DEFAULT_BASE,
+        proxy_env="ARKA_PROXY",
     ),
     "ollama_cloud": ProviderDescriptor(
         provider_id="ollama_cloud",

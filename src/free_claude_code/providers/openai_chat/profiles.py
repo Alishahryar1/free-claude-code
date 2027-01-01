@@ -799,6 +799,20 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         model_listing=OpenAIModelListing(path="/models"),
     ),
+    "arka": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "ARKA",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(
+            _ALL_EFFORTS, disabled_value="none", enabled_value="medium"
+        ),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            input_modalities_path=("input_modalities",),
+        ),
+    ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "OLLAMA_CLOUD",

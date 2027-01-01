@@ -231,6 +231,13 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "tool-capable models across its EU-hosted model pools."
         ),
     },
+    "ARKA_API_KEY": {
+        "label": "Arka API Keys",
+        "description": (
+            "Arka API key for BuildItOmi's own model, with reasoning, tools "
+            "and image input."
+        ),
+    },
     "SCW_SECRET_KEY": {
         "label": "Scaleway API Keys",
         "description": (

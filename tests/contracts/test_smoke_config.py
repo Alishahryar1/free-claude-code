@@ -653,6 +653,23 @@ def test_opper_provider_smoke_uses_documented_agent_model(
     assert models[0].source == "provider_default"
 
 
+def test_arka_provider_smoke_uses_documented_agent_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_ARKA", raising=False)
+    config = _smoke_config(
+        settings=_settings(
+            ARKA_API_KEY="arka-key",
+        )
+    )
+
+    models = config.provider_smoke_models()
+
+    assert [model.provider for model in models] == ["arka"]
+    assert models[0].full_model == "arka/arka-1.3-max"
+    assert models[0].source == "provider_default"
+
+
 def test_featherless_provider_smoke_uses_documented_agent_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
