@@ -28,7 +28,7 @@ from .constants import (
     PROVIDER_MAX_ATTEMPTS_DEFAULT,
 )
 from .custom_providers import CustomProviderDefinition, decode_custom_providers
-from .model_refs import ModelFallback, ModelFallbacks
+from .model_refs import ModelFallback, ModelFallbacks, replace_retired_model_ref
 from .provider_catalog import (
     PROVIDER_CATALOG,
     SUPPORTED_PROVIDER_IDS,
@@ -113,11 +113,27 @@ def parse_model_context_overrides(value: object) -> object:
             raise ValueError(
                 "MODEL_CONTEXT_OVERRIDES must contain a valid JSON object."
             ) from None
+        if value is None:
+            raise ValueError(
+                "MODEL_CONTEXT_OVERRIDES must contain a valid JSON object."
+            )
     if isinstance(value, Mapping):
         mapping = cast(Mapping[object, object], value)
         if len(mapping) == 0:
             return None
-        return dict(mapping)
+        normalized: dict[object, object] = {}
+        for key, count in mapping.items():
+            if isinstance(key, str):
+                model_ref = replace_retired_model_ref(key.strip())
+                if model_ref in normalized:
+                    raise ValueError(
+                        "MODEL_CONTEXT_OVERRIDES: duplicate model reference "
+                        f"{model_ref!r}."
+                    )
+                normalized[model_ref] = count
+            else:
+                normalized[key] = count
+        return normalized
     return value
 
 

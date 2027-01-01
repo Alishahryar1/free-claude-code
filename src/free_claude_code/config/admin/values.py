@@ -52,7 +52,7 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
     if key == "MODEL_CONTEXT_OVERRIDES" and isinstance(value, Mapping):
         overrides = cast(Mapping[object, object], value)
         return (
-            json.dumps(dict(overrides), ensure_ascii=False, separators=(",", ":"))
+            json.dumps(dict(overrides), ensure_ascii=True, separators=(",", ":"))
             if len(overrides) > 0
             else None
         )

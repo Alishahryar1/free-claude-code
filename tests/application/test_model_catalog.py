@@ -220,3 +220,38 @@ def test_context_window_without_override_keeps_default_and_provider_sources() ->
     assert model.context_window_overridden is False
     assert context_window_for_client(model) == 200000
     assert context_window_source(model) == "default"
+
+
+def test_max_output_tokens_for_client_fits_the_effective_window() -> None:
+    from free_claude_code.application.model_catalog import (
+        max_output_tokens_for_client,
+    )
+
+    small_override = CatalogModel(
+        wire_slug="deepseek/deepseek-chat",
+        provider_model_ref="deepseek/deepseek-chat",
+        display_name="deepseek/deepseek-chat",
+        supports_reasoning=None,
+        context_window_tokens=4096,
+        context_window_overridden=True,
+        max_output_tokens=8192,
+    )
+    assert max_output_tokens_for_client(small_override) == 2048
+
+    fitting = CatalogModel(
+        wire_slug="deepseek/deepseek-chat",
+        provider_model_ref="deepseek/deepseek-chat",
+        display_name="deepseek/deepseek-chat",
+        supports_reasoning=None,
+        context_window_tokens=131072,
+        max_output_tokens=8192,
+    )
+    assert max_output_tokens_for_client(fitting) == 8192
+
+    unknown = CatalogModel(
+        wire_slug="deepseek/deepseek-chat",
+        provider_model_ref="deepseek/deepseek-chat",
+        display_name="deepseek/deepseek-chat",
+        supports_reasoning=None,
+    )
+    assert max_output_tokens_for_client(unknown) is None

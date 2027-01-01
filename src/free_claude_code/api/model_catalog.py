@@ -9,6 +9,7 @@ from free_claude_code.application.model_catalog import (
     ModelCatalog,
     context_window_for_client,
     context_window_source,
+    max_output_tokens_for_client,
     read_model_catalog,
 )
 from free_claude_code.application.ports import ModelCatalogPort
@@ -237,7 +238,7 @@ def _build_direct_models_response(
                 input_modalities=_serialize_input_modalities(model.input_modalities),
                 context_window_tokens=context_window_for_client(model),
                 context_window_source=context_window_source(model),
-                max_output_tokens=model.max_output_tokens,
+                max_output_tokens=max_output_tokens_for_client(model),
                 supports_reasoning_effort=(
                     allows_reasoning if view is ModelCatalogView.RESPONSES else None
                 ),

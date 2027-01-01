@@ -61,6 +61,16 @@ def context_window_source(model: CatalogModel) -> ContextWindowSource:
     return "provider" if context is not None and context > 0 else "default"
 
 
+def max_output_tokens_for_client(model: CatalogModel) -> int | None:
+    """Cap a reported output budget so it fits the client context window."""
+    if model.max_output_tokens is None:
+        return None
+    context = context_window_for_client(model)
+    if model.max_output_tokens < context:
+        return model.max_output_tokens
+    return max(1, context // 2)
+
+
 def model_order_key(provider_model_ref: str) -> tuple[str, str, str, str]:
     provider, model = split_provider_model_ref(provider_model_ref)
     return provider.casefold(), model.casefold(), provider, model

@@ -827,3 +827,36 @@ def test_model_context_overrides_parse_json_object_and_normalize_empty() -> None
 def test_model_context_overrides_reject_invalid_values(value: str) -> None:
     with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
         _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": value})
+
+
+def test_model_context_overrides_reject_json_null_text() -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": "null"})
+
+
+def test_model_context_overrides_strip_whitespace_and_migrate_retired_refs() -> None:
+    retired = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    replacement = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {" deepseek/deepseek-chat ": 8192, retired: 1048576}
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {
+        "deepseek/deepseek-chat": 8192,
+        replacement: 1048576,
+    }
+
+
+def test_model_context_overrides_reject_colliding_normalized_keys() -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate(
+            {
+                "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                    {"deepseek/deepseek-chat": 8192, " deepseek/deepseek-chat": 4096}
+                )
+            }
+        )

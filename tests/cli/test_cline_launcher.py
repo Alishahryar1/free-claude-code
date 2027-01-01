@@ -128,6 +128,33 @@ def test_cline_config_uses_responses_and_only_known_metadata() -> None:
     assert "proxy-token" not in repr(config)
 
 
+def test_cline_config_caps_output_tokens_to_override_window() -> None:
+    config = build_cline_config(
+        (
+            CatalogModel(
+                wire_slug="deepseek/deepseek-chat",
+                provider_model_ref="deepseek/deepseek-chat",
+                display_name="Small override",
+                supports_reasoning=None,
+                context_window_tokens=4096,
+                context_window_overridden=True,
+                max_output_tokens=8192,
+            ),
+        ),
+        default_model_id="deepseek/deepseek-chat",
+        proxy_root_url="http://127.0.0.1:9191/",
+        auth_token="proxy-token",
+        launch_id="launch-a",
+        now=datetime(2026, 8, 15, 12, 30, tzinfo=UTC),
+    )
+
+    providers = object_payload(object_payload(config.models)["providers"])
+    provider = object_payload(providers["openai-native"])
+    entry = object_payload(object_payload(provider["models"])["deepseek/deepseek-chat"])
+    assert entry["contextWindow"] == 4096
+    assert entry["maxTokens"] == 2048
+
+
 def test_cline_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
         _ = build_cline_config(

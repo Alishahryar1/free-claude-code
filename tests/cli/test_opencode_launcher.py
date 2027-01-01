@@ -168,6 +168,46 @@ def test_opencode_context_limits_fit_small_models_without_compaction_override(
     assert "compaction" not in config.overlay
 
 
+@pytest.mark.parametrize(
+    ("context", "overridden", "output", "expected_limits"),
+    [
+        (1048576, True, None, {"context": 1048576, "output": 32768}),
+        (4096, True, None, {"context": 4096, "output": 1024}),
+        (4096, True, 8192, {"context": 4096, "output": 2048}),
+    ],
+)
+def test_opencode_context_override_keeps_output_budget_within_window(
+    context: int,
+    overridden: bool,
+    output: int | None,
+    expected_limits: dict[str, int],
+) -> None:
+    config = build_opencode_config(
+        (
+            CatalogModel(
+                wire_slug="test/model",
+                provider_model_ref="test/model",
+                display_name="Test model",
+                supports_reasoning=None,
+                context_window_tokens=context,
+                context_window_overridden=overridden,
+                max_output_tokens=output,
+            ),
+        ),
+        default_model_id="test/model",
+        proxy_root_url="http://127.0.0.1:8182",
+    )
+    provider = config.file["providers"]
+    assert isinstance(provider, dict)
+    fcc = provider["free-claude-code"]
+    assert isinstance(fcc, dict)
+    models = fcc["models"]
+    assert isinstance(models, dict)
+    model = models["test/model"]
+    assert isinstance(model, dict)
+    assert model.get("limit") == expected_limits
+
+
 def test_opencode_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
         _ = build_opencode_config(

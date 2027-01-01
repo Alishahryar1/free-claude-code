@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from free_claude_code.application.model_catalog import (
     CatalogModel,
     context_window_for_client,
+    max_output_tokens_for_client,
 )
 from free_claude_code.config.server_urls import proxy_v1_url
 from free_claude_code.core.json_types import JsonObject
@@ -121,6 +122,7 @@ def _model_entry(model: CatalogModel) -> JsonObject:
             }
         )
     entry["contextWindow"] = context_window_for_client(model)
-    if model.max_output_tokens is not None:
-        entry["maxTokens"] = model.max_output_tokens
+    output = max_output_tokens_for_client(model)
+    if output is not None:
+        entry["maxTokens"] = output
     return entry
