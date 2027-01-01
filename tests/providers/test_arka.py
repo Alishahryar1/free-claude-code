@@ -109,6 +109,26 @@ def test_reasoning_maps_efforts_onto_documented_vocabulary(
     assert body["reasoning_effort"] == expected
 
 
+@pytest.mark.parametrize(
+    ("thinking", "reasoning", "expected"),
+    (
+        (True, ReasoningPolicy.off(), "none"),
+        (False, ReasoningPolicy.on(), "medium"),
+    ),
+)
+def test_reasoning_override_replaces_native_thinking_flag(
+    arka_provider: OpenAIChatProvider,
+    thinking: bool,
+    reasoning: ReasoningPolicy,
+    expected: str,
+) -> None:
+    body: JsonObject = {"extra_body": {"thinking": thinking, "top_k": 20}}
+
+    arka_provider.profile.apply_reasoning_to_body(body, reasoning)
+
+    assert body == {"extra_body": {"top_k": 20}, "reasoning_effort": expected}
+
+
 @pytest.mark.asyncio
 async def test_model_catalog_reads_ids_and_input_modalities() -> None:
     provider = profiled_provider(
