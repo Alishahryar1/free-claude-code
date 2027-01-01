@@ -255,3 +255,38 @@ def test_max_output_tokens_for_client_fits_the_effective_window() -> None:
         supports_reasoning=None,
     )
     assert max_output_tokens_for_client(unknown) is None
+
+    unreported_context = CatalogModel(
+        wire_slug="deepseek/deepseek-chat",
+        provider_model_ref="deepseek/deepseek-chat",
+        display_name="deepseek/deepseek-chat",
+        supports_reasoning=None,
+        max_output_tokens=200000,
+    )
+    assert max_output_tokens_for_client(unreported_context) == 200000
+
+
+def test_context_overrides_match_exact_model_ids_before_stripping_whitespace() -> None:
+    from free_claude_code.application.model_catalog import read_model_catalog
+
+    settings = Settings(
+        model="open_router/vendor/vision ",
+        model_context_overrides={
+            "open_router/vendor/vision ": 4096,
+            " deepseek/deepseek-chat ": 8192,
+        },
+    )
+    infos = (
+        ProviderModelInfo("open_router/vendor/vision "),
+        ProviderModelInfo("open_router/vendor/vision"),
+        ProviderModelInfo("deepseek/deepseek-chat"),
+    )
+    catalog = read_model_catalog(ModelCatalogSnapshot(settings, infos))
+    models = {model.provider_model_ref: model for model in catalog.models}
+
+    assert models["open_router/vendor/vision "].context_window_tokens == 4096
+    assert models["open_router/vendor/vision "].context_window_overridden is True
+    assert models["open_router/vendor/vision"].context_window_tokens is None
+    assert models["open_router/vendor/vision"].context_window_overridden is False
+    assert models["deepseek/deepseek-chat"].context_window_tokens == 8192
+    assert models["deepseek/deepseek-chat"].context_window_overridden is True

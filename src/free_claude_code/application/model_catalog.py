@@ -32,6 +32,7 @@ class CatalogModel:
     context_window_tokens: int | None = None
     context_window_overridden: bool = False
     max_output_tokens: int | None = None
+    provider_context_window_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,10 +63,13 @@ def context_window_source(model: CatalogModel) -> ContextWindowSource:
 
 
 def max_output_tokens_for_client(model: CatalogModel) -> int | None:
-    """Cap a reported output budget so it fits the client context window."""
+    """Cap a reported output budget so it fits a known client context window."""
     if model.max_output_tokens is None:
         return None
-    context = context_window_for_client(model)
+    context = model.context_window_tokens
+    if context is None or context <= 0:
+        # Only the default estimate is known; keep the reported limit as before.
+        return model.max_output_tokens
     if model.max_output_tokens < context:
         return model.max_output_tokens
     return max(1, context // 2)
@@ -90,6 +94,13 @@ def read_model_catalog(
         if info.model_id not in models:
             models[info.model_id] = _catalog_model(info.model_id, info)
     overrides = settings.model_context_overrides
+    exact_refs = set(models)
+    normalized_overrides: dict[str, int] = {}
+    if overrides is not None:
+        for key, value in overrides.items():
+            stripped = key.strip()
+            if key not in exact_refs and stripped not in normalized_overrides:
+                normalized_overrides[stripped] = value
     for ref, model in tuple(models.items()):
         provider_id, model_id = split_provider_model_ref(ref)
         if (definition := settings.custom_provider(provider_id)) is not None:
@@ -98,7 +109,10 @@ def read_model_catalog(
                 display_name=f"{definition.display_name}/{model_id}"
                 + (" (no thinking)" if model.supports_reasoning is False else ""),
             )
-        if overrides is not None and (override := overrides.get(ref)) is not None:
+        override = overrides.get(ref) if overrides is not None else None
+        if override is None:
+            override = normalized_overrides.get(ref)
+        if override is not None:
             model = replace(
                 model,
                 context_window_tokens=override,
@@ -140,6 +154,7 @@ def _catalog_model(ref: str, info: ProviderModelInfo | None) -> CatalogModel:
         input_modalities=info.input_modalities,
         context_window_tokens=info.context_window_tokens,
         max_output_tokens=info.max_output_tokens,
+        provider_context_window_tokens=info.context_window_tokens,
     )
 
 

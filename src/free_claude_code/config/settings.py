@@ -122,17 +122,29 @@ def parse_model_context_overrides(value: object) -> object:
         if len(mapping) == 0:
             return None
         normalized: dict[object, object] = {}
+        migrated: dict[str, object] = {}
         for key, count in mapping.items():
-            if isinstance(key, str):
-                model_ref = replace_retired_model_ref(key.strip())
-                if model_ref in normalized:
-                    raise ValueError(
-                        "MODEL_CONTEXT_OVERRIDES: duplicate model reference "
-                        f"{model_ref!r}."
-                    )
-                normalized[model_ref] = count
-            else:
+            if not isinstance(key, str):
                 normalized[key] = count
+                continue
+            provider, separator, model = key.partition("/")
+            model_ref = (
+                f"{provider.strip()}/{model}" if separator != "" else key.strip()
+            )
+            replacement = replace_retired_model_ref(model_ref)
+            if replacement != model_ref:
+                # An explicit replacement entry wins over a migrated retired one.
+                if replacement not in migrated:
+                    migrated[replacement] = count
+                continue
+            if model_ref in normalized:
+                raise ValueError(
+                    f"MODEL_CONTEXT_OVERRIDES: duplicate model reference {model_ref!r}."
+                )
+            normalized[model_ref] = count
+        for replacement, count in migrated.items():
+            if replacement not in normalized:
+                normalized[replacement] = count
         return normalized
     return value
 

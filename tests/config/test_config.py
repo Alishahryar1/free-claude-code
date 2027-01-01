@@ -834,7 +834,9 @@ def test_model_context_overrides_reject_json_null_text() -> None:
         _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": "null"})
 
 
-def test_model_context_overrides_strip_whitespace_and_migrate_retired_refs() -> None:
+def test_model_context_overrides_strip_provider_whitespace_and_migrate_retired_refs() -> (
+    None
+):
     retired = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
     replacement = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     settings = Settings.model_validate(
@@ -846,9 +848,21 @@ def test_model_context_overrides_strip_whitespace_and_migrate_retired_refs() -> 
     )
 
     assert settings.model_context_overrides == {
-        "deepseek/deepseek-chat": 8192,
+        "deepseek/deepseek-chat ": 8192,
         replacement: 1048576,
     }
+
+
+def test_model_context_overrides_keep_the_explicit_replacement_over_a_retired_key() -> (
+    None
+):
+    retired = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    replacement = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    settings = Settings.model_validate(
+        {"MODEL_CONTEXT_OVERRIDES": json.dumps({retired: 1048576, replacement: 262144})}
+    )
+
+    assert settings.model_context_overrides == {replacement: 262144}
 
 
 def test_model_context_overrides_reject_colliding_normalized_keys() -> None:

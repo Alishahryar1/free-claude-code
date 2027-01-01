@@ -725,6 +725,40 @@ def test_context_window_override_is_reported_and_survives_catalog_round_trip() -
     assert model_catalog_from_response(body) == expected
 
 
+def test_context_window_override_round_trip_keeps_the_reported_output_limit() -> None:
+    from free_claude_code.application.model_catalog import read_model_catalog
+    from free_claude_code.cli.launchers.catalog_http import model_catalog_from_response
+
+    ref = "deepseek/deepseek-chat"
+    app = create_test_app(
+        _settings(
+            model_opus=None,
+            model_context_overrides=json.dumps({ref: 4096}),
+        )
+    )
+    provider_manager_for_app(app).cache_model_infos(
+        "deepseek",
+        {
+            ProviderModelInfo(
+                "deepseek-chat",
+                context_window_tokens=8000,
+                max_output_tokens=8192,
+            )
+        },
+    )
+    expected = read_model_catalog(app_services(app).requests)
+    body = response_object(TestClient(app).get("/v1/models?view=messages"))
+    rows = {object_payload(row)["id"]: row for row in array_payload(body["data"])}
+
+    row = object_payload(rows[ref])
+    assert row["contextWindow"] == 4096
+    assert row["contextWindowSource"] == "override"
+    assert row["reportedContextWindow"] == 8000
+    assert row["maxCompletionTokens"] == 2048
+    assert row["reportedMaxCompletionTokens"] == 8192
+    assert model_catalog_from_response(body) == expected
+
+
 @pytest.mark.parametrize("view", ["messages", "responses"])
 def test_real_json_catalog_agrees_with_application_identity_and_known_metadata(
     view: str,

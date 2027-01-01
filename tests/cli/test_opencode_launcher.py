@@ -208,6 +208,33 @@ def test_opencode_context_override_keeps_output_budget_within_window(
     assert model.get("limit") == expected_limits
 
 
+def test_opencode_context_override_keeps_the_known_window_output_cap() -> None:
+    config = build_opencode_config(
+        (
+            CatalogModel(
+                wire_slug="test/model",
+                provider_model_ref="test/model",
+                display_name="Test model",
+                supports_reasoning=None,
+                context_window_tokens=131072,
+                context_window_overridden=True,
+                provider_context_window_tokens=262144,
+            ),
+        ),
+        default_model_id="test/model",
+        proxy_root_url="http://127.0.0.1:8182",
+    )
+    provider = config.file["providers"]
+    assert isinstance(provider, dict)
+    fcc = provider["free-claude-code"]
+    assert isinstance(fcc, dict)
+    models = fcc["models"]
+    assert isinstance(models, dict)
+    model = models["test/model"]
+    assert isinstance(model, dict)
+    assert model.get("limit") == {"context": 131072, "output": 4096}
+
+
 def test_opencode_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
         _ = build_opencode_config(

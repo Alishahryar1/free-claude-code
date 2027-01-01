@@ -303,6 +303,11 @@ def test_pi_extension_projects_known_capabilities_and_preserves_unknown_defaults
                 "provider_model_ref": "provider/unknown ",
                 "contextWindow": 200000,
             },
+            {
+                "id": "provider/small",
+                "provider_model_ref": "provider/small",
+                "contextWindow": 8192,
+            },
         ],
     }
     script = """
@@ -335,14 +340,16 @@ console.log(JSON.stringify(projectFccModels(payload)));
         "provider/vision-reasoning",
         "claude-3-freecc-no-thinking/provider/text-only",
         "provider/unknown ",
+        "provider/small",
     ]
-    assert object_array(projected)[-1]["name"] == "provider/unknown "
+    assert object_array(projected)[-2]["name"] == "provider/unknown "
     assert [
         (object_payload(model)["reasoning"], object_payload(model)["input"])
         for model in object_array(projected)
     ] == [
         (True, ["text", "image"]),
         (False, ["text"]),
+        (True, ["text"]),
         (True, ["text"]),
     ]
     assert [
@@ -352,4 +359,5 @@ console.log(JSON.stringify(projectFccModels(payload)));
         (131072, 8192),
         (65536, 16384),
         (200000, 16384),
+        (8192, 4096),
     ]
