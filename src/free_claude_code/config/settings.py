@@ -123,7 +123,8 @@ def parse_model_context_overrides(value: object) -> object:
             return None
         normalized: dict[object, object] = {}
         migrated: dict[str, object] = {}
-        stripped_refs: dict[str, str] = {}
+        conflicting_migrated: set[str] = set()
+        padded_siblings: dict[str, list[str]] = {}
         for key, count in mapping.items():
             if not isinstance(key, str):
                 normalized[key] = count
@@ -135,31 +136,36 @@ def parse_model_context_overrides(value: object) -> object:
             stripped = model_ref.strip()
             replacement = replace_retired_model_ref(model_ref)
             if replacement != model_ref:
-                # An explicit replacement entry wins over a migrated retired
-                # one, and conflicting retired limits are rejected instead of
-                # depending on JSON entry order.
-                previous = migrated.get(replacement)
-                if previous is None:
+                if replacement in migrated:
+                    if migrated[replacement] != count:
+                        conflicting_migrated.add(replacement)
+                else:
                     migrated[replacement] = count
-                elif previous != count:
-                    raise ValueError(
-                        "MODEL_CONTEXT_OVERRIDES: conflicting limits for model "
-                        f"reference {replacement!r}."
-                    )
                 continue
-            if model_ref in normalized or stripped in stripped_refs:
+            if model_ref in normalized:
                 raise ValueError(
                     f"MODEL_CONTEXT_OVERRIDES: duplicate model reference {model_ref!r}."
                 )
+            if model_ref != stripped:
+                padded_siblings.setdefault(stripped, []).append(model_ref)
             normalized[model_ref] = count
-            stripped_refs[stripped] = model_ref
-        normalized.update(
-            {
-                replacement: count
-                for replacement, count in migrated.items()
-                if replacement not in stripped_refs
-            }
-        )
+        for stripped, refs in padded_siblings.items():
+            # Padded keys that collapse to the same model ID are only safe when
+            # the exact ID is also present to disambiguate catalog matching.
+            if stripped not in normalized and len(refs) > 1:
+                raise ValueError(
+                    f"MODEL_CONTEXT_OVERRIDES: duplicate model reference {refs[0]!r}."
+                )
+        for replacement, count in migrated.items():
+            if replacement in normalized or replacement in padded_siblings:
+                # An explicit replacement entry wins over migrated retired ones.
+                continue
+            if replacement in conflicting_migrated:
+                raise ValueError(
+                    "MODEL_CONTEXT_OVERRIDES: conflicting limits for model "
+                    f"reference {replacement!r}."
+                )
+            normalized[replacement] = count
         return normalized
     return value
 

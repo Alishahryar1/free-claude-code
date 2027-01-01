@@ -880,7 +880,7 @@ def test_model_context_overrides_reject_colliding_normalized_keys() -> None:
     "overrides",
     [
         {"deepseek/deepseek-chat ": 8192, "deepseek/deepseek-chat  ": 4096},
-        {"deepseek/deepseek-chat": 8192, "deepseek/deepseek-chat ": 4096},
+        {" deepseek/deepseek-chat ": 8192, "deepseek/deepseek-chat  ": 4096},
     ],
 )
 def test_model_context_overrides_reject_keys_colliding_after_stripping(
@@ -888,6 +888,24 @@ def test_model_context_overrides_reject_keys_colliding_after_stripping(
 ) -> None:
     with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
         _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
+
+
+def test_model_context_overrides_keep_exact_and_padded_sibling_ids() -> None:
+    settings = Settings.model_validate(
+        {
+            "MODEL_CONTEXT_OVERRIDES": json.dumps(
+                {
+                    "open_router/vendor/vision": 8192,
+                    "open_router/vendor/vision ": 4096,
+                }
+            )
+        }
+    )
+
+    assert settings.model_context_overrides == {
+        "open_router/vendor/vision": 8192,
+        "open_router/vendor/vision ": 4096,
+    }
 
 
 def test_model_context_overrides_reject_conflicting_retired_limits() -> None:
@@ -899,6 +917,38 @@ def test_model_context_overrides_reject_conflicting_retired_limits() -> None:
                 )
             }
         )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {_SUPER_REF: 1048576, _ULTRA_REF: 262144, _REPLACEMENT_REF: 131072},
+        {_REPLACEMENT_REF: 131072, _SUPER_REF: 1048576, _ULTRA_REF: 262144},
+    ],
+)
+def test_model_context_overrides_explicit_replacement_wins_over_conflicting_retired(
+    overrides: dict[str, int],
+) -> None:
+    settings = Settings.model_validate(
+        {"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)}
+    )
+
+    assert settings.model_context_overrides == {_REPLACEMENT_REF: 131072}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {_SUPER_REF: None, _ULTRA_REF: 262144},
+        {_ULTRA_REF: 262144, _SUPER_REF: None},
+        {_SUPER_REF: None},
+    ],
+)
+def test_model_context_overrides_reject_null_values_on_retired_keys(
+    overrides: dict[str, int | None],
+) -> None:
+    with pytest.raises(ValidationError, match="MODEL_CONTEXT_OVERRIDES"):
+        _ = Settings.model_validate({"MODEL_CONTEXT_OVERRIDES": json.dumps(overrides)})
 
 
 def test_model_context_overrides_agreeing_retired_limits_migrate_once() -> None:
