@@ -340,7 +340,7 @@ class ProviderExecutor:
     ) -> AsyncIterator[StreamOutput]:
         client_reasoning = client_chat_reasoning_policy(routed.request)
         input_tokens = sum(
-            estimate_text_tokens(json.dumps(message)[:1_000_000])
+            estimate_text_tokens(json.dumps(message, ensure_ascii=False)[:1_000_000])
             for message in routed.request.messages
         )
 

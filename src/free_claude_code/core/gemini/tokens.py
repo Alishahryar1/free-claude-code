@@ -23,7 +23,9 @@ def estimate_gemini_input_tokens(request: GeminiRequest) -> int:
             if part.function_response is not None:
                 total += estimate_text_tokens(part.function_response.name)
                 total += estimate_text_tokens(
-                    json.dumps(part.function_response.response)[:1_000_000]
+                    json.dumps(part.function_response.response, ensure_ascii=False)[
+                        :1_000_000
+                    ]
                 )
     for tool in request.tools:
         # Only Chat upstreams use this estimate, and they never receive the
@@ -37,5 +39,7 @@ def estimate_gemini_input_tokens(request: GeminiRequest) -> int:
                 }
             },
         )
-        total += estimate_text_tokens(json.dumps(declared)[:1_000_000])
+        total += estimate_text_tokens(
+            json.dumps(declared, ensure_ascii=False)[:1_000_000]
+        )
     return total

@@ -30,6 +30,7 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.token_estimation import estimate_text_tokens
 from tests.wire_payload import object_array, object_payload
 
 
@@ -196,6 +197,25 @@ def test_function_result_schema_reaches_only_native_gemini(
     # Chat falls back to this estimate and never receives the schema.
     assert estimate_gemini_input_tokens(described) == estimate_gemini_input_tokens(
         undescribed
+    )
+
+
+def test_token_estimate_counts_text_and_not_its_json_escapes() -> None:
+    text = "读取文件的内容并返回结果。" * 20
+
+    def estimate(text: str) -> int:
+        result = {"functionResponse": {"name": "read", "response": {"output": text}}}
+        return estimate_gemini_input_tokens(
+            request(
+                contents=[{"role": "user", "parts": [result]}],
+                tools=[
+                    {"functionDeclarations": [{"name": "read", "description": text}]}
+                ],
+            )
+        )
+
+    assert estimate(text) - estimate("") == pytest.approx(
+        2 * estimate_text_tokens(text), abs=6
     )
 
 
