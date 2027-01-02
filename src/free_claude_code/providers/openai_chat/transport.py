@@ -22,6 +22,7 @@ from openai.types.chat.completion_create_params import CompletionCreateParamsStr
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
+from free_claude_code.application.reasoning import client_chat_reasoning_policy
 from free_claude_code.core.anthropic import (
     ContentBlockToolUse,
 )
@@ -321,6 +322,9 @@ class OpenAIChatTransport:
         # Explicit routing overrides have priority. Otherwise native controls stay
         # exactly as supplied, including vendor extensions and explicit nulls.
         if reasoning != DEFAULT_REASONING_POLICY:
+            if reasoning != client_chat_reasoning_policy(request):
+                for name in self._behavior.profile.chat_reasoning_overrides:
+                    _ = extensions.pop(name, None)
             self._behavior.profile.apply_reasoning_to_body(body, reasoning)
         validate_history(body)
         options = body.get("stream_options")

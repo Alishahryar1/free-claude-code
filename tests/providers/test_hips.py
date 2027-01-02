@@ -1,16 +1,25 @@
 """Tests for the HIPS OpenAI-chat provider profile."""
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
+import httpx2
 import pytest
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import HIPS_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
-from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.reasoning import (
+    DEFAULT_REASONING_POLICY,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
+from tests.providers.chat_support import chat_success
 from tests.providers.support import (
     assert_chat_client,
     immediate_admission,
@@ -19,6 +28,7 @@ from tests.providers.support import (
     messages_chat_body,
     profiled_provider,
 )
+from tests.wire_payload import decode_object
 
 _MODEL = "deepseek-v4.1-flash"
 
@@ -92,6 +102,75 @@ def test_sends_the_clients_thinking_budget(
     body = messages_chat_body(hips_provider, request)
 
     assert body["extra_body"] == {"reasoning": {"max_tokens": 31999}}
+
+
+@pytest.mark.parametrize(
+    ("reasoning", "client", "sent"),
+    (
+        # A setting of ours replaces the client's thinking object.
+        (
+            ReasoningPolicy.off(),
+            {"thinking": {"type": "enabled"}},
+            {"reasoning": {"enabled": False}},
+        ),
+        (
+            ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+            {"thinking": {"type": "disabled"}},
+            {"reasoning": {"effort": "high"}},
+        ),
+        # With no setting of ours, the client's own fields arrive as written.
+        (
+            DEFAULT_REASONING_POLICY,
+            {"thinking": {"type": "disabled"}},
+            {"thinking": {"type": "disabled"}},
+        ),
+        (
+            # The policy that a client's own effort resolves to.
+            ReasoningPolicy(effort=ReasoningEffort.HIGH),
+            {"thinking": {"type": "disabled"}, "reasoning_effort": "high"},
+            {
+                "thinking": {"type": "disabled"},
+                "reasoning_effort": "high",
+                "reasoning": {"effort": "high"},
+            },
+        ),
+    ),
+)
+@pytest.mark.asyncio
+async def test_chat_reasoning_setting_replaces_the_clients_thinking(
+    hips_provider: OpenAIChatProvider,
+    reasoning: ReasoningPolicy,
+    client: JsonObject,
+    sent: JsonObject,
+) -> None:
+    request = ChatRequest.model_validate(
+        {
+            "model": _MODEL,
+            "messages": [{"role": "user", "content": "Hello."}],
+            **client,
+        }
+    )
+    bodies: list[JsonObject] = []
+
+    def reply(wire: httpx2.Request) -> httpx2.Response:
+        bodies.append(decode_object(wire.content))
+        return chat_success()
+
+    transport = httpx2.MockTransport(reply)
+    with patch.object(
+        httpx2.AsyncHTTPTransport,
+        "handle_async_request",
+        transport.handle_async_request,
+    ):
+        async for _ in hips_provider.stream_chat(
+            request, provider_call(_MODEL, reasoning=reasoning)
+        ):
+            pass
+    await hips_provider.cleanup()
+
+    (body,) = bodies
+    controls = ("thinking", "reasoning", "reasoning_effort")
+    assert {name: body[name] for name in controls if name in body} == sent
 
 
 @pytest.mark.parametrize("field", ("reasoning", "reasoning_content"))
@@ -190,3 +269,17 @@ async def test_model_catalog_lists_only_models_a_coding_agent_can_call(
             ProviderModelInfo("dep_loading"),
         }
     )
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_is_empty_for_a_key_that_may_call_none(
+    hips_provider: OpenAIChatProvider,
+) -> None:
+    payload: JsonObject = {
+        "data": [
+            _entry("not-allowed", features=_features("tools"), allowed=False),
+            _entry("dep_stopped", deployment={"state": "stopped"}),
+        ]
+    }
+
+    assert await list_standard_models(hips_provider, payload) == frozenset()

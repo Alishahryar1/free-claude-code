@@ -73,6 +73,7 @@ def extract_openai_model_infos(
 ) -> frozenset[_ProviderModelInfo]:
     """Extract routable IDs from an OpenAI-compatible model-list response."""
     model_infos: dict[str, _ProviderModelInfo] = {}
+    refused_by_filter = False
     item_location = text_or(collection_field, "root-array")
     for item in model_list_items(
         payload,
@@ -194,7 +195,10 @@ def extract_openai_model_infos(
         )
         max_output_tokens = _optional_positive_int_at_path(item, max_output_tokens_path)
 
-        if not included or (item_filter is not None and not item_filter(item)):
+        if not included:
+            continue
+        if item_filter is not None and not item_filter(item):
+            refused_by_filter = True
             continue
 
         model_info = _ProviderModelInfo(
@@ -227,7 +231,9 @@ def extract_openai_model_infos(
                     replace(model_info, model_id=alias),
                 )
 
-    if len(model_infos) == 0:
+    # A key that may call none of the listed models is an answer, not a bad list:
+    # the empty result also drops models cached from an earlier one.
+    if len(model_infos) == 0 and not refused_by_filter:
         raise _malformed(provider_name, "response did not include any model ids")
     return frozenset(model_infos.values())
 

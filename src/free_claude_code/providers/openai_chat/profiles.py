@@ -133,6 +133,8 @@ class OpenAIChatProfile:
         None
     )
     structured_reasoning_details: bool = False
+    # Chat request fields the upstream reads before the ``reasoning`` encoder's.
+    chat_reasoning_overrides: tuple[str, ...] = ()
     user_agent: str | None = None
 
     @property
@@ -823,6 +825,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             max_output_tokens_path=("hips", "max_output_tokens"),
         ),
         reasoning_delta_fallback_field="reasoning",
+        chat_reasoning_overrides=("thinking",),
     ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
