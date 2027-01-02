@@ -14,6 +14,7 @@ from .extra_body import (
     validate_extra_body_does_not_override_reasoning_fields,
 )
 from .native_output import NativeChatStreamOutput
+from .output_cap import clamp_output_tokens
 from .profiles import OPENAI_CHAT_PROFILES, OpenAIChatProfile, OpenAIModelListing
 from .provider import OpenAIChatProvider
 from .reasoning import (
@@ -89,6 +90,7 @@ __all__ = [
     "ThinkingObjectReasoning",
     "apply_openai_chat_body_policy",
     "build_openai_chat_request_body",
+    "clamp_output_tokens",
     "create_chat_client",
     "create_openai_chat_provider",
     "usage_int",
