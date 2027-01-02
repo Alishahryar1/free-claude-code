@@ -47,6 +47,7 @@ def build_asgi_app(
     restart_callback: RestartCallback | None = None,
 ) -> RuntimeASGIApp:
     """Construct the complete server application and its resource owner."""
+    _name_socks_proxy_version()
     log_path = Path(os.getenv("LOG_FILE", server_log_path()))
     configure_logging(
         log_path,
@@ -103,6 +104,17 @@ def build_asgi_app(
         code=code_service,
     )
     return RuntimeASGIApp(create_app(services), runtime)
+
+
+def _name_socks_proxy_version() -> None:
+    """Let HTTP clients use the ``socks://`` proxy GNOME exports; they need a version."""
+    for name, value in tuple(os.environ.items()):
+        scheme, _, address = value.partition("://")
+        if (
+            name.lower() in {"all_proxy", "https_proxy", "http_proxy"}
+            and scheme.lower() == "socks"
+        ):
+            os.environ[name] = f"socks5h://{address}"
 
 
 def _load_openai_provider(*, auth: OpenAIAuthManager) -> ProviderFactory:
