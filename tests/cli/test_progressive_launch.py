@@ -89,19 +89,25 @@ def test_partial_address_failure_closes_every_reserved_socket(
     listen.assert_called_once()
 
 
+@pytest.mark.parametrize("exported", [True, False])
 def test_unresolvable_host_names_the_setting_to_fix(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, exported: bool
 ) -> None:
     from free_claude_code.cli import server_socket
 
+    if exported:
+        monkeypatch.setenv("HOST", "build-host")
+    else:
+        monkeypatch.delenv("HOST", raising=False)
+    source = "your environment" if exported else managed_env_path()
     lookup = socket.gaierror(-3, "Temporary failure in name resolution")
     monkeypatch.setattr(
         server_socket.socket, "getaddrinfo", MagicMock(side_effect=lookup)
     )
-    with pytest.raises(OSError, match="HOST is set to 'build-host'") as raised:
+    with pytest.raises(OSError) as raised:
         _ = ServerSockets.reserve("build-host", 8082)
+    assert f"HOST is set to 'build-host' in {source}" in str(raised.value)
     assert str(lookup) in str(raised.value)
-    assert str(managed_env_path()) in str(raised.value)
 
 
 def test_invalid_port_is_not_blamed_on_the_host(

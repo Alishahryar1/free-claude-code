@@ -66,11 +66,12 @@ class ServerSockets:
             owner.close()
             if exc.errno == socket.EAI_SERVICE:  # PORT is invalid, not HOST.
                 raise
+            # The environment takes precedence over the saved configuration.
+            source = "your environment" if "HOST" in os.environ else managed_env_path()
             raise OSError(
-                f"HOST is set to {host!r}, which did not resolve to an address "
-                f"({exc}). If you did not set it, unset HOST in your environment. If "
-                "you did, check the name or use an IP address such as 127.0.0.1 in "
-                f"{managed_env_path()}."
+                f"HOST is set to {host!r} in {source}, which did not resolve to an "
+                f"address ({exc}). Check the name, remove HOST there, or use an IP "
+                "address such as 127.0.0.1."
             ) from exc
         except BaseException:
             owner.close()
