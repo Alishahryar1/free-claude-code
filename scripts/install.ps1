@@ -587,10 +587,10 @@ function Invoke-DownloadedPowerShellInstaller {
     # under a Restricted policy. The child keeps a vendor `exit` from ending ours.
     # Stop before running anything if the download failed, was empty or isn't PowerShell.
     # A web page needs its own check: irm can return it as an object, and PowerShell
-    # can parse HTML, run it, and exit 0.
+    # can parse HTML, run it, and exit 0. A byte order mark may come before its `<`.
     $command = "try { `$fccInstallerText = irm $(Format-Argument $Url) -ErrorAction Stop; " +
         "if ([string]::IsNullOrWhiteSpace(`$fccInstallerText)) { throw 'The downloaded $Name installer was empty.' }; " +
-        "if (`$fccInstallerText -isnot [string] -or `$fccInstallerText -match '^\s*<[^#]') { throw 'The downloaded $Name installer is not a script. A network filter or regional block may have replaced it with a web page.' }; " +
+        "if (`$fccInstallerText -isnot [string] -or `$fccInstallerText -match '^[\s\uFEFF\xEF\xBB\xBF]*<[^#]') { throw 'The downloaded $Name installer is not a script. A network filter or regional block may have replaced it with a web page.' }; " +
         "`$fccInstaller = [scriptblock]::Create(`$fccInstallerText) } " +
         "catch { [Console]::Error.WriteLine(`$_); exit 1 }; & `$fccInstaller"
     if ($ScriptArguments.Count -gt 0) {

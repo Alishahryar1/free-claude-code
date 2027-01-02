@@ -579,8 +579,8 @@ download_and_run() {
     if [ ! -s "$temporary_file" ]; then
         fail "The downloaded $label installer was empty."
     fi
-    # A shell would report a web page only as exit code 2.
-    if grep -m 1 '[^[:space:]]' "$temporary_file" | grep -q '^[[:space:]]*<'; then
+    # A shell would report a web page only as exit code 2. Look past a byte order mark.
+    if [ "$(LC_ALL=C tr -d '\357\273\277[:space:]' < "$temporary_file" | head -c 1)" = "<" ]; then
         fail "The downloaded $label installer is not a script. A network filter or regional block may have replaced it with a web page."
     fi
 

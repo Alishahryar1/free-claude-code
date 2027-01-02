@@ -198,6 +198,7 @@ def test_install_ps1_pins_selected_fcc_release(
 WEB_PAGES = [
     pytest.param("<!DOCTYPE html><html><body>Blocked</body></html>", id="xhtml"),
     pytest.param("\n<!DOCTYPE html><html><body>Blocked<br></html>", id="html"),
+    pytest.param("\ufeff<!DOCTYPE html><html>Blocked<br></html>", id="html-with-bom"),
 ]
 
 FCC_UPDATE_DECISIONS = [
@@ -2949,8 +2950,8 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
                     [Exception]::new("simulated download failure"), "SimulatedDownloadFailure", "ConnectionError", $Uri
                 ))
             }
-            $text = [IO.File]::ReadAllText((Join-Path $env:FAKE_FIXTURES "$($installer.Value)-installer.ps1"))
-            # Like irm, return a page that is well-formed XML as an object.
+            # Like irm, keep a byte order mark and return well-formed XML as an object.
+            $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $env:FAKE_FIXTURES "$($installer.Value)-installer.ps1")))
             if ($text.StartsWith("<")) { try { return [xml] $text } catch { return $text } }
             return $text
         }
