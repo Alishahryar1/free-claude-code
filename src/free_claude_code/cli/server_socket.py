@@ -64,10 +64,13 @@ class ServerSockets:
             return owner
         except socket.gaierror as exc:
             owner.close()
+            if exc.errno == socket.EAI_SERVICE:  # PORT is invalid, not HOST.
+                raise
             raise OSError(
-                f"HOST is set to {host!r}, which does not resolve to an address "
-                f"({exc}). If your environment sets HOST, unset it. Otherwise set "
-                f"HOST to 127.0.0.1 in {managed_env_path()}."
+                f"HOST is set to {host!r}, which did not resolve to an address "
+                f"({exc}). If you did not set it, unset HOST in your environment. If "
+                "you did, check the name or use an IP address such as 127.0.0.1 in "
+                f"{managed_env_path()}."
             ) from exc
         except BaseException:
             owner.close()

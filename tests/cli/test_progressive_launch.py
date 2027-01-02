@@ -104,6 +104,20 @@ def test_unresolvable_host_names_the_setting_to_fix(
     assert str(managed_env_path()) in str(raised.value)
 
 
+def test_invalid_port_is_not_blamed_on_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from free_claude_code.cli import server_socket
+
+    lookup = socket.gaierror(socket.EAI_SERVICE, "Servname not supported")
+    monkeypatch.setattr(
+        server_socket.socket, "getaddrinfo", MagicMock(side_effect=lookup)
+    )
+    with pytest.raises(OSError) as raised:
+        _ = ServerSockets.reserve("127.0.0.1", -1)
+    assert raised.value is lookup
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["lifespan", "quit", "normal"])
 async def test_uvicorn_readiness_and_early_exit_close_runtime(failure: str) -> None:
