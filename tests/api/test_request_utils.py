@@ -10,8 +10,10 @@ from free_claude_code.core.anthropic import get_token_count
 from free_claude_code.core.anthropic.models import (
     NativeTokenCountMessage,
     SystemContent,
+    Tool,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.token_estimation import estimate_text_tokens
 
 
 class TestGetTokenCount:
@@ -303,6 +305,81 @@ class TestGetTokenCount:
             count = get_token_count([msg])
 
         assert count == len(json.dumps(parts)) + len("t1") + 8 + 4
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "请读取这个文件并修复登录页面的错误。" * 20,
+            "Прочитай этот файл и исправь ошибку. " * 20,
+            "broken surrogate \ud83d" * 20,
+        ],
+        ids=["chinese", "russian", "lone-surrogate"],
+    )
+    @pytest.mark.parametrize(
+        "kind",
+        ["tool input", "tool result list", "tool result object", "other block"],
+    )
+    def test_serialized_block_text_costs_the_same_as_plain_text(
+        self, kind: str, text: str
+    ) -> None:
+        """Counting JSON escapes made Chinese cost 4 times and Russian 7 times as much."""
+
+        def block(text: str) -> JsonObject:
+            if kind == "tool input":
+                return {
+                    "type": "tool_use",
+                    "id": "t1",
+                    "name": "Write",
+                    "input": {"content": text},
+                }
+            if kind == "other block":
+                return {"type": "document", "title": text}
+            part: JsonObject = {"type": "text", "text": text}
+            return {
+                "type": "tool_result",
+                "tool_use_id": "t1",
+                "content": [part] if kind == "tool result list" else part,
+            }
+
+        def count(content: object) -> int:
+            msg = MagicMock()
+            msg.content = content
+            return get_token_count([msg])
+
+        serialized = count([block(text)]) - count([block("")])
+        assert serialized == pytest.approx(count(text) - count(""), abs=3)
+
+    @pytest.mark.parametrize("native", [False, True], ids=["tool", "native-tool"])
+    def test_tool_definition_text_costs_the_same_as_plain_text(
+        self, native: bool
+    ) -> None:
+        text = "读取文件的内容并返回结果。" * 20
+
+        def count(description: str) -> int:
+            schema: JsonObject = {
+                "type": "object",
+                "properties": {"path": {"description": description}},
+            }
+            tool: Tool | dict[str, object] = (
+                {"name": "read", "input_schema": schema}
+                if native
+                else Tool(name="read", input_schema=schema)
+            )
+            return get_token_count([], tools=[tool])
+
+        assert count(text) - count("") == pytest.approx(
+            estimate_text_tokens(text), abs=3
+        )
+
+    def test_structured_system_block_text_costs_the_same_as_plain_text(self) -> None:
+        text = "读取文件的内容并返回结果。" * 20
+
+        def count(text: str) -> int:
+            return get_token_count([], system=[{"type": "document", "title": text}])
+
+        assert count(text) - count("") == pytest.approx(
+            estimate_text_tokens(text), abs=3
+        )
 
     def test_known_payload_structural_overhead(self) -> None:
         """Protocol overhead remains separate from plain-text estimation."""

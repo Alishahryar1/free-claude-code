@@ -11,13 +11,16 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
+from free_claude_code.application.routing import RoutedChatRequest
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.async_iterators import AsyncCloseable
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningCapability, ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.token_estimation import estimate_text_tokens
 from tests.application.execution_support import (
     ControlledProvider,
     EmptyForever,
@@ -949,3 +952,33 @@ def test_provider_call_repr_omits_client_headers() -> None:
     call = provider_call("model", request_headers={"x-api-key": "client-secret"})
 
     assert "client-secret" not in repr(call)
+
+
+@pytest.mark.asyncio
+async def test_chat_estimate_counts_text_and_not_its_json_escapes() -> None:
+    text = "请读取这个文件并修复登录页面的错误。" * 20
+    counted: list[int] = []
+
+    class ChatProvider(FakeProvider):
+        @override
+        async def stream_chat(
+            self, request: ChatRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
+            counted.append(call.input_tokens)
+            yield StreamOutput(("data: [DONE]\n\n",))
+
+    executor = ProviderExecutor(AsyncMock(return_value=ChatProvider()))
+    for content in (text, ""):
+        routed = RoutedChatRequest(
+            request=ChatRequest(
+                model="gateway-model", messages=[{"role": "user", "content": content}]
+            ),
+            resolved=routed_messages_request().resolved,
+            reasoning=ReasoningPolicy.on(),
+        )
+        async for _ in stream_routed_request(
+            executor, "chat", routed, raw_log_payload=dict, request_id="req_chat"
+        ):
+            pass
+
+    assert counted[0] - counted[1] == pytest.approx(estimate_text_tokens(text), abs=3)

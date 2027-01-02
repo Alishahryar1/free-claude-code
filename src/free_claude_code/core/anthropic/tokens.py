@@ -51,7 +51,9 @@ def get_token_count(
         else:
             for block in system:
                 if isinstance(block, dict) and block.get("type") != "text":
-                    total_tokens += estimate_text_tokens(json.dumps(block))
+                    total_tokens += estimate_text_tokens(
+                        json.dumps(block, ensure_ascii=False)
+                    )
                 else:
                     text = get_block_attr(block, "text", "")
                     if bool(text):
@@ -76,7 +78,9 @@ def get_token_count(
                     inp = get_block_attr(block, "input", {})
                     block_id = get_block_attr(block, "id", "")
                     total_tokens += estimate_text_tokens(str(name))
-                    total_tokens += estimate_text_tokens(json.dumps(inp))
+                    total_tokens += estimate_text_tokens(
+                        json.dumps(inp, ensure_ascii=False)
+                    )
                     total_tokens += estimate_text_tokens(str(block_id))
                     total_tokens += 15
                 elif b_type == "image":
@@ -94,9 +98,13 @@ def get_token_count(
                         others = [p for p in content if get_block_type(p) != "image"]
                         total_tokens += sum(_image_tokens(image) for image in images)
                         if len(others) > 0 or len(images) == 0:
-                            total_tokens += estimate_text_tokens(json.dumps(others))
+                            total_tokens += estimate_text_tokens(
+                                json.dumps(others, ensure_ascii=False)
+                            )
                     else:
-                        total_tokens += estimate_text_tokens(json.dumps(content))
+                        total_tokens += estimate_text_tokens(
+                            json.dumps(content, ensure_ascii=False)
+                        )
                     total_tokens += estimate_text_tokens(str(tool_use_id))
                     total_tokens += 8
                 elif b_type in (
@@ -122,18 +130,20 @@ def get_token_count(
                         b_type,
                     )
                     try:
-                        total_tokens += estimate_text_tokens(json.dumps(block))
+                        total_tokens += estimate_text_tokens(
+                            json.dumps(block, ensure_ascii=False)
+                        )
                     except TypeError, ValueError:
                         total_tokens += estimate_text_tokens(str(block))
 
     if tools is not None and len(tools) > 0:
         for tool in tools:
             tool_str = (
-                json.dumps(tool)
+                json.dumps(tool, ensure_ascii=False)
                 if isinstance(tool, dict)
                 else tool.name
                 + text_or(tool.description, "")
-                + json.dumps(tool.input_schema)
+                + json.dumps(tool.input_schema, ensure_ascii=False)
             )
             total_tokens += estimate_text_tokens(tool_str)
 
