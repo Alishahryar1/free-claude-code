@@ -53,6 +53,11 @@ def test_parse_cap_from_groq_message() -> None:
         ("`max_completion_tokens` <= 4096 required", 4096),
         ("max_tokens at most 2048 allowed", 2048),
         ("maximum allowed value of 32768 for max_tokens", 32768),
+        (
+            "`max_tokens` 64000 is over `qwen2.5-7b-instruct`'s maximum output "
+            "of 32768 tokens.",
+            32768,
+        ),
     ],
 )
 def test_parse_cap_various_phrasings(message: str, expected: int) -> None:

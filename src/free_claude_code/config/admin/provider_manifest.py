@@ -231,6 +231,13 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "tool-capable models across its EU-hosted model pools."
         ),
     },
+    "HIPS_API_KEY": {
+        "label": "HIPS API Keys",
+        "description": (
+            "HIPS key for OpenAI-compatible chat, reasoning and tool-capable "
+            "models at ai.hips.com/v1; create one at console.hips.com/keys."
+        ),
+    },
     "SCW_SECRET_KEY": {
         "label": "Scaleway API Keys",
         "description": (

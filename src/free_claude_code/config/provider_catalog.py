@@ -97,6 +97,8 @@ ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
 OPPER_DEFAULT_BASE = "https://api.opper.ai/v3/compat"
+# HIPS OpenAI-compatible Chat Completions API.
+HIPS_DEFAULT_BASE = "https://ai.hips.com/v1"
 # Agnes AI OpenAI-compatible Chat Completions API.
 AGNES_DEFAULT_BASE = "https://apihub.agnes-ai.com/v1"
 # ZenMux OpenAI-compatible Chat Completions gateway.
@@ -785,6 +787,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://platform.opper.ai/",
         default_base_url=OPPER_DEFAULT_BASE,
         proxy_env="OPPER_PROXY",
+    ),
+    "hips": ProviderDescriptor(
+        provider_id="hips",
+        display_name="HIPS",
+        website_url="https://hips.com/",
+        logo_filename="hips.svg",
+        credential_env="HIPS_API_KEY",
+        credential_url="https://console.hips.com/keys",
+        default_base_url=HIPS_DEFAULT_BASE,
+        proxy_env="HIPS_PROXY",
     ),
     "ollama_cloud": ProviderDescriptor(
         provider_id="ollama_cloud",

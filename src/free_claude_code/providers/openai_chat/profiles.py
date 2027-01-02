@@ -799,6 +799,24 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         model_listing=OpenAIModelListing(path="/models"),
     ),
+    "hips": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "HIPS",
+            ReasoningReplayMode.REASONING_CONTENT,
+        ),
+        NamedEffortReasoning(
+            _ALL_EFFORTS,
+            disabled_value="none",
+            enabled_value="medium",
+        ),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            # The list also carries image, audio and embedding models.
+            required_path_values=((("hips", "task"), ("chat",)),),
+            context_window_tokens_path=("hips", "context_length"),
+            max_output_tokens_path=("hips", "max_output_tokens"),
+        ),
+    ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "OLLAMA_CLOUD",
