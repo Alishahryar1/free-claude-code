@@ -69,6 +69,8 @@ def _separate_images(value: JsonValue) -> tuple[JsonValue, int]:
     Only the places that carry images are checked. The same JSON in a tool
     schema or a structured tool result reaches the model as text.
     """
+    if isinstance(value, Mapping):
+        value = [value]
     if not isinstance(value, list):
         return value, 0
     items, total = _take_images(value)

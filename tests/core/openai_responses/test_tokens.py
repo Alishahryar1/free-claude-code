@@ -152,6 +152,21 @@ def test_images_in_both_content_and_output_are_left_out_of_the_text() -> None:
     assert estimate < 1_000
 
 
+@pytest.mark.parametrize("place", ["message", "item"])
+def test_image_in_a_single_input_object_is_priced_as_an_image(place: str) -> None:
+    image: JsonObject = {"type": "input_image", "image_url": _SCREENSHOT}
+    value: JsonObject = (
+        image if place == "item" else {"role": "user", "content": [image]}
+    )
+
+    def estimate(value: JsonValue) -> int:
+        return estimate_responses_input_tokens(
+            OpenAIResponsesRequest(model="m", input=value)
+        )
+
+    assert estimate(value) == estimate([value]) < 1_000
+
+
 def test_image_after_long_text_is_still_counted() -> None:
     text: JsonObject = {
         "type": "function_call_output",
