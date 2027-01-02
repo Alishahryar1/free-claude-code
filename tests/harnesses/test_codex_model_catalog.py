@@ -1,3 +1,5 @@
+import pytest
+
 from free_claude_code.cli.launchers.catalog_http import catalog_models_from_response
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses.codex_model_catalog import (
@@ -124,6 +126,23 @@ def test_codex_catalog_accepts_direct_provider_slugs_without_a_provider_registry
         "nvidia_nim/provider-model",
         "future_provider/provider-model",
     ]
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [
+        ("nvidia_nim", ["text", "image"]),
+        ("custom_" + "a" * 32, ["text"]),
+    ],
+)
+def test_codex_catalog_allows_images_when_a_built_in_provider_reports_no_inputs(
+    provider: str, expected: list[str]
+) -> None:
+    catalog = build_codex_model_catalog(
+        catalog_models_from_response(models_payload(f"{provider}/model"))
+    )
+
+    assert _catalog_models(catalog)[0]["input_modalities"] == expected
 
 
 def test_codex_catalog_projects_known_capabilities_and_preserves_unknown_defaults() -> (
