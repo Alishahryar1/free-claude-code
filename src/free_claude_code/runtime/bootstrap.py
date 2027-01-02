@@ -108,13 +108,10 @@ def build_asgi_app(
 
 def _name_socks_proxy_version() -> None:
     """Let HTTP clients use the ``socks://`` proxy GNOME exports; they need a version."""
+    names = {"all_proxy", "https_proxy", "http_proxy"}
     for name, value in tuple(os.environ.items()):
-        scheme, _, address = value.partition("://")
-        if (
-            name.lower() in {"all_proxy", "https_proxy", "http_proxy"}
-            and scheme.lower() == "socks"
-        ):
-            os.environ[name] = f"socks5h://{address}"
+        if name.lower() in names and value.lower().startswith("socks://"):
+            os.environ[name] = "socks5h" + value[len("socks") :]
 
 
 def _load_openai_provider(*, auth: OpenAIAuthManager) -> ProviderFactory:

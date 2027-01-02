@@ -432,15 +432,25 @@ def test_bootstrap_app_transparently_exposes_fastapi_interface() -> None:
     assert asgi_app.openapi == api_app.openapi
 
 
-@pytest.mark.parametrize("name", ["ALL_PROXY", "all_proxy", "HTTPS_PROXY"])
+@pytest.mark.parametrize(
+    ("name", "value", "expected"),
+    [
+        ("ALL_PROXY", "socks://127.0.0.1:1080/", "socks5h://127.0.0.1:1080/"),
+        ("all_proxy", "socks://127.0.0.1:1080/", "socks5h://127.0.0.1:1080/"),
+        ("HTTPS_PROXY", "SOCKS://127.0.0.1:1080/", "socks5h://127.0.0.1:1080/"),
+        # Without a scheme this is an HTTP proxy on a host named "socks".
+        ("ALL_PROXY", "socks", "socks"),
+    ],
+)
 def test_bootstrap_accepts_the_socks_proxy_gnome_exports(
-    monkeypatch: pytest.MonkeyPatch, name: str
+    name: str, value: str, expected: str
 ) -> None:
-    monkeypatch.setenv(name, "socks://127.0.0.1:1080/")
-    with patch("free_claude_code.runtime.bootstrap.configure_logging"):
+    with (
+        patch.dict(os.environ, {name: value}),
+        patch("free_claude_code.runtime.bootstrap.configure_logging"),
+    ):
         _ = build_asgi_app(_settings())
-
-    assert os.environ[name] == "socks5h://127.0.0.1:1080/"
+        assert os.environ[name] == expected
 
 
 @pytest.mark.asyncio
