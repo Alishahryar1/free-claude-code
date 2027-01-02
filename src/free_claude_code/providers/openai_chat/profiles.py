@@ -14,8 +14,12 @@ from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import (
     InputModalityBooleanPaths,
+    ModelItemFilter,
+    ModelThinkingResolver,
     ModelTokenLimitResolver,
     RequiredPathValues,
+    hips_model_is_callable,
+    hips_model_thinks,
     live_provider_context_window_consensus,
 )
 
@@ -108,6 +112,8 @@ class OpenAIModelListing:
     context_window_tokens_path: tuple[str, ...] | None = None
     max_output_tokens_path: tuple[str, ...] | None = None
     context_window_tokens_resolver: ModelTokenLimitResolver | None = None
+    item_filter: ModelItemFilter | None = None
+    thinking_resolver: ModelThinkingResolver | None = None
     pagination: OpenAIModelPagination | None = None
 
 
@@ -127,6 +133,8 @@ class OpenAIChatProfile:
         None
     )
     structured_reasoning_details: bool = False
+    # Client fields the upstream reads before the reasoning encoder's.
+    chat_reasoning_overrides: tuple[str, ...] = ()
     user_agent: str | None = None
 
     @property
@@ -798,6 +806,26 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             enabled_value="medium",
         ),
         model_listing=OpenAIModelListing(path="/models"),
+    ),
+    "hips": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "HIPS",
+            ReasoningReplayMode.REASONING_CONTENT,
+        ),
+        ReasoningObject(_ALL_EFFORTS),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            # The list also carries image, audio and embedding models.
+            required_path_values=((("hips", "task"), ("chat",)),),
+            # And models this key may not call, or that take no tools.
+            item_filter=hips_model_is_callable,
+            thinking_resolver=hips_model_thinks,
+            input_modalities_path=("hips", "modality", "input"),
+            context_window_tokens_path=("hips", "context_length"),
+            max_output_tokens_path=("hips", "max_output_tokens"),
+        ),
+        reasoning_delta_fallback_field="reasoning",
+        chat_reasoning_overrides=("thinking", "reasoning_effort"),
     ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(

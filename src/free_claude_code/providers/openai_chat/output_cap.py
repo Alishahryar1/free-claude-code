@@ -60,6 +60,10 @@ _FIELD_BOUND_CAP_PATTERNS: tuple[re.Pattern[str], ...] = (
         rf"maximum(?:\s+allowed)?(?:\s+value)?\s+of\s+"
         rf"{_CAP_VALUE_PATTERN}\s+for\s+{_OUTPUT_TOKEN_FIELD_PATTERN}"
     ),
+    re.compile(
+        rf"{_OUTPUT_TOKEN_FIELD_PATTERN}\s+\d+\s+is\s+over\s+`[^`]+`'s\s+"
+        rf"maximum\s+output\s+of\s+{_CAP_VALUE_PATTERN}\s+tokens"
+    ),
 )
 
 

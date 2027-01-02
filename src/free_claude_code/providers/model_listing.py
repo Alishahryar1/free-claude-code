@@ -22,6 +22,8 @@ type RequiredPathValues = tuple[
 ]
 type InputModalityBooleanPaths = tuple[tuple[ModelInputModality, tuple[str, ...]], ...]
 type ModelTokenLimitResolver = Callable[[object], int | None]
+type ModelItemFilter = Callable[[object], bool]
+type ModelThinkingResolver = Callable[[object], bool | None]
 
 
 class ModelListResponseError(ValueError):
@@ -66,9 +68,12 @@ def extract_openai_model_infos(
     context_window_tokens_path: tuple[str, ...] | None = None,
     max_output_tokens_path: tuple[str, ...] | None = None,
     context_window_tokens_resolver: ModelTokenLimitResolver | None = None,
+    item_filter: ModelItemFilter | None = None,
+    thinking_resolver: ModelThinkingResolver | None = None,
 ) -> frozenset[_ProviderModelInfo]:
     """Extract routable IDs from an OpenAI-compatible model-list response."""
     model_infos: dict[str, _ProviderModelInfo] = {}
+    refused_by_filter = False
     item_location = text_or(collection_field, "root-array")
     for item in model_list_items(
         payload,
@@ -174,6 +179,9 @@ def extract_openai_model_infos(
             if values is not None:
                 supports_thinking = thinking_tag in values
 
+        if thinking_resolver is not None:
+            supports_thinking = thinking_resolver(item)
+
         input_modalities = _input_modalities(
             item,
             sequence_path=input_modalities_path,
@@ -188,6 +196,9 @@ def extract_openai_model_infos(
         max_output_tokens = _optional_positive_int_at_path(item, max_output_tokens_path)
 
         if not included:
+            continue
+        if item_filter is not None and not item_filter(item):
+            refused_by_filter = True
             continue
 
         model_info = _ProviderModelInfo(
@@ -220,7 +231,9 @@ def extract_openai_model_infos(
                     replace(model_info, model_id=alias),
                 )
 
-    if len(model_infos) == 0:
+    # A key that may call none of the listed models is an answer, not a bad list:
+    # the empty result also drops models cached from an earlier one.
+    if len(model_infos) == 0 and not refused_by_filter:
         raise _malformed(provider_name, "response did not include any model ids")
     return frozenset(model_infos.values())
 
@@ -448,6 +461,41 @@ def live_provider_context_window_consensus(item: object) -> int | None:
     if len(live_limits) == 0 or len(set(live_limits)) != 1:
         return None
     return live_limits[0]
+
+
+def _hips_features(item: object) -> frozenset[str] | None:
+    """Return the features HIPS lists for a model, or None where it lists none.
+
+    ``hips.features`` holds one list per pool. A model outside the pools has an
+    empty object there and lists its features under ``hips.now``.
+    """
+    pools = _path(item, ("hips", "features"))
+    if not is_wire_mapping(pools):
+        return None
+    listed = (*pools.values(), _path(item, ("hips", "now", "features")))
+    sequences = (_optional_string_sequence(values) for values in listed)
+    return frozenset(
+        feature
+        for sequence in sequences
+        if sequence is not None
+        for feature in sequence
+    )
+
+
+def hips_model_is_callable(item: object) -> bool:
+    """Return whether a coding agent can call this HIPS model with this key."""
+    if _path(item, ("hips", "allowed")) is False:
+        return False
+    if _path(item, ("hips", "deployment", "state")) in ("stopped", "tariff_pending"):
+        return False
+    features = _hips_features(item)
+    return features is None or "tools" in features
+
+
+def hips_model_thinks(item: object) -> bool | None:
+    """Return whether HIPS lists reasoning for this model, if it lists features."""
+    features = _hips_features(item)
+    return None if features is None else "reasoning" in features
 
 
 def _optional_positive_int_at_path(
