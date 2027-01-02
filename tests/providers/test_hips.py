@@ -107,18 +107,18 @@ def test_sends_the_clients_thinking_budget(
 @pytest.mark.parametrize(
     ("reasoning", "client", "sent"),
     (
-        # A setting of ours replaces the client's thinking object.
+        # A setting of ours replaces the client's own controls.
         (
             ReasoningPolicy.off(),
-            {"thinking": {"type": "enabled"}},
+            {"thinking": {"type": "enabled"}, "reasoning_effort": "high"},
             {"reasoning": {"enabled": False}},
         ),
         (
             ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
-            {"thinking": {"type": "disabled"}},
+            {"thinking": {"type": "disabled"}, "reasoning_effort": "low"},
             {"reasoning": {"effort": "high"}},
         ),
-        # With no setting of ours, the client's own fields arrive as written.
+        # With no setting of ours, the client's fields arrive as written.
         (
             DEFAULT_REASONING_POLICY,
             {"thinking": {"type": "disabled"}},
@@ -137,7 +137,7 @@ def test_sends_the_clients_thinking_budget(
     ),
 )
 @pytest.mark.asyncio
-async def test_chat_reasoning_setting_replaces_the_clients_thinking(
+async def test_chat_reasoning_setting_replaces_the_clients_controls(
     hips_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
     client: JsonObject,
