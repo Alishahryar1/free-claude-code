@@ -4,6 +4,7 @@ import errno
 import os
 import socket
 
+from free_claude_code.config.paths import managed_env_path
 from free_claude_code.core.text import text_or
 
 
@@ -61,6 +62,17 @@ class ServerSockets:
             if len(sockets) == 0:
                 raise OSError(f"No usable listening address for {host}:{port}")
             return owner
+        except socket.gaierror as exc:
+            owner.close()
+            if exc.errno == socket.EAI_SERVICE:  # PORT is invalid, not HOST.
+                raise
+            # The environment takes precedence over the saved configuration.
+            source = "your environment" if "HOST" in os.environ else managed_env_path()
+            raise OSError(
+                f"HOST is set to {host!r} in {source}, which did not resolve to an "
+                f"address ({exc}). Check the name, remove HOST there, or use an IP "
+                "address such as 127.0.0.1."
+            ) from exc
         except BaseException:
             owner.close()
             raise

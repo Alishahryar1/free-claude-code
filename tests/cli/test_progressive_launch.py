@@ -23,6 +23,7 @@ from free_claude_code.cli import commands
 from free_claude_code.cli.desktop import DesktopController
 from free_claude_code.cli.server_socket import ServerSockets
 from free_claude_code.cli.uvicorn_server import RuntimeServer
+from free_claude_code.config.paths import managed_env_path
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.core.json_types import JsonObject
@@ -86,6 +87,41 @@ def test_partial_address_failure_closes_every_reserved_socket(
     close_first.assert_called_once()
     close_second.assert_called_once()
     listen.assert_called_once()
+
+
+@pytest.mark.parametrize("exported", [True, False])
+def test_unresolvable_host_names_the_setting_to_fix(
+    monkeypatch: pytest.MonkeyPatch, exported: bool
+) -> None:
+    from free_claude_code.cli import server_socket
+
+    if exported:
+        monkeypatch.setenv("HOST", "build-host")
+    else:
+        monkeypatch.delenv("HOST", raising=False)
+    source = "your environment" if exported else managed_env_path()
+    lookup = socket.gaierror(-3, "Temporary failure in name resolution")
+    monkeypatch.setattr(
+        server_socket.socket, "getaddrinfo", MagicMock(side_effect=lookup)
+    )
+    with pytest.raises(OSError) as raised:
+        _ = ServerSockets.reserve("build-host", 8082)
+    assert f"HOST is set to 'build-host' in {source}" in str(raised.value)
+    assert str(lookup) in str(raised.value)
+
+
+def test_invalid_port_is_not_blamed_on_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from free_claude_code.cli import server_socket
+
+    lookup = socket.gaierror(socket.EAI_SERVICE, "Servname not supported")
+    monkeypatch.setattr(
+        server_socket.socket, "getaddrinfo", MagicMock(side_effect=lookup)
+    )
+    with pytest.raises(OSError) as raised:
+        _ = ServerSockets.reserve("127.0.0.1", -1)
+    assert raised.value is lookup
 
 
 @pytest.mark.asyncio
