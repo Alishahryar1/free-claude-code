@@ -23,6 +23,7 @@ from free_claude_code.cli import commands
 from free_claude_code.cli.desktop import DesktopController
 from free_claude_code.cli.server_socket import ServerSockets
 from free_claude_code.cli.uvicorn_server import RuntimeServer
+from free_claude_code.config.paths import managed_env_path
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.core.json_types import JsonObject
@@ -86,6 +87,21 @@ def test_partial_address_failure_closes_every_reserved_socket(
     close_first.assert_called_once()
     close_second.assert_called_once()
     listen.assert_called_once()
+
+
+def test_unresolvable_host_names_the_setting_to_fix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from free_claude_code.cli import server_socket
+
+    lookup = socket.gaierror(-3, "Temporary failure in name resolution")
+    monkeypatch.setattr(
+        server_socket.socket, "getaddrinfo", MagicMock(side_effect=lookup)
+    )
+    with pytest.raises(OSError, match="HOST is set to 'build-host'") as raised:
+        _ = ServerSockets.reserve("build-host", 8082)
+    assert str(lookup) in str(raised.value)
+    assert str(managed_env_path()) in str(raised.value)
 
 
 @pytest.mark.asyncio

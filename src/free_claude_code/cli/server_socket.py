@@ -4,6 +4,7 @@ import errno
 import os
 import socket
 
+from free_claude_code.config.paths import managed_env_path
 from free_claude_code.core.text import text_or
 
 
@@ -61,6 +62,13 @@ class ServerSockets:
             if len(sockets) == 0:
                 raise OSError(f"No usable listening address for {host}:{port}")
             return owner
+        except socket.gaierror as exc:
+            owner.close()
+            raise OSError(
+                f"HOST is set to {host!r}, which does not resolve to an address "
+                f"({exc}). If your environment sets HOST, unset it. Otherwise set "
+                f"HOST to 127.0.0.1 in {managed_env_path()}."
+            ) from exc
         except BaseException:
             owner.close()
             raise
