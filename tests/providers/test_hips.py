@@ -125,6 +125,12 @@ def test_sends_the_clients_thinking_budget(
             {"thinking": {"type": "disabled"}},
         ),
         (
+            # The client's own "none" stays, without a field that contradicts it.
+            ReasoningPolicy.off(),
+            {"thinking": {"type": "enabled"}, "reasoning_effort": "none"},
+            {"reasoning_effort": "none", "reasoning": {"enabled": False}},
+        ),
+        (
             # The policy that a client's own effort resolves to.
             ReasoningPolicy(effort=ReasoningEffort.HIGH),
             {"thinking": {"type": "disabled"}, "reasoning_effort": "high"},
