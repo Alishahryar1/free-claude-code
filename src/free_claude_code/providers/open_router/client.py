@@ -1,5 +1,6 @@
 """OpenRouter provider implementation."""
 
+import re
 from typing import override
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -7,7 +8,11 @@ from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKEN
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.diagnostics import extract_upstream_error_detail
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import is_wire_mapping, load_json_value
+from free_claude_code.core.json_types import (
+    JsonObject,
+    is_wire_mapping,
+    load_json_value,
+)
 from free_claude_code.core.reasoning import ReasoningEffort
 from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import ProviderAdmission
@@ -20,11 +25,17 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     OpenAIChatRequestPolicy,
     ReasoningObject,
+    clamp_output_tokens,
     validate_extra_body_does_not_override_canonical_fields,
 )
 from free_claude_code.providers.reasoning_compatibility import (
     reasoning_control_rejected,
 )
+from free_claude_code.providers.request_correction import Proposal
+
+_AFFORDABLE_OUTPUT = re.compile(r"can only afford (\d{1,9})\b")
+# Below this an answer is cut short, so the billing error is more useful.
+_MIN_AFFORDABLE_OUTPUT = 1024
 
 _REQUEST_POLICY = OpenAIChatRequestPolicy(
     provider_name="OPENROUTER",
@@ -40,6 +51,30 @@ class OpenRouterChatBehavior(OpenAIChatBehavior):
 
     def __init__(self) -> None:
         super().__init__(_PROFILE)
+
+    @override
+    def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
+        """Ask only for the output that the account's remaining credits cover."""
+        affordable = _affordable_output_tokens(error)
+        if affordable is None:
+            return None
+        clamped = clamp_output_tokens(body, affordable)
+        # Without a limit, OpenRouter prices the model's own maximum output.
+        corrected = (
+            clamped if clamped is not None else {"max_tokens": affordable, **body}
+        )
+        extra_body = body.get("extra_body")
+        if (
+            isinstance(extra_body, dict)
+            and isinstance(reasoning := extra_body.get("reasoning"), dict)
+            and isinstance(budget := reasoning.get("max_tokens"), int)
+            and budget >= affordable
+        ):
+            reasoning = {**reasoning, "max_tokens": affordable - 1}
+            corrected["extra_body"] = {**extra_body, "reasoning": reasoning}
+        return Proposal(
+            corrected, f"lowered output tokens to the {affordable} that credits cover"
+        )
 
     @override
     def media_rejected(self, error: Exception) -> bool:
@@ -110,6 +145,15 @@ _PROFILE = OpenAIChatProfile(
     ReasoningObject(tuple((effort, effort.value) for effort in ReasoningEffort)),
     structured_reasoning_details=True,
 )
+
+
+def _affordable_output_tokens(error: Exception) -> int | None:
+    """The output limit an OpenRouter credit error says the account can pay for."""
+    if getattr(error, "status_code", None) != 402:
+        return None
+    match = _AFFORDABLE_OUTPUT.search(str(error))
+    affordable = int(match[1]) if match is not None else 0
+    return affordable if affordable >= _MIN_AFFORDABLE_OUTPUT else None
 
 
 def _image_routing_rejected(error: Exception) -> bool:

@@ -6,13 +6,18 @@ request bodies the upstream received and the failure the caller sees.
 
 import json
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from unittest.mock import patch
 
 import httpx2
 import pytest
 
-from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
+from free_claude_code.config.provider_catalog import (
+    GROQ_DEFAULT_BASE,
+    OPENROUTER_DEFAULT_BASE,
+)
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
@@ -21,6 +26,7 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.providers.groq import GroqProvider
+from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.provider_calls import provider_call
 from tests.providers.responses_support import responses_client
 from tests.providers.support import immediate_admission, make_provider_config
@@ -89,15 +95,19 @@ def _in_stream(message: str) -> httpx2.Response:
     )
 
 
-def _groq(reply: Reply, bodies: list[JsonObject]) -> GroqProvider:
+def _upstream(reply: Reply, bodies: list[JsonObject]) -> AbstractContextManager[object]:
     def handle(request: httpx2.Request) -> httpx2.Response:
         bodies.append(decode_object(request.content))
         return reply(bodies)
 
-    with patch(
+    return patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
         return_value=responses_client(handle),
-    ):
+    )
+
+
+def _groq(reply: Reply, bodies: list[JsonObject]) -> GroqProvider:
+    with _upstream(reply, bodies):
         return GroqProvider(
             make_provider_config(api_key="key", base_url=GROQ_DEFAULT_BASE),
             admission=immediate_admission(provider_name="GROQ", max_attempts=5),
@@ -238,3 +248,81 @@ async def test_in_stream_rejection_without_a_status_is_not_corrected() -> None:
         await provider.cleanup()
 
     assert [body["max_completion_tokens"] for body in bodies] == [64000]
+
+
+async def _send_to_open_router(
+    affordable: int, fields: JsonObject
+) -> tuple[list[JsonObject], ExecutionFailure | None]:
+    """Answer one request with OpenRouter's credit error, then with success."""
+    rejection = httpx2.Response(
+        402,
+        json={
+            "error": {
+                "message": "This request requires more credits, or fewer max_tokens. "
+                "You requested up to 65536 tokens, but can only afford "
+                f"{affordable}. To increase, visit "
+                "https://openrouter.ai/settings/credits and upgrade to a paid account",
+                "code": 402,
+                "metadata": {"limit_source": "openrouter_credits"},
+            }
+        },
+    )
+    bodies: list[JsonObject] = []
+    with _upstream(_first_then_ok(rejection), bodies):
+        provider = OpenRouterProvider(
+            make_provider_config(api_key="key", base_url=OPENROUTER_DEFAULT_BASE),
+            admission=immediate_admission(provider_name="OPENROUTER", max_attempts=5),
+        )
+    request = ChatRequest.model_validate(
+        {"model": MODEL, "messages": [{"role": "user", "content": "hello"}], **fields}
+    )
+    try:
+        with bind_stream_delivery(StreamDeliveryState()):
+            _ = [
+                chunk
+                async for chunk in provider.stream_chat(request, provider_call(MODEL))
+            ]
+    except ExecutionFailure as failure:
+        return bodies, failure
+    finally:
+        await provider.cleanup()
+    return bodies, None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sent", "resent"),
+    [
+        ({"max_tokens": 32000}, {"max_tokens": 26377}),
+        ({"max_completion_tokens": 65536}, {"max_completion_tokens": 26377}),
+        # OpenRouter assumes the model's own maximum when a request names no limit.
+        ({}, {"max_tokens": 26377}),
+        # A reasoning budget has to stay below the output limit.
+        (
+            {"max_tokens": 32000, "reasoning": {"max_tokens": 31999}},
+            {"max_tokens": 26377, "reasoning": {"max_tokens": 26376}},
+        ),
+        (
+            {"max_tokens": 32000, "reasoning": {"max_tokens": 2048}},
+            {"max_tokens": 26377, "reasoning": {"max_tokens": 2048}},
+        ),
+    ],
+)
+async def test_open_router_request_shrinks_to_the_remaining_credits(
+    sent: JsonObject, resent: JsonObject
+) -> None:
+    bodies, failure = await _send_to_open_router(26377, sent)
+
+    assert failure is None
+    assert bodies == [bodies[0], {**bodies[0], **resent}]
+
+
+@pytest.mark.asyncio
+async def test_open_router_billing_error_survives_when_credits_are_nearly_gone() -> (
+    None
+):
+    bodies, failure = await _send_to_open_router(82, {"max_tokens": 32000})
+
+    assert len(bodies) == 1
+    assert failure is not None
+    assert failure.status_code == 402
