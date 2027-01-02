@@ -4,12 +4,15 @@ from collections.abc import Mapping, Sequence
 import pytest
 
 import free_claude_code.core.openai_responses.tokens as responses_tokens
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     estimate_responses_input_tokens,
 )
-from free_claude_code.core.token_estimation import estimate_image_tokens
+from free_claude_code.core.token_estimation import (
+    estimate_image_tokens,
+    estimate_text_tokens,
+)
 
 
 def test_responses_token_estimate_counts_only_input_bearing_fields() -> None:
@@ -113,6 +116,8 @@ def test_image_costs_the_same_as_in_a_messages_request(place: str, url: str) -> 
         {"type": "input_image", "file_id": "file_1"},
         {"type": "input_image", "image_url": 7},
         {"type": "input_image", "image_url": None},
+        {"type": "input_image", "image_url": {"detail": "high"}},
+        {"type": "input_image", "image_url": "data:image/png;base64"},
     ],
 )
 def test_image_without_data_gets_the_flat_cost(image: JsonObject) -> None:
@@ -121,6 +126,72 @@ def test_image_without_data_gets_the_flat_cost(image: JsonObject) -> None:
         OpenAIResponsesRequest(model="m", input=[message])
     )
     assert estimate == pytest.approx(estimate_image_tokens(), abs=30)
+
+
+@pytest.mark.parametrize(
+    "url", [_SCREENSHOT, "https://example.com/shot.png"], ids=["data", "link"]
+)
+def test_image_url_object_costs_the_same_as_a_string(url: str) -> None:
+    def estimate(image_url: JsonValue) -> int:
+        image: JsonObject = {"type": "input_image", "image_url": image_url}
+        return estimate_responses_input_tokens(
+            OpenAIResponsesRequest(
+                model="m", input=[{"role": "user", "content": [image]}]
+            )
+        )
+
+    assert estimate({"url": url, "detail": "high"}) == estimate(url)
+
+
+def test_images_in_both_content_and_output_are_left_out_of_the_text() -> None:
+    image: JsonObject = {"type": "input_image", "image_url": _SCREENSHOT}
+    item: JsonObject = {"type": "message", "content": [image], "output": [image]}
+    estimate = estimate_responses_input_tokens(
+        OpenAIResponsesRequest(model="m", input=[item])
+    )
+    assert estimate < 1_000
+
+
+def test_image_after_long_text_is_still_counted() -> None:
+    text: JsonObject = {
+        "type": "function_call_output",
+        "call_id": "c1",
+        "output": "word " * 250_000,
+    }
+    image: JsonObject = {"type": "input_image", "image_url": _SCREENSHOT}
+    message: JsonObject = {"type": "message", "role": "user", "content": [image]}
+
+    def estimate(*items: JsonObject) -> int:
+        return estimate_responses_input_tokens(
+            OpenAIResponsesRequest(model="m", input=list(items))
+        )
+
+    data = _SCREENSHOT.removeprefix("data:image/png;base64,")
+    assert estimate(text, message) - estimate(text) == estimate_image_tokens(len(data))
+
+
+def test_image_shaped_json_sent_as_text_is_counted_as_text() -> None:
+    label = "a long label " * 200
+    shaped: JsonObject = {"type": "input_image", "label": label}
+
+    def estimate(value: JsonObject) -> int:
+        tool: JsonObject = {
+            "type": "function",
+            "name": "pick",
+            "parameters": {"enum": [value]},
+        }
+        output: JsonObject = {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": value,
+        }
+        return estimate_responses_input_tokens(
+            OpenAIResponsesRequest(model="m", input=[output], tools=[tool])
+        )
+
+    assert estimate(shaped) - estimate({}) == pytest.approx(
+        2 * estimate_text_tokens(json.dumps(shaped)), abs=10
+    )
 
 
 def test_object_with_an_unhashable_type_is_counted_as_json() -> None:
