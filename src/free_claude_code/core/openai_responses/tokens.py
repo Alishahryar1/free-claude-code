@@ -81,8 +81,10 @@ def _separate_images(value: JsonValue) -> tuple[JsonValue, int]:
             field = item.get(key)
             if isinstance(field, list):
                 kept, cost = _take_images(field)
-            elif item.get("type") == "computer_call_output" and isinstance(
-                field, Mapping
+            elif (
+                item.get("type") == "computer_call_output"
+                and isinstance(field, Mapping)
+                and field.get("type") == "computer_screenshot"
             ):
                 kept, cost = None, _image_tokens(field)
             else:

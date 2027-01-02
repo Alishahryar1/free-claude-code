@@ -167,6 +167,22 @@ def test_image_in_a_single_input_object_is_priced_as_an_image(place: str) -> Non
     assert estimate(value) == estimate([value]) < 1_000
 
 
+@pytest.mark.parametrize("key", ["content", "output"])
+def test_text_in_a_computer_output_is_counted_as_text(key: str) -> None:
+    text = "a long answer " * 200
+
+    def estimate(text: str) -> int:
+        part: JsonObject = {"type": "input_text", "text": text}
+        item: JsonObject = {"type": "computer_call_output", "role": "user", key: part}
+        return estimate_responses_input_tokens(
+            OpenAIResponsesRequest(model="m", input=[item])
+        )
+
+    assert estimate(text) - estimate("") == pytest.approx(
+        estimate_text_tokens(text), abs=3
+    )
+
+
 def test_image_after_long_text_is_still_counted() -> None:
     text: JsonObject = {
         "type": "function_call_output",
