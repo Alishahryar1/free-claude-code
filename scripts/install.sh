@@ -579,6 +579,10 @@ download_and_run() {
     if [ ! -s "$temporary_file" ]; then
         fail "The downloaded $label installer was empty."
     fi
+    # A shell would report a web page only as exit code 2.
+    if grep -m 1 '[^[:space:]]' "$temporary_file" | grep -q '^[[:space:]]*<'; then
+        fail "The downloaded $label installer is not a script. A network filter or regional block may have replaced it with a web page."
+    fi
 
     installer_started=$(date +%s)
     write_install_log "$(print_command "$interpreter" "$temporary_file" "$@")"
