@@ -6,7 +6,10 @@ from io import StringIO
 from typing import NamedTuple
 
 from free_claude_code.core.json_types import JsonValue
-from free_claude_code.core.token_estimation import estimate_text_tokens
+from free_claude_code.core.token_estimation import (
+    estimate_image_tokens,
+    estimate_text_tokens,
+)
 
 from .models import OpenAIResponsesRequest
 
@@ -55,15 +58,22 @@ def estimate_responses_input_tokens(request: OpenAIResponsesRequest) -> int:
         if isinstance(value, str):
             text = value[:_MAX_ESTIMATE_CHARS_PER_FIELD]
         else:
-            text = _bounded_json_text(value, limit=_MAX_ESTIMATE_CHARS_PER_FIELD)
+            text, image_tokens = _bounded_json_text(
+                value, limit=_MAX_ESTIMATE_CHARS_PER_FIELD
+            )
+            total += image_tokens
         total += estimate_text_tokens(text)
     return total
 
 
-def _bounded_json_text(value: JsonValue, *, limit: int) -> str:
-    """Serialize at most ``limit`` JSON-like characters without copying the rest."""
+def _bounded_json_text(value: JsonValue, *, limit: int) -> tuple[str, int]:
+    """Serialize at most ``limit`` JSON-like characters without copying the rest.
+
+    Images are left out of the text and returned as a token count.
+    """
 
     output = StringIO()
+    image_tokens = 0
     stack: list[_TraversalStep] = [_ValueStep(value)]
     while len(stack) > 0 and output.tell() < limit:
         step = stack.pop()
@@ -113,6 +123,10 @@ def _bounded_json_text(value: JsonValue, *, limit: int) -> str:
         if isinstance(item, str):
             stack.append(_QuotedStep(item))
         elif isinstance(item, Mapping):
+            cost = _image_tokens(item)
+            if cost is not None:
+                image_tokens += cost
+                continue
             _write_bounded(output, "{", limit=limit)
             stack.append(_MappingStep(iter(item.items()), True))
         elif isinstance(item, Sequence):
@@ -124,7 +138,17 @@ def _bounded_json_text(value: JsonValue, *, limit: int) -> str:
                 json.dumps(item, ensure_ascii=False),
                 limit=limit,
             )
-    return output.getvalue()
+    return output.getvalue(), image_tokens
+
+
+def _image_tokens(part: Mapping[str, JsonValue]) -> int | None:
+    """Price an image like Messages estimates do, or return None for other objects."""
+    if part.get("type") not in ("input_image", "computer_screenshot"):
+        return None
+    url = part.get("image_url")
+    if isinstance(url, str) and url[:5].lower() == "data:":
+        return estimate_image_tokens(len(url) - url.find(",") - 1)
+    return estimate_image_tokens()
 
 
 def _write_bounded(output: StringIO, text: str, *, limit: int) -> None:

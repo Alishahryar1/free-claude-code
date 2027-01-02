@@ -4,6 +4,7 @@ from typing import override
 from unittest.mock import MagicMock, patch
 
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -36,6 +37,7 @@ from tests.providers.test_custom_provider import provider as custom_provider
 from tests.wire_payload import (
     array_payload,
     decode_object,
+    int_payload,
     object_array,
     object_payload,
     response_object,
@@ -78,6 +80,44 @@ def test_responses_route_carries_generation_model_limit_to_messages_egress() -> 
     assert response.status_code == 200
     assert "response.completed" in response.text
     assert bodies[0]["max_tokens"] == 4096
+
+
+def test_screenshot_does_not_fill_the_reported_context() -> None:
+    config = definition(api_format="openai_chat")
+    instance = custom_provider(
+        config,
+        openai_handler=lambda _: httpx2.Response(
+            200,
+            text=completion("openai_chat"),
+            headers={"content-type": "text/event-stream"},
+        ),
+    )
+    app = create_test_app(
+        Settings(custom_providers=(config,)), providers={config.provider_id: instance}
+    )
+    screenshot = "data:image/png;base64," + "QUJD" * 100_000
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            json={
+                "model": f"{config.provider_id}/m",
+                "stream": True,
+                "input": [
+                    {
+                        "type": "message",
+                        "role": "user",
+                        "content": [{"type": "input_image", "image_url": screenshot}],
+                    }
+                ],
+            },
+        )
+    completed = next(
+        event
+        for event in parse_sse_text(response.text)
+        if event.event == "response.completed"
+    )
+    usage = object_payload(object_payload(completed.data["response"])["usage"])
+    assert int_payload(usage["input_tokens"]) < 1_000
 
 
 class FakeProvider:
