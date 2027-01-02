@@ -57,7 +57,11 @@ def codex_model_entry(model: CodexModel) -> JsonObject:
     candidate = model.model
     supports_reasoning = bool(model.reasoning_levels)
     input_modalities = candidate.input_modalities
-    if input_modalities is None or ModelInputModality.TEXT not in input_modalities:
+    if input_modalities is None:
+        # Codex drops images for a text-only model. FCC can forward them instead: it
+        # replaces an image with a note when the model turns out to reject it.
+        input_modalities = frozenset(ModelInputModality)
+    elif ModelInputModality.TEXT not in input_modalities:
         input_modalities = frozenset({ModelInputModality.TEXT})
     context_window = context_window_for_client(candidate)
     entry: JsonObject = {

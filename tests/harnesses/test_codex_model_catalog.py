@@ -174,7 +174,7 @@ def test_codex_catalog_projects_known_capabilities_and_preserves_unknown_default
     assert text_only["context_window"] == 200000
     assert text_only["max_context_window"] == 200000
 
-    assert unknown["input_modalities"] == ["text"]
+    assert unknown["input_modalities"] == ["text", "image"]
     assert unknown["default_reasoning_level"] == "medium"
     assert len(object_array(unknown["supported_reasoning_levels"])) > 0
     assert unknown["supports_reasoning_summaries"] is True
