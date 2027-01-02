@@ -194,6 +194,13 @@ def test_install_ps1_pins_selected_fcc_release(
     assert "$env:FCC_INSTALL_VERSION = '2.0.0'" in result.stdout
 
 
+# What a region block or a filtering proxy answers with, as strict and as loose HTML.
+WEB_PAGES = [
+    pytest.param("<!DOCTYPE html><html><body>Blocked</body></html>", id="xhtml"),
+    pytest.param("\n<!DOCTYPE html><html><body>Blocked<br></html>", id="html"),
+    pytest.param("\ufeff<!DOCTYPE html><html>Blocked<br></html>", id="html-with-bom"),
+]
+
 FCC_UPDATE_DECISIONS = [
     pytest.param(None, True, "", id="not-installed"),
     pytest.param("1.2.2", True, "FCC update available: 1.2.2 -> 1.2.3.", id="older"),
@@ -2943,7 +2950,10 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
                     [Exception]::new("simulated download failure"), "SimulatedDownloadFailure", "ConnectionError", $Uri
                 ))
             }
-            return [IO.File]::ReadAllText((Join-Path $env:FAKE_FIXTURES "$($installer.Value)-installer.ps1"))
+            # Like irm, keep a byte order mark and return well-formed XML as an object.
+            $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $env:FAKE_FIXTURES "$($installer.Value)-installer.ps1")))
+            if ($text.StartsWith("<")) { try { return [xml] $text } catch { return $text } }
+            return $text
         }
     }
     throw "unexpected installer URL: $Uri"
@@ -5003,6 +5013,21 @@ def test_install_ps1_rejects_empty_vendor_download(
     assert "was empty" in result.stderr
 
 
+@pytest.mark.parametrize("web_page", WEB_PAGES)
+def test_install_ps1_rejects_web_page_in_place_of_vendor_installer(
+    powershell_harness: PowerShellHarness, web_page: str
+) -> None:
+    _ = (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        web_page, encoding="utf-8"
+    )
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
+    )
+
+    assert result.returncode != 0
+    assert "Claude Code installer is not a script" in result.stderr
+
+
 def test_install_ps1_installs_then_updates_only_selected_agent(
     powershell_harness: PowerShellHarness,
 ) -> None:
@@ -6582,6 +6607,22 @@ def test_install_sh_pi_supplies_selected_agent_toolchain(
     posix_harness: PosixHarness, dependent: str
 ) -> None:
     _assert_pi_supplies_selected_agent_toolchain(posix_harness, dependent)
+
+
+@pytest.mark.parametrize("web_page", WEB_PAGES)
+def test_install_sh_rejects_web_page_in_place_of_vendor_installer(
+    posix_harness: PosixHarness, web_page: str
+) -> None:
+    _ = (posix_harness.fixtures / "claude-installer.sh").write_text(
+        web_page, encoding="utf-8"
+    )
+    result = posix_harness.run_functions(
+        'download_and_run "$CLAUDE_INSTALL_URL" bash "Claude Code"'
+    )
+
+    assert result.returncode != 0
+    assert "Claude Code installer is not a script" in result.stderr
+    assert "exit code" not in result.stderr
 
 
 def test_install_sh_piped_failure_retries_downloaded_installer(
