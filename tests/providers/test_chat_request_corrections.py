@@ -297,6 +297,7 @@ async def _send_to_open_router(
         ({"max_completion_tokens": 65536}, {"max_completion_tokens": 26377}),
         # OpenRouter assumes the model's own maximum when a request names no limit.
         ({}, {"max_tokens": 26377}),
+        ({"max_tokens": None}, {"max_tokens": 26377}),
         # A reasoning budget has to stay below the output limit.
         (
             {"max_tokens": 32000, "reasoning": {"max_tokens": 31999}},
@@ -318,10 +319,13 @@ async def test_open_router_request_shrinks_to_the_remaining_credits(
 
 
 @pytest.mark.asyncio
-async def test_open_router_billing_error_survives_when_credits_are_nearly_gone() -> (
-    None
-):
-    bodies, failure = await _send_to_open_router(82, {"max_tokens": 32000})
+@pytest.mark.parametrize("affordable", [82, 1024])
+async def test_open_router_billing_error_survives_when_credits_are_nearly_gone(
+    affordable: int,
+) -> None:
+    bodies, failure = await _send_to_open_router(
+        affordable, {"max_tokens": 32000, "reasoning": {"max_tokens": 31999}}
+    )
 
     assert len(bodies) == 1
     assert failure is not None

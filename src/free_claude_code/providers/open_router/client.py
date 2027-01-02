@@ -34,8 +34,7 @@ from free_claude_code.providers.reasoning_compatibility import (
 from free_claude_code.providers.request_correction import Proposal
 
 _AFFORDABLE_OUTPUT = re.compile(r"can only afford (\d{1,9})\b")
-# Below this an answer is cut short, so the billing error is more useful.
-_MIN_AFFORDABLE_OUTPUT = 1024
+_MIN_REASONING_BUDGET = 1024
 
 _REQUEST_POLICY = OpenAIChatRequestPolicy(
     provider_name="OPENROUTER",
@@ -61,7 +60,7 @@ class OpenRouterChatBehavior(OpenAIChatBehavior):
         clamped = clamp_output_tokens(body, affordable)
         # Without a limit, OpenRouter prices the model's own maximum output.
         corrected = (
-            clamped if clamped is not None else {"max_tokens": affordable, **body}
+            clamped if clamped is not None else {**body, "max_tokens": affordable}
         )
         extra_body = body.get("extra_body")
         if (
@@ -148,12 +147,16 @@ _PROFILE = OpenAIChatProfile(
 
 
 def _affordable_output_tokens(error: Exception) -> int | None:
-    """The output limit an OpenRouter credit error says the account can pay for."""
+    """The output limit an OpenRouter credit error says the account can pay for.
+
+    Too little for the smallest reasoning budget and an answer counts as nothing:
+    the billing error is more useful than a reply that is cut short.
+    """
     if getattr(error, "status_code", None) != 402:
         return None
     match = _AFFORDABLE_OUTPUT.search(str(error))
     affordable = int(match[1]) if match is not None else 0
-    return affordable if affordable >= _MIN_AFFORDABLE_OUTPUT else None
+    return affordable if affordable > _MIN_REASONING_BUDGET else None
 
 
 def _image_routing_rejected(error: Exception) -> bool:
